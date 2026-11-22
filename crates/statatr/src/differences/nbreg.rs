@@ -2,6 +2,7 @@ Guide {
     command: "nbreg",
     about: "Negative binomial regression",
     points: &[
+        ML_FROM,
         p(
             "Alpha",
             "alpha is 1 / theta of MASS::glm.nb; the standard errors come from the whole \

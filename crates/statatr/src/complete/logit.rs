@@ -1,4 +1,4 @@
 Command {
-    options: &["level(", "nolog", "noconstant", "offset(", "or", "robust", "vce("],
+    options: &["from(", "level(", "nolog", "noconstant", "offset(", "or", "robust", "showstep", "trace", "vce("],
     ..NONE
 }

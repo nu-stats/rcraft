@@ -365,7 +365,7 @@ pub(super) const PROBIT_NEWTON_HELPER: &str = r#"stata_probit_newton <- function
 # stepped forward by 1/8, 1/4, ... while it rises; where -H is not positive
 # definite, -H + lambda I; stops when g'(-H)^-1 g <= 1e-5 and the likelihood
 # moved by at most 1e-7 or the coefficients by at most 1e-6 (relative)
-stata_ml_path <- function(ll, deriv, b, max_iter = 300) {
+stata_ml_path <- function(ll, deriv, b, max_iter = 300, halve_ok = FALSE) {
   concave_inv <- function(a) {
     ok <- tryCatch({ chol(a); TRUE }, error = function(e) FALSE)
     if (ok) return(list(inv = solve(a), nc = FALSE))
@@ -390,10 +390,14 @@ stata_ml_path <- function(ll, deriv, b, max_iter = 300) {
   # the most halvings in one step, and whether -H was ever not concave
   halves <- 0
   nc <- ci$nc
+  # each iteration as trace and showstep show it: the point, its likelihood and gradient,
+  # the step, where the full step lands and each step forward tried
+  ev <- list()
   repeat {
     iter <- iter + 1
     lls <- c(lls, d$ll)
     step <- drop(ci$inv %*% d$g)
+    ev[[iter]] <- list(b = b, ll = d$ll, g = d$g)
     if (!is.null(prev) && !ci$nc) {
       nr <- sum(d$g * step)
       if (abs(nr) <= 1e-5 && (reldif(d$ll, prev$ll) <= 1e-7 || max(reldif(b, prev$b)) <= 1e-6)) {
@@ -404,6 +408,10 @@ stata_ml_path <- function(ll, deriv, b, max_iter = 300) {
     if (iter > max_iter) break
     t <- 1
     nxt <- ll(b + t * step)
+    ev[[iter]]$step <- step
+    ev[[iter]]$full <- list(b = b + step, ll = nxt)
+    fw <- list()
+    hv <- list()
     halved <- FALSE
     nh <- 0
     while ((is.nan(nxt) || nxt < d$ll) && t > 1e-15) {
@@ -412,12 +420,14 @@ stata_ml_path <- function(ll, deriv, b, max_iter = 300) {
       nh <- nh + 1
       t <- t / 2
       nxt <- ll(b + t * step)
+      hv[[length(hv) + 1]] <- list(len = t * sqrt(sum(step^2)), b = b + t * step, ll = nxt)
     }
     halves <- max(halves, nh)
     if (!halved) {
       ex <- 0.125
       repeat {
         fu <- ll(b + (t + ex) * step)
+        fw[[length(fw) + 1]] <- list(len = ex * sqrt(sum(step^2)), b = b + (t + ex) * step, ll = fu)
         if (!is.nan(fu) && fu > nxt) {
           t <- t + ex
           nxt <- fu
@@ -425,13 +435,15 @@ stata_ml_path <- function(ll, deriv, b, max_iter = 300) {
         } else break
       }
     }
+    ev[[iter]]$forward <- fw
+    ev[[iter]]$halving <- hv
     prev <- list(b = b, ll = d$ll)
     b <- b + t * step
     d <- deriv(b)
     ci <- concave_inv(d$nh)
     if (ci$nc) odd <- nc <- TRUE
   }
-  list(b = b, converged = converged, lls = lls, odd = odd, halves = halves, nc = nc)
+  list(b = b, converged = converged, lls = lls, odd = if (halve_ok) nc else odd, halves = halves, nc = nc, ev = ev)
 }"#;
 
 /// mlogit's coefficients as one named vector, in the order of `vcov()`.
@@ -483,6 +495,149 @@ stata_ml_header <- function(fit, robust = FALSE, nobs = NULL) {
   cat(sprintf("Log likelihood  = %.4f\n\n", ll))
   invisible(c(N = n, ll = ll, ll_0 = ll0))
 }
+# from(), trace and showstep (fit$stata_opts, set by stata_ml_opts). The names of a path's
+# parameters in Stata's order and equations: the coefficients (equation = the outcome), the
+# constant last, then the auxiliary ones ("/lnalpha", "/cut1": equation "/")
+stata_ml_labels <- function(pn, dep) {
+  aux <- startsWith(pn, "/")
+  nm <- ifelse(aux, sub("^/", "", pn), ifelse(pn == "(Intercept)", "_cons", pn))
+  ord <- c(which(!aux & nm != "_cons"), which(!aux & nm == "_cons"), which(aux))
+  list(lab = paste0(ifelse(aux, "/", dep), ":", nm), nm = nm, ord = ord)
+}
+# from(matrix [, copy skip]): the start. copy takes the matrix as it is (a row or a column of the
+# right length); otherwise each element is matched by name (its equation, when it has one, must
+# be the model's), the parameters it leaves out start at 0, and an element no parameter has is
+# an error unless skip. labels: Stata's equation:name in Stata's order
+stata_ml_from_vec <- function(from, labels) {
+  m <- as.matrix(from$m)
+  k <- length(labels)
+  if (isTRUE(from$copy)) {
+    if (length(m) != k || min(dim(m)) != 1) stop("initial vector: matrix must be dimension ", k, " (Stata: r(503))", call. = FALSE)
+    return(as.numeric(m))
+  }
+  if (min(dim(m)) != 1) stop("RCraft: from() with a matrix that is not a row or a column is not translated", call. = FALSE)
+  nm <- if (nrow(m) == 1) colnames(m) else rownames(m)
+  if (is.null(nm)) nm <- paste0(if (nrow(m) == 1) "c" else "r", seq_along(m))
+  eq <- ifelse(grepl(":", nm, fixed = TRUE), sub(":.*$", "", nm), "")
+  short <- sub("^[^:]*:", "", nm)
+  leq <- sub(":.*$", "", labels)
+  lnm <- sub("^[^:]*:", "", labels)
+  b0 <- numeric(k)
+  for (i in seq_along(nm)) {
+    j <- which(lnm == short[i] & (eq[i] %in% c("", "_") | eq[i] == leq))
+    if (length(j)) b0[j[1]] <- as.vector(m)[i]
+    else if (!isTRUE(from$skip)) stop("initial vector: extra parameter ", nm[i], " found\nspecify skip option if necessary (Stata: r(111))", call. = FALSE)
+  }
+  b0
+}
+# the start a path takes when from() is given, in the path's order of parameters
+stata_ml_start <- function(fit, pn, b0, ll) {
+  from <- fit$stata_opts$from
+  if (is.null(from)) return(b0)
+  lb <- stata_ml_labels(pn, fit$stata_opts$dep)
+  if (!all(grepl("^[A-Za-z_][A-Za-z0-9_]*$", lb$nm))) stop("RCraft: from() here is not translated: the coefficients are not plain variables", call. = FALSE)
+  v <- stata_ml_from_vec(from, lb$lab[lb$ord])
+  b0 <- numeric(length(pn))
+  b0[lb$ord] <- v
+  if (!is.finite(ll(b0))) stop("initial values not feasible (Stata: r(1400))", call. = FALSE)
+  b0
+}
+# a path's log likelihoods with what trace and showstep print: each iteration, the parameters' names
+stata_ml_tag <- function(path, pn) {
+  out <- path$lls
+  attr(out, "ev") <- path$ev
+  attr(out, "pn") <- pn
+  out
+}
+# sets from(), trace and showstep on the fit and follows the path once, so that an error in
+# them (a name Stata does not know, a path RCraft cannot follow) stops the line, as in Stata
+stata_ml_opts <- function(fit, kind, dep, from = NULL, copy = FALSE, skip = FALSE, trace = FALSE,
+                          showstep = FALSE, maxit = NULL) {
+  fit$stata_opts <- list(dep = dep, from = if (is.null(from)) NULL else list(m = from, copy = copy, skip = skip),
+                         trace = trace, showstep = showstep)
+  if (!is.null(maxit)) fit$stata_maxit <- maxit
+  lls <- stata_ml_iterations(fit, kind)
+  if (is.null(lls)) stop("RCraft: from(), trace and showstep here are not translated: Stata's path could not be followed", call. = FALSE)
+  if (trace || showstep) {
+    for (s in if (is.list(lls)) lls else list(lls)) {
+      lb <- stata_ml_labels(attr(s, "pn"), dep)
+      if (is.null(attr(s, "ev")) || !all(grepl("^[A-Za-z_][A-Za-z0-9_]*$", lb$nm))) stop("RCraft: trace and showstep here are not translated: the coefficients are not plain variables", call. = FALSE)
+    }
+  }
+  fit
+}
+# one stage's path as trace and showstep print it (st: its log likelihoods, tagged)
+stata_ml_steps <- function(st, trace, showstep, robust, dep) {
+  ev <- attr(st, "ev")
+  lb <- stata_ml_labels(attr(st, "pn"), dep)
+  ls <- if (exists("stata_linesize")) stata_linesize else 80
+  num <- function(x) stata_fmt(x, "%9.0g", trim = TRUE)
+  right <- function(s) cat(formatC(s, width = ls), "\n", sep = "")
+  llv <- function(lab, v) right(paste0(lab, " = ", trimws(stata_fmt(v, "%10.0g"))))
+  mat <- function(v) stata_matrix_list(matrix(v[lb$ord], 1, dimnames = list("r1", lb$lab[lb$ord])), "",
+                                       format = "%9.0g", header = FALSE, blank = FALSE)
+  len <- function(v) num(sqrt(sum(v^2)))
+  big <- if (robust) "Log pseudolikelihood" else "Log likelihood"
+  small <- if (robust) "log pseudolikelihood" else "log likelihood"
+  for (i in seq_along(ev)) {
+    e <- ev[[i]]
+    cat(strrep("-", ls), "\n", sep = "")
+    cat("Iteration ", i - 1, ":\n", sep = "")
+    if (trace) {
+      cat("Parameter vector:\n")
+      mat(e$b)
+      cat("\n")
+    }
+    llv(big, e$ll)
+    if (!showstep) next
+    if (trace) {
+      cat("Gradient vector (length = ", len(e$g), "):\n", sep = "")
+      mat(e$g)
+    } else {
+      cat("Gradient length       = ", len(e$g), "\n", sep = "")
+    }
+    if (is.null(e$step)) next
+    if (trace) {
+      cat("\nStep vector (length = ", len(e$step), "):\n", sep = "")
+      mat(e$step)
+      cat("\nParameters + step -> new parameters\n")
+      mat(e$full$b)
+      cat("\n")
+    } else {
+      cat("Step length           = ", len(e$step), "\n", sep = "")
+      cat("Parameters + step -> new parameters\n")
+    }
+    llv(small, e$full$ll)
+    # a step that lowers the likelihood is halved until it does not; one that does not is stepped
+    # forward from while the likelihood rises
+    bad <- length(e$halving) > 0
+    right(if (bad) "(initial step bad)" else "(initial step good)")
+    for (j in seq_along(e$halving)) {
+      f <- e$halving[[j]]
+      if (trace) {
+        cat("\n(", j, ") Reducing step size (step length = ", num(f$len), ")\nNew parameter vector:\n", sep = "")
+        mat(f$b)
+        cat("\n")
+      } else {
+        cat("(", j, ") Reducing step size, step length = ", num(f$len), "\n", sep = "")
+      }
+      llv(big, f$ll)
+    }
+    for (j in seq_along(e$forward)) {
+      f <- e$forward[[j]]
+      if (trace) {
+        cat("\n(", j, ") Stepping forward (step length = ", num(f$len), ")\nNew parameter vector:\n", sep = "")
+        mat(f$b)
+        cat("\n")
+      } else {
+        cat("(", j, ") Stepping forward, step length = ", num(f$len), "\n", sep = "")
+      }
+      llv(big, f$ll)
+      if (j == length(e$forward)) right("(ignoring last step)")
+    }
+  }
+  cat(strrep("-", ls), "\n", sep = "")
+}
 # Stata's iteration log: its own Newton-Raphson (stata_ml_path) from the constant-only fit,
 # each point's likelihood. logit and probit start at the constant; ologit and oprobit at the
 # cut points of the outcome's shares, the slopes 0; mlogit at each outcome's log odds against
@@ -529,10 +684,11 @@ stata_ml_iterations <- function(fit, kind) {
     }
   }
   # iterate(#): the path stops there, shown with its convergence flag (stata_maxit)
+  b0 <- stata_ml_start(fit, colnames(X), b0, ll)
   mx <- if (is.null(fit$stata_maxit)) 300 else fit$stata_maxit
-  path <- tryCatch(stata_ml_path(ll, deriv, b0, max_iter = mx), error = function(e) NULL)
+  path <- tryCatch(stata_ml_path(ll, deriv, b0, max_iter = mx, halve_ok = !is.null(fit$stata_opts)), error = function(e) NULL)
   if (is.null(path) || path$odd || (!path$converged && is.null(fit$stata_maxit))) return(NULL)
-  out <- path$lls
+  out <- stata_ml_tag(path, colnames(X))
   attr(out, "converged") <- path$converged
   attr(out, "b") <- path$b
   out
@@ -572,12 +728,20 @@ stata_ml_count <- function(fit, kind) {
   b0 <- numeric(ncol(X))
   b0[!ic] <- b
   b0[ic] <- log(sum(y) / sum(exp(drop(Xs %*% b))))
-  d0 <- pois_deriv(b0)
-  b0 <- b0 + drop(solve(d0$nh, d0$g))
-  mx <- if (is.null(fit$stata_maxit)) 300 else fit$stata_maxit
-  pois <- tryCatch(stata_ml_path(pois_ll, pois_deriv, b0, max_iter = mx), error = function(e) NULL)
-  if (is.null(pois) || pois$odd || (!pois$converged && (kind != "poisson" || is.null(fit$stata_maxit)))) return(NULL)
-  if (kind == "poisson") return(list(lls = pois$lls, b = pois$b, converged = pois$converged))
+  # from(): poisson starts there, nbreg skips the Poisson and constant-only stages (below)
+  from <- !is.null(fit$stata_opts$from)
+  if (!(from && kind == "nbreg")) {
+    if (from) {
+      b0 <- stata_ml_start(fit, colnames(X), b0, pois_ll)
+    } else {
+      d0 <- pois_deriv(b0)
+      b0 <- b0 + drop(solve(d0$nh, d0$g))
+    }
+    mx <- if (is.null(fit$stata_maxit)) 300 else fit$stata_maxit
+    pois <- tryCatch(stata_ml_path(pois_ll, pois_deriv, b0, max_iter = mx, halve_ok = !is.null(fit$stata_opts)), error = function(e) NULL)
+    if (is.null(pois) || pois$odd || (!pois$converged && (kind != "poisson" || is.null(fit$stata_maxit)))) return(NULL)
+    if (kind == "poisson") return(list(lls = stata_ml_tag(pois, colnames(X)), b = pois$b, converged = pois$converged))
+  }
   nb <- function(X) {
     k <- ncol(X)
     ll <- function(p) {
@@ -600,8 +764,19 @@ stata_ml_count <- function(fit, kind) {
     }
     list(ll = ll, deriv = deriv)
   }
+  if (from) {
+    # one stage from the start, with no constant-only fit: its likelihood, e(ll_0) and the
+    # test of alpha = 0 are not there, and the model test is Wald's
+    f1 <- nb(X)
+    pn <- c(colnames(X), "/lnalpha")
+    start <- stata_ml_start(fit, pn, numeric(length(pn)), f1$ll)
+    full <- tryCatch(stata_ml_path(f1$ll, f1$deriv, start, halve_ok = !is.null(fit$stata_opts)), error = function(e) NULL)
+    if (is.null(full) || full$odd || !full$converged) return(NULL)
+    V <- tryCatch(solve(f1$deriv(full$b)$nh), error = function(e) NULL)
+    return(list(lls = stata_ml_tag(full, pn), b = full$b, V = V, ll_0 = NA_real_, ll_c = NA_real_, nolr = TRUE))
+  }
   f0 <- nb(X[, ic, drop = FALSE])
-  cons <- tryCatch(stata_ml_path(f0$ll, f0$deriv, c(log(ybar), 0)), error = function(e) NULL)
+  cons <- tryCatch(stata_ml_path(f0$ll, f0$deriv, c(log(ybar), 0), halve_ok = !is.null(fit$stata_opts)), error = function(e) NULL)
   if (is.null(cons) || cons$odd || !cons$converged) return(NULL)
   bs <- pois$b[!ic]
   start <- numeric(ncol(X) + 1)
@@ -609,11 +784,12 @@ stata_ml_count <- function(fit, kind) {
   start[which(ic)] <- log(ybar) - sum(bs * colMeans(Xs))
   start[ncol(X) + 1] <- cons$b[2]
   f1 <- nb(X)
-  full <- tryCatch(stata_ml_path(f1$ll, f1$deriv, start), error = function(e) NULL)
+  full <- tryCatch(stata_ml_path(f1$ll, f1$deriv, start, halve_ok = !is.null(fit$stata_opts)), error = function(e) NULL)
   if (is.null(full) || full$odd || !full$converged) return(NULL)
   V <- tryCatch(solve(f1$deriv(full$b)$nh), error = function(e) NULL)
-  list(lls = list(`Fitting Poisson model:` = pois$lls, `Fitting constant-only model:` = cons$lls,
-                  `Fitting full model:` = full$lls), b = full$b, V = V,
+  list(lls = list(`Fitting Poisson model:` = stata_ml_tag(pois, colnames(X)),
+                  `Fitting constant-only model:` = stata_ml_tag(cons, c("(Intercept)", "/lnalpha")),
+                  `Fitting full model:` = stata_ml_tag(full, c(colnames(X), "/lnalpha"))), b = full$b, V = V,
        ll_0 = cons$lls[length(cons$lls)], ll_c = pois$lls[length(pois$lls)])
 }
 # iterate(#) on logit and probit: the path stops after that many steps; the fit moves there when
@@ -660,19 +836,19 @@ stata_ml_count_fit <- function(fit, kind) {
     fit$theta <- m
     # the exact variance (the inverse of -H) and the constant-only and Poisson likelihoods
     # where Stata's paths end, for e(ll_0) and e(ll_c)
-    fit$stata_count <- list(V = r$V, ll_0 = r$ll_0, ll_c = r$ll_c)
+    fit$stata_count <- list(V = r$V, ll_0 = r$ll_0, ll_c = r$ll_c, nolr = isTRUE(r$nolr))
     fit$twologlik <- 2 * sum(lgamma(y + m) - lgamma(m) - lgamma(y + 1) - (m + y) * log1p(a * mu) + y * (log(a) + log(mu)))
   }
   fit
 }
 # where Stata's Newton-Raphson stops, each point's likelihood, and the variance there
 # (the inverse of -H, exact); NULL when R cannot follow it
-stata_ml_end <- function(ll, deriv, b0) {
-  path <- tryCatch(stata_ml_path(ll, deriv, b0), error = function(e) NULL)
+stata_ml_end <- function(ll, deriv, b0, pn = NULL, halve_ok = FALSE) {
+  path <- tryCatch(stata_ml_path(ll, deriv, b0, halve_ok = halve_ok), error = function(e) NULL)
   if (is.null(path)) return(NULL)
   V <- tryCatch(solve(deriv(path$b)$nh), error = function(e) NULL)
   if (is.null(V)) return(NULL)
-  list(lls = path$lls, b = path$b, V = V, odd = path$odd, converged = path$converged)
+  list(lls = stata_ml_tag(path, pn), b = path$b, V = V, odd = path$odd, converged = path$converged)
 }
 # ologit, oprobit and mlogit as Stata estimates them: its path's end and exact variance, in
 # the order of stata_b (polr's slopes then cut points; multinom's equations in turn)
@@ -761,7 +937,9 @@ stata_ml_ordered <- function(fit, logistic) {
   }
   cp <- cumsum(tapply(w, factor(j, levels = seq_len(J)), sum)) / sum(w)
   b0 <- c(rep(0, k), if (logistic) stats::qlogis(cp[-J]) else stats::qnorm(cp[-J]))
-  stata_ml_end(ll, deriv, unname(b0))
+  pn <- c(colnames(X), paste0("/cut", seq_len(J - 1)))
+  b0 <- stata_ml_start(fit, pn, unname(b0), ll)
+  stata_ml_end(ll, deriv, unname(b0), pn, halve_ok = !is.null(fit$stata_opts))
 }
 # mlogit (nnet::multinom, the base outcome its first level): each other outcome's
 # equation; the path does not depend on which outcome is the base
@@ -813,7 +991,7 @@ stata_ml_print <- function(...) {
 # mlogit). The header from e(): the model test is e(chi2) on e(df_m), Pseudo R2 e(r2_p)
 # (nbreg's against its constant-only fit, with "Dispersion: mean")
 stata_ml_print_body <- function(fit, title, robust = FALSE, nobs = NULL, level = 0.95, label = "Coefficient",
-                                eform = FALSE, note = NULL, iterations = NULL, data = NULL, glm = NULL) {
+                                eform = FALSE, note = NULL, iterations = NULL, data = NULL, glm = NULL, nolog = FALSE) {
   e <- stata_e
   kind <- switch(if (is.null(e$cmd)) "" else e$cmd, ologit = , oprobit = "ordered", nbreg = "nbreg",
                  mlogit = "mlogit", "single")
@@ -845,6 +1023,7 @@ stata_ml_print_body <- function(fit, title, robust = FALSE, nobs = NULL, level =
   }
   n <- if (is.null(nobs)) NROW(stats::fitted(fit)) else nobs
   cn <- fit$stata_cns
+  nolr <- FALSE
   if (!is.null(glm)) {
     # glm: its own header (stata_glm_header)
   } else if (kind == "single" && !is.null(cn)) {
@@ -869,6 +1048,8 @@ stata_ml_print_body <- function(fit, title, robust = FALSE, nobs = NULL, level =
     q <- e$df_m
     stat <- e$chi2
     r2p <- e$r2_p
+    nolr <- identical(kind, "nbreg") && isTRUE(fit$stata_count$nolr)
+    if (nolr) r2p <- NA_real_
     if (is.null(ll) || is.null(q) || is.null(stat) || is.null(r2p)) return(FALSE)
   }
   pad <- stata_tab_pad
@@ -877,8 +1058,18 @@ stata_ml_print_body <- function(fit, title, robust = FALSE, nobs = NULL, level =
     lls <- stata_ml_iterations(fit, iterations)
     # one stage, or nbreg's three, each under its title
     stages <- if (is.null(lls)) list() else if (is.list(lls)) lls else list(lls)
+    opts <- fit$stata_opts
+    steps <- isTRUE(opts$trace) || isTRUE(opts$showstep)
     for (s in seq_along(stages)) {
-      if (!is.null(names(stages))) cat("\n", names(stages)[s], "\n", sep = "")
+      # nbreg's titles are not printed under nolog (the blank line above each block still is)
+      if (!is.null(names(stages)) && !nolog) cat("\n", names(stages)[s], "\n", sep = "")
+      if (steps) {
+        # trace and showstep: the blank above the first rule is the log's own (not with nolog)
+        if (!nolog || !is.null(names(stages))) cat("\n")
+        stata_ml_steps(stages[[s]], isTRUE(opts$trace), isTRUE(opts$showstep), robust, e$depvar)
+        if (isFALSE(attr(stages[[s]], "converged"))) cat("convergence not achieved\n")
+        next
+      }
       # poisson with no step at all (iterate(0)) has no blank line before its one line (probe 2026-11-22)
       if (!(identical(e$cmd, "poisson") && length(stages[[s]]) == 1L && isFALSE(attr(stages[[s]], "converged")))) cat("\n")
       for (i in seq_along(stages[[s]])) {
@@ -916,9 +1107,15 @@ stata_ml_print_body <- function(fit, title, robust = FALSE, nobs = NULL, level =
                "\n"), sep = "")
   } else {
   row(title, "Number of obs", vals[1])
+  if (nolr) {
+    # nbreg from(): no constant-only fit, so a Wald test and no pseudo R2
+    row("Dispersion: mean", sprintf("Wald chi2(%d)", q), vals[2])
+    row(llrow, "Prob > chi2", vals[3])
+  } else {
   row("", sprintf(if (robust) "Wald chi2(%d)" else "LR chi2(%d)", q), vals[2])
   row(if (kind == "nbreg") "Dispersion: mean" else "", "Prob > chi2", vals[3])
   row(llrow, "Pseudo R2", vals[4])
+  }
   cat("\n")
   }
   }
@@ -1007,7 +1204,7 @@ stata_ml_print_body <- function(fit, title, robust = FALSE, nobs = NULL, level =
   # glm's note on scaled standard errors
   if (is.character(glm)) cat(glm, "\n", sep = "")
   # nbreg: the test of alpha = 0 against the Poisson fit, on the boundary (half chi2(1))
-  if (kind == "nbreg" && !robust && !is.null(e$ll_c)) {
+  if (kind == "nbreg" && !robust && !is.null(e$ll_c) && !is.na(e$ll_c)) {
     chi <- max(0, 2 * (e$ll - e$ll_c))
     # %8.2f, which Stata writes as 5.3e+05 when it does not fit (probe PN)
     cat(formatC(paste0("LR test of alpha=0: chibar2(01) = ", trimws(stata_fmt(chi, "%8.2f"))), width = -55, flag = "-"),
@@ -1142,6 +1339,68 @@ impl Session {
         if iterate_n.is_some() && cns.is_some() {
             return Err(no(format!(
                 "{name} with both iterate() and constraints() is not translated yet"
+            )));
+        }
+        // from(), trace and showstep: Stata's Newton-Raphson path started where from() says and
+        // printed step by step (plan/stata/ml-from.md)
+        let steps_model = matches!(
+            fit,
+            Fit::Logit | Fit::Probit | Fit::Poisson | Fit::Nbreg | Fit::Ologit | Fit::Oprobit
+        );
+        let (from_arg, trace, showstep) = if steps_model {
+            known.extend([("from", 4), ("trace", 2), ("showstep", 8)]);
+            (
+                opts.arg("from", 4),
+                opts.has("trace", 2),
+                opts.has("showstep", 8),
+            )
+        } else {
+            (None, false, false)
+        };
+        let mut from_matrix: Option<(String, bool, bool)> = None;
+        if let Some(v) = &from_arg {
+            let (mname, flags) = v.split_once(',').unwrap_or((v.as_str(), ""));
+            let mname = mname.trim();
+            if !is_name(mname) {
+                return Err(no(format!(
+                    "{name} with from({v}): only a matrix by name is translated"
+                )));
+            }
+            let (mut copy, mut skip) = (false, false);
+            for f in flags.split_whitespace() {
+                match f {
+                    "copy" => copy = true,
+                    "skip" => skip = true,
+                    _ => {
+                        return Err(no(format!(
+                            "{name} with from({v}): only copy and skip are translated"
+                        )))
+                    }
+                }
+            }
+            let m = self.user_matrix(mname)?;
+            let m = if m.starts_with("stop(") {
+                format!(
+                    "stop({}, call. = FALSE)",
+                    r_text(&format!(
+                        "initial vector: matrix {mname} not found (Stata: r(111))"
+                    ))
+                )
+            } else {
+                m
+            };
+            from_matrix = Some((m, copy, skip));
+        }
+        let with_steps = from_matrix.is_some() || trace || showstep;
+        if with_steps
+            && (cns.is_some()
+                || opts.has("noconstant", 5)
+                || opts.has("exposure", 3)
+                || opts.has("offset", 6)
+                || self.sw.is_some())
+        {
+            return Err(no(format!(
+                "{name} with from(), trace or showstep and constraints(), noconstant, exposure(), offset() or stepwise is not translated yet"
             )));
         }
         if let Some(o) = opts.other(&known) {
@@ -1394,6 +1653,35 @@ impl Session {
             | Fit::Cluster2
             | Fit::Asclogit
             | Fit::Suest => {}
+        }
+        if with_steps {
+            for h in [
+                "stata_probit_newton",
+                "stata_ml_header",
+                "stata_matrix_list",
+                "stata_fmt",
+                "stata_tables",
+            ] {
+                self.helpers.insert(h);
+            }
+            let (m, copy, skip) = match &from_matrix {
+                Some((m, c, s)) => (m.as_str(), *c, *s),
+                None => ("NULL", false, false),
+            };
+            out.line(format!(
+                "stata_estimates <- stata_ml_opts(stata_estimates, {}, {}, from = {m}, copy = {}, skip = {}, trace = {}, showstep = {}, maxit = {})",
+                r_text(name),
+                r_text(&spec.dep),
+                r_logical(copy),
+                r_logical(skip),
+                r_logical(trace),
+                r_logical(showstep),
+                iterate_n.map_or("NULL".to_string(), |n| n.to_string())
+            ));
+            out.caveat(
+                "from(), trace and showstep as Stata 19: its Newton-Raphson path started at from() \
+                 (matched by name, or in order with copy) and printed step by step",
+            );
         }
         if let (Some(n), Fit::Logit | Fit::Probit) = (iterate_n, fit) {
             for h in ["stata_probit_newton", "stata_ml_header"] {
@@ -1651,7 +1939,11 @@ impl Session {
             // (stata_ml_iterations, line for line on probes); nbreg's in three stages
             let iterations = match fit {
                 // stepwise runs its final model without the log
-                _ if opts.has("nolog", 5) || self.sw.as_ref().is_some_and(|s| s.mark) => "NULL",
+                _ if (opts.has("nolog", 5) && !(trace || showstep))
+                    || self.sw.as_ref().is_some_and(|s| s.mark) =>
+                {
+                    "NULL"
+                }
                 Fit::Logit => "\"logit\"",
                 Fit::Probit => "\"probit\"",
                 Fit::Ologit => "\"ologit\"",
@@ -1673,7 +1965,7 @@ impl Session {
                 format!(", data = stata_slice({src}, stata_fit_rows(stata_estimates, {src}))")
             };
             out.line(format!(
-                "if (!stata_ml_print(stata_estimates, {}, robust = {}{nobs}, level = {}, label = {}, eform = {}, note = {}, iterations = {iterations}{data})) {{",
+                "if (!stata_ml_print(stata_estimates, {}, robust = {}{nobs}, level = {}, label = {}, eform = {}, note = {}, iterations = {iterations}{data}{})) {{",
                 r_text(title),
                 r_logical(robust),
                 r_number(level),
@@ -1683,6 +1975,11 @@ impl Session {
                     "NULL".to_string()
                 } else {
                     r_text(note)
+                },
+                if opts.has("nolog", 5) && (trace || showstep) {
+                    ", nolog = TRUE"
+                } else {
+                    ""
                 }
             ));
             true

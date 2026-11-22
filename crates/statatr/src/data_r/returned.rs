@@ -506,7 +506,8 @@ pub(super) const ERETURN_HELPER: &str = r##"stata_ereturn <- function(cmd, cmdli
     l <- stata_ml_ll(fit)
     if (!is.null(ll_0)) l[["ll_0"]] <- ll_0
     q <- sum(slopes)
-    chi2 <- if (robust) wald(slopes) else 2 * (l[["ll"]] - l[["ll_0"]])
+    nolr <- isTRUE(fit[["stata_count"]][["nolr"]])
+    chi2 <- if (robust || nolr) wald(slopes) else 2 * (l[["ll"]] - l[["ll_0"]])
     put(rank = sum(!is.na(b)), N = N, k = length(b), k_eq = k_eq, k_dv = 1, converged = if (isFALSE(fit[["stata_conv"]])) 0 else 1, rc = 0)
     if (!is.null(G)) put(N_clust = G)
     put(ll = l[["ll"]], k_eq_model = k_eq_model, ll_0 = l[["ll_0"]])
@@ -613,12 +614,12 @@ pub(super) const ERETURN_HELPER: &str = r##"stata_ereturn <- function(cmd, cmdli
     sc <- fit$stata_count
     l <- ml(2, ll_0 = if (!is.null(sc$ll_0)) sc$ll_0 else as.numeric(stats::logLik(f0)), aux = list(rank0 = 2))
     put(ll_c = if (!is.null(sc$ll_c)) sc$ll_c else as.numeric(stats::logLik(pois)), alpha = exp(b[["/lnalpha"]]), k_aux = 1)
-    r2_p(l)
+    if (!isTRUE(sc$nolr)) r2_p(l) else put(r2_p = NA_real_)
     put(cmdline = cmdline, cmd = "nbreg", predict = "nbreg_p")
     if (!is.null(extra$offset)) put(offset = extra$offset)
     put(dispers = "mean")
     weights()
-    put(chi2type = if (robust) "Wald" else "LR")
+    put(chi2type = if (robust || isTRUE(sc$nolr)) "Wald" else "LR")
     robust_macros()
     put(vce = vce, title = "Negative binomial regression", depvar = depvar, properties = "b V")
   } else if (cmd %in% c("ologit", "oprobit")) {
