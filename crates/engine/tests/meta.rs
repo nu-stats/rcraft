@@ -2870,6 +2870,14 @@ fn structured_slopes_fit(cov: &str, cols: &str, method: &str, names: &str, want:
         ("method", method),
         ("save", "fit"),
     ];
+    // which BLAS and how many threads, for a slow runner's log
+    let (_, blas, _) = run(
+        &mut e,
+        Source::Typed,
+        "cat(extSoftVersion()[['BLAS']], '| threads', Sys.getenv('OPENBLAS_NUM_THREADS'), \
+         '| cores', parallel::detectCores())",
+    );
+    eprintln!("{blas}");
     let started = Instant::now();
     let (outcome, text, _) = dialog(&mut e, "md3", &set, NO_PLOTS);
     eprintln!("{cols} {cov} {method}: {:?}", started.elapsed());
