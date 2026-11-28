@@ -3,7 +3,10 @@
 
 use eframe::egui::{self, RichText};
 use rcraft_engine::Engine;
-use rcraft_rcodegen::dialog::{Context, Frame, Spec, Style, TextRule, Values, Widget};
+use std::sync::Arc;
+
+use rcraft_catalog::plugin::PluginSpec;
+use rcraft_rcodegen::dialog::{Context, Dialog, Frame, Spec, Style, TextRule, Values, Widget};
 use rcraft_rdata::Table;
 
 use crate::look::Palette;
@@ -31,11 +34,11 @@ pub enum SpecAction {
         code: String,
     },
     /// Show the help page of this dialog.
-    Help(&'static Spec),
+    Help(Arc<dyn Dialog>),
 }
 
 struct Open {
-    spec: &'static Spec,
+    spec: Arc<dyn Dialog>,
     ctx: Context,
     values: Values,
     style: Style,
@@ -73,8 +76,17 @@ pub fn columns_of(table: &Table) -> Vec<rcraft_rcodegen::dialog::ColumnInfo> {
 
 impl SpecDialog {
     pub fn open(&mut self, spec: &'static Spec, ctx: Context) {
+        self.open_dialog(Arc::new(*spec), ctx);
+    }
+
+    /// Opens a dialog read from a plugin file; it is drawn by the same code.
+    pub fn open_plugin(&mut self, spec: Arc<PluginSpec>, ctx: Context) {
+        self.open_dialog(spec, ctx);
+    }
+
+    fn open_dialog(&mut self, spec: Arc<dyn Dialog>, ctx: Context) {
         let values = spec.defaults(&ctx);
-        let style = spec.styles.first().copied().unwrap_or_default();
+        let style = spec.styles().first().copied().unwrap_or_default();
         self.packages.reset();
         self.open = Some(Open {
             spec,
@@ -109,7 +121,7 @@ impl SpecDialog {
             return Vec::new();
         };
         open.spec
-            .widgets
+            .widgets()
             .iter()
             .filter(|w| matches!(w, Widget::Frame { .. }))
             .map(|w| open.values.text(w.id()).to_string())
@@ -131,7 +143,7 @@ impl SpecDialog {
     /// widget the text is the column names separated by commas.
     pub fn set_text(&mut self, id: &str, value: &str) {
         if let Some(open) = &mut self.open {
-            let many = open.spec.widgets.iter().any(|w| {
+            let many = open.spec.widgets().iter().any(|w| {
                 matches!(w, Widget::Variables { id: wid, .. }
                         | Widget::FrameVariables { id: wid, .. } if *wid == id)
             });
@@ -185,7 +197,9 @@ impl SpecDialog {
         let mut install = None;
         let mut cancel = false;
         let mut help = false;
-        egui::Window::new(open.spec.entry)
+        let title = open.spec.entry().to_string();
+        let spec = open.spec.clone();
+        egui::Window::new(title)
             .open(&mut keep)
             .collapsible(false)
             .resizable(true)
@@ -197,8 +211,8 @@ impl SpecDialog {
             .default_width(560.0)
             .default_pos(egui::pos2(280.0, 60.0))
             .show(ctx, |ui| {
-                ui.label(RichText::new(open.spec.about).color(pal.dim));
-                let subject = if rcraft_catalog::data::is_object_menu(open.spec.menu) {
+                ui.label(RichText::new(open.spec.about()).color(pal.dim));
+                let subject = if rcraft_catalog::data::is_object_menu(open.spec.menu()) {
                     "Object"
                 } else {
                     "Data frame"
@@ -214,18 +228,18 @@ impl SpecDialog {
                     .num_columns(2)
                     .spacing([12.0, 6.0])
                     .show(ui, |ui| {
-                        for w in open.spec.widgets {
+                        for w in spec.widgets() {
                             widget_row(ui, pal, open, w, &problems);
                         }
                     });
-                if open.spec.styles.len() > 1 {
+                if open.spec.styles().len() > 1 {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label("Code style");
                         egui::ComboBox::from_id_salt("spec-style")
                             .selected_text(open.style.label())
                             .show_ui(ui, |ui| {
-                                for s in open.spec.styles {
+                                for s in open.spec.styles() {
                                     ui.selectable_value(&mut open.style, *s, s.label());
                                 }
                             });
@@ -240,7 +254,7 @@ impl SpecDialog {
                     });
                 }
                 let needed = open.spec.packages(open.style);
-                if open.spec.styles.len() <= 1 && !needed.is_empty() {
+                if open.spec.styles().len() <= 1 && !needed.is_empty() {
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(format!("needs the R package {}", needed.join(", ")))
@@ -285,7 +299,7 @@ impl SpecDialog {
                                 result
                             };
                             run = Some(RunRequest {
-                                menu: open.spec.menu.to_string(),
+                                menu: open.spec.menu().to_string(),
                                 code: code.clone(),
                                 replaces: result == open.ctx.dataset,
                                 result,
@@ -301,7 +315,6 @@ impl SpecDialog {
                     }
                 });
             });
-        let spec = open.spec;
         if !keep || cancel || run.is_some() {
             self.open = None;
         }
@@ -315,7 +328,7 @@ impl SpecDialog {
 
 /// The file ending a save dialog is set to write, from its format or separator
 /// choice (or, for the two without one, the entry itself).
-fn suggested_extension(spec: &Spec, values: &Values) -> &'static str {
+fn suggested_extension(spec: &dyn Dialog, values: &Values) -> &'static str {
     match (values.text("format"), values.text("sep")) {
         ("rdata", _) => "RData",
         ("dta", _) => "dta",
@@ -330,7 +343,7 @@ fn suggested_extension(spec: &Spec, values: &Values) -> &'static str {
         ("feather", _) => "feather",
         (_, "tab") => "tsv",
         (_, "comma" | "semicolon") => "csv",
-        _ if spec.entry == "Excel workbook" => "xlsx",
+        _ if spec.entry() == "Excel workbook" => "xlsx",
         _ => "RData",
     }
 }
@@ -339,7 +352,7 @@ fn suggested_extension(spec: &Spec, values: &Values) -> &'static str {
 /// The system dialog has already asked about replacing a file that is there,
 /// so the dialog's own Replace box is ticked for it.
 fn browse_save(open: &mut Open, id: &str) {
-    let ext = suggested_extension(open.spec, &open.values);
+    let ext = suggested_extension(&*open.spec, &open.values);
     let mut chooser = rfd::FileDialog::new()
         .set_title("Save as")
         .set_file_name(format!("{}.{ext}", open.ctx.dataset))
@@ -355,7 +368,7 @@ fn browse_save(open: &mut Open, id: &str) {
         chooser = chooser.set_directory(dir);
     }
     if let Some(path) = chooser.save_file() {
-        if path.exists() && open.spec.widgets.iter().any(|w| w.id() == "replace") {
+        if path.exists() && open.spec.widgets().iter().any(|w| w.id() == "replace") {
             open.values.set_flag("replace", true);
         }
         open.values
@@ -646,6 +659,27 @@ mod tests {
         }
         assert!(frame(&mut d).is_none());
         assert!(d.is_open());
+    }
+
+    /// A dialog read from a plugin file is drawn by the same code as a built-in
+    /// one, and what Run would hand over comes from its template.
+    #[test]
+    fn a_plugin_dialog_draws_like_any_other_and_writes_its_template() {
+        let text = "menu = \"Statistics > My tools > Spread\"\nabout = \"mad\"\n\
+                    code = \"{out} <- stats::mad({x})\"\n\
+                    [[widget]]\nkind = \"variable\"\nname = \"x\"\n\
+                    [[widget]]\nkind = \"output\"\nname = \"out\"\ndefault = \"spread\"\n";
+        let spec = std::sync::Arc::new(PluginSpec::parse("spread.toml", text).expect("valid"));
+        let mut d = SpecDialog::default();
+        d.open_plugin(spec.clone(), ctx());
+        assert!(d.is_open());
+        assert_eq!(d.dataset(), Some("d"));
+        assert!(frame(&mut d).is_none());
+        assert!(matches!(d.code(), Some(Err(_))), "nothing chosen yet");
+        d.set_text("x", "x");
+        assert!(frame(&mut d).is_none());
+        assert_eq!(d.code(), Some(Ok("spread <- stats::mad(x)".to_string())));
+        assert!(d.is_open(), "drawing alone does not close it");
     }
 
     /// A long dialog (Bayesian regression is over 1,500 points tall) kept

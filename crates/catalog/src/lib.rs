@@ -21,6 +21,7 @@ pub mod multilevel;
 pub mod multivariate;
 pub mod panel;
 pub mod plot_export;
+pub mod plugin;
 pub mod postest;
 pub mod report;
 pub mod resampling;

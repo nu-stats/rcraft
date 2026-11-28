@@ -44,6 +44,12 @@ pub fn app_data_dir(env: &Env) -> Option<PathBuf> {
     }
 }
 
+/// Where dialog-spec plugins (P9.1) are read from: the `plugins` folder inside
+/// [`app_data_dir`]. It may not exist yet; nothing is created here.
+pub fn plugins_dir(env: &Env) -> Option<PathBuf> {
+    app_data_dir(env).map(|d| d.join("plugins"))
+}
+
 /// The folder that holds one package library per R minor version. It may
 /// not exist yet; nothing is created here.
 pub fn library_root(env: &Env) -> Option<PathBuf> {
