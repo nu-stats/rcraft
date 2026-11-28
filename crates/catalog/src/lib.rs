@@ -15,6 +15,7 @@ pub mod graphs;
 pub mod inference;
 pub mod iv;
 pub mod meta;
+pub mod ml;
 pub mod models;
 pub mod multilevel;
 pub mod multivariate;
@@ -102,6 +103,8 @@ const fn verified(name: &'static str, area: Area) -> Entry {
     }
 }
 
+// no entry is planned now; the next planned one is written with it
+#[allow(dead_code)]
 const fn planned(name: &'static str, area: Area) -> Entry {
     Entry {
         name,
@@ -250,6 +253,7 @@ pub const ENTRIES: &[Entry] = &[
     verified("Vector autoregression", Area::Statistics),
     verified("Forecast", Area::Statistics),
     verified("Time-series plot", Area::Statistics),
+    verified("Machine learning model", Area::Statistics),
     verified("Model fit", Area::Statistics),
     verified("Compare models", Area::Statistics),
     verified("Predicted values and residuals", Area::Statistics),
@@ -294,7 +298,7 @@ pub const ENTRIES: &[Entry] = &[
     verified("Help topic", Area::Help),
     verified("Search help", Area::Help),
     verified("Vignettes", Area::Help),
-    planned("RCraft manual", Area::Help),
+    verified("RCraft manual", Area::Help),
 ];
 
 #[cfg(test)]
