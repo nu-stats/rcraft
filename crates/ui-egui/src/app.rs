@@ -1,14 +1,16 @@
 //! The window: panes, menus and keys.
 
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{self, Align, Key, Layout, Modifiers, RichText, TextStyle};
+use rcraft_catalog::plugin::{self, PluginSpec};
 use rcraft_engine::{
     CommandId, DocKind, Engine, History, Item, Outcome, PackageIndexService, QueryId, Recall,
     Source,
 };
-use rcraft_rcodegen::dialog::Spec;
+use rcraft_rcodegen::dialog::{Dialog, Spec};
 use rcraft_rcodegen::dialog_help;
 use rcraft_rcodegen::help::{self, HelpCommand};
 use rcraft_rcodegen::packages::{package_to_install, Need};
@@ -239,6 +241,10 @@ enum Action {
     OpenPackages(PackagesTab),
     /// Open a catalog dialog on the data frame shown in Variables.
     OpenSpec(&'static Spec),
+    /// Open a dialog read from a plugin file (P9.1).
+    OpenPlugin(Arc<PluginSpec>),
+    /// Read the plugins folder again (Packages > Reload plugins).
+    ReloadPlugins,
     /// Open one of the Objects pane's dialogs on this object.
     OpenObjectSpec(&'static Spec, String),
     /// Open Export plot on this plot (its file name; empty: the newest).
@@ -353,6 +359,10 @@ pub struct App {
     side_tab: SideTab,
     type_filter: TypeFilter,
     import: ImportDialog,
+    /// Dialogs read from the plugins folder, shown in the menus (P9.1).
+    plugins: Vec<Arc<PluginSpec>>,
+    /// What loading the plugins has to say, for Results once R is up.
+    plugin_notes: Vec<String>,
     /// The open catalog dialog (Data menu), if any.
     spec_dialog: SpecDialog,
     /// A data frame to switch to once R lists it.
@@ -425,7 +435,15 @@ impl App {
         let start_folder = rcraft_rhost::folder::load(&Env::from_process());
         let mut import = ImportDialog::default();
         import.set_recent(recent.paths());
+        // tests never read the user's own plugins
+        let loaded = if cfg!(test) {
+            plugin::Loaded::default()
+        } else {
+            load_plugins()
+        };
         App {
+            plugin_notes: loaded.problems,
+            plugins: loaded.plugins,
             session_name: "R 1".to_string(),
             start_folder: start_folder.clone(),
             sessions: vec![SessionUi::hollow()],
@@ -1040,6 +1058,40 @@ impl App {
                         self.message = Some(format!("{}: open a data frame first.", spec.entry));
                     }
                 }
+            }
+            Action::OpenPlugin(spec) => {
+                let dialog_ctx = if spec.needs_data() {
+                    self.dataset
+                        .as_deref()
+                        .and_then(|name| self.dialog_context(name))
+                } else {
+                    // nothing to choose from a data frame: the dialog has no columns
+                    Some(rcraft_rcodegen::dialog::Context {
+                        dataset: "(plugin)".into(),
+                        frames: Vec::new(),
+                        columns: Vec::new(),
+                    })
+                };
+                match dialog_ctx {
+                    Some(dialog_ctx) => self.spec_dialog.open_plugin(spec, dialog_ctx),
+                    None => {
+                        self.message = Some(format!("{}: open a data frame first.", spec.entry()));
+                    }
+                }
+            }
+            Action::ReloadPlugins => {
+                let loaded = load_plugins();
+                let folder = plugins_folder().map_or_else(
+                    || "RCraft cannot tell where plugins are kept on this computer".to_string(),
+                    |d| d.display().to_string(),
+                );
+                let n = loaded.plugins.len();
+                self.plugins = loaded.plugins;
+                self.plugin_notes.push(format!(
+                    "{n} plugin{} loaded from {folder}. A plugin is one .toml file there.",
+                    if n == 1 { "" } else { "s" }
+                ));
+                self.plugin_notes.extend(loaded.problems);
             }
             Action::OpenObjectSpec(spec, name) => {
                 // an object has no columns to choose from
@@ -2141,6 +2193,23 @@ impl App {
             }
         }
 
+        // what loading the plugins had to say goes into Results once R is up
+        if !self.plugin_notes.is_empty() {
+            if let EngineState::Ready(engine) = &mut self.engine {
+                let notes = std::mem::take(&mut self.plugin_notes);
+                let bad = notes.iter().any(|n| n.starts_with("Plugin "));
+                let outcome = if bad { Outcome::Error } else { Outcome::Ok };
+                engine.echo(
+                    "Reload plugins",
+                    &notes.join(
+                        "
+",
+                    ),
+                    outcome,
+                );
+            }
+        }
+
         // a plot that has just been drawn is shown in the Graph tab
         if let EngineState::Ready(engine) = &self.engine {
             if self.graph.note_new(engine) {
@@ -2182,7 +2251,7 @@ impl App {
                 }
             }
             Some(SpecAction::Help(spec)) => {
-                self.help_window.show_dialog(dialog_help::for_spec(spec))
+                self.help_window.show_dialog(dialog_help::for_spec(&*spec))
             }
             Some(SpecAction::Install { code }) => {
                 actions.push(Action::Submit(
@@ -2361,6 +2430,7 @@ impl App {
                     .as_deref()
                     .is_some_and(|name| self.engine().is_some_and(|e| e.table(name).is_some()));
                 spec_menu(ui, has_data, rcraft_catalog::data::SPECS, out);
+                plugin_menu(ui, "Data", &self.plugins, has_data, out);
             });
             ui.menu_button("Statistics", |ui| {
                 let has_data = self
@@ -2368,6 +2438,7 @@ impl App {
                     .as_deref()
                     .is_some_and(|name| self.engine().is_some_and(|e| e.table(name).is_some()));
                 spec_menu(ui, has_data, rcraft_catalog::stats::SPECS, out);
+                plugin_menu(ui, "Statistics", &self.plugins, has_data, out);
             });
             ui.menu_button("Graphs", |ui| {
                 let has_data = self
@@ -2375,6 +2446,7 @@ impl App {
                     .as_deref()
                     .is_some_and(|name| self.engine().is_some_and(|e| e.table(name).is_some()));
                 spec_menu(ui, has_data, rcraft_catalog::graphs::SPECS, out);
+                plugin_menu(ui, "Graphs", &self.plugins, has_data, out);
                 ui.separator();
                 let has_plot = self
                     .engine()
@@ -2405,6 +2477,11 @@ impl App {
                         .small()
                         .color(pal.dim),
                 );
+                let has_data = self
+                    .dataset
+                    .as_deref()
+                    .is_some_and(|name| self.engine().is_some_and(|e| e.table(name).is_some()));
+                plugin_menu(ui, "Reports", &self.plugins, has_data, out);
             });
             ui.menu_button("Packages", |ui| {
                 if ui.button("Find and install…").clicked() {
@@ -2423,6 +2500,22 @@ impl App {
                     out.push(Action::OpenPackages(PackagesTab::OtherR));
                     ui.close_menu();
                 }
+                ui.separator();
+                if ui
+                    .button("Reload plugins")
+                    .on_hover_text(
+                        "Read the plugins folder again: one .toml file there is one menu entry",
+                    )
+                    .clicked()
+                {
+                    out.push(Action::ReloadPlugins);
+                    ui.close_menu();
+                }
+                let has_data = self
+                    .dataset
+                    .as_deref()
+                    .is_some_and(|name| self.engine().is_some_and(|e| e.table(name).is_some()));
+                plugin_menu(ui, "Packages", &self.plugins, has_data, out);
             });
             ui.menu_button("Session", |ui| {
                 if ui.button("Stop the running command").clicked() {
@@ -3597,6 +3690,75 @@ fn guide_link(ui: &mut egui::Ui, text: RichText, line: &str, out: &mut Vec<Actio
     }
 }
 
+/// Where plugins are kept on this computer.
+fn plugins_folder() -> Option<std::path::PathBuf> {
+    rcraft_rhost::library::plugins_dir(&Env::from_process())
+}
+
+/// Reads the plugins folder; a folder that is not there holds none.
+fn load_plugins() -> plugin::Loaded {
+    plugins_folder().map_or_else(plugin::Loaded::default, |dir| plugin::load_dir(&dir))
+}
+
+/// The plugins that belong in menu `top`, after its built-in entries; a path
+/// with more than two parts makes submenus ("Statistics > My tools > Robust").
+fn plugin_menu(
+    ui: &mut egui::Ui,
+    top: &str,
+    plugins: &[Arc<PluginSpec>],
+    has_data: bool,
+    out: &mut Vec<Action>,
+) {
+    let mine: Vec<&Arc<PluginSpec>> = plugins
+        .iter()
+        .filter(|p| p.path().first() == Some(&top))
+        .collect();
+    if mine.is_empty() {
+        return;
+    }
+    ui.separator();
+    plugin_level(ui, &mine, 1, has_data, out);
+}
+
+fn plugin_level(
+    ui: &mut egui::Ui,
+    specs: &[&Arc<PluginSpec>],
+    depth: usize,
+    has_data: bool,
+    out: &mut Vec<Action>,
+) {
+    let mut opened: Vec<String> = Vec::new();
+    for spec in specs {
+        let path = spec.path();
+        let Some(name) = path.get(depth).map(|n| n.to_string()) else {
+            continue;
+        };
+        if depth + 1 == path.len() {
+            let enabled = has_data || !spec.needs_data();
+            let button = ui
+                .add_enabled(enabled, egui::Button::new(format!("{name}…")))
+                .on_hover_text(spec.about())
+                .on_disabled_hover_text("Open a data frame first");
+            if button.clicked() {
+                out.push(Action::OpenPlugin(Arc::clone(spec)));
+                ui.close_menu();
+            }
+        } else if !opened.contains(&name) {
+            opened.push(name.clone());
+            let group: Vec<&Arc<PluginSpec>> = specs
+                .iter()
+                .filter(|s| {
+                    s.path().get(depth) == Some(&name.as_str()) && s.path().len() > depth + 1
+                })
+                .copied()
+                .collect();
+            ui.menu_button(name, |ui| {
+                plugin_level(ui, &group, depth + 1, has_data, out)
+            });
+        }
+    }
+}
+
 /// The submenu of a dialog whose menu path has three parts ("Data > Factor >
 /// Reference level" is in Factor); `None` for a plain Data menu entry.
 fn menu_group(spec: &'static Spec) -> Option<&'static str> {
@@ -4539,6 +4701,30 @@ display sw7b * 10";
         app.perform(&ctx, Action::SetTypeFilter(TypeFilter::Factors));
         assert_eq!(app.side_tab, SideTab::Objects);
         assert_eq!(app.type_filter, TypeFilter::Factors);
+    }
+
+    #[test]
+    fn a_plugin_entry_needs_a_data_frame_only_when_it_uses_one() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        let plugin = |text: &str| Arc::new(PluginSpec::parse("t.toml", text).expect("valid"));
+        let with_data = plugin(
+            "menu = \"Statistics > Tools > Spread\"\ncode = \"mad({x})\"\n\
+             [[widget]]\nkind = \"variable\"\nname = \"x\"\n",
+        );
+        app.perform(&ctx, Action::OpenPlugin(with_data));
+        assert!(!app.spec_dialog.is_open());
+        assert_eq!(
+            app.message.as_deref(),
+            Some("Spread: open a data frame first.")
+        );
+        let free = plugin("menu = \"Packages > Tools > Info\"\ncode = \"sessionInfo()\"\n");
+        app.perform(&ctx, Action::OpenPlugin(free));
+        assert!(app.spec_dialog.is_open());
+        assert_eq!(
+            app.spec_dialog.code(),
+            Some(Ok("sessionInfo()".to_string()))
+        );
     }
 
     #[test]

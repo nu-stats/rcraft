@@ -9,7 +9,7 @@
 //! are shown as R's, by the Help window.
 
 use crate::dialog::{
-    ColumnInfo, Context, Frame, Opt, Spec, Style, TextDefault, TextRule, Values, VarKind, Widget,
+    ColumnInfo, Context, Dialog, Frame, Opt, Style, TextDefault, TextRule, Values, VarKind, Widget,
 };
 
 /// One option of a dialog, as the page lists it.
@@ -233,7 +233,7 @@ fn sample_text(id: &str, rule: TextRule) -> Option<&'static str> {
 /// dialog whose boxes are all optional, each needed by one of its choices;
 /// the lists that may be empty are then left empty.
 fn sample_values(
-    spec: &Spec,
+    spec: &dyn Dialog,
     ctx: &Context,
     shift: usize,
     file: &str,
@@ -245,7 +245,7 @@ fn sample_values(
     let turn = shift.checked_rem(order.len()).unwrap_or(0);
     order.rotate_left(turn);
     let mut used: Vec<String> = Vec::new();
-    for w in spec.widgets {
+    for w in spec.widgets() {
         match *w {
             Widget::Variable {
                 id,
@@ -338,7 +338,7 @@ enum Optional {
 }
 
 /// The first values for which `spec` writes code in `style`, with that code.
-fn sample_code(spec: &Spec, ctx: &Context, style: Style) -> Option<String> {
+fn sample_code(spec: &dyn Dialog, ctx: &Context, style: Style) -> Option<String> {
     for optional in [Optional::Skip, Optional::All, Optional::Typed] {
         for shift in 0..ctx.columns.len().max(1) {
             for file in SAMPLE_FILES {
@@ -387,8 +387,8 @@ fn with_hint(first: String, hint: &str) -> String {
     }
 }
 
-fn options_of(spec: &Spec) -> Vec<OptionHelp> {
-    spec.widgets
+fn options_of(spec: &dyn Dialog) -> Vec<OptionHelp> {
+    spec.widgets()
         .iter()
         .map(|w| match *w {
             Widget::Variable {
@@ -455,14 +455,14 @@ fn options_of(spec: &Spec) -> Vec<OptionHelp> {
 }
 
 /// The help page of a catalog dialog.
-pub fn for_spec(spec: &Spec) -> DialogHelp {
+pub fn for_spec(spec: &dyn Dialog) -> DialogHelp {
     let ctx = sample_context();
-    let default_style = spec.styles.first().copied().unwrap_or_default();
+    let default_style = spec.styles().first().copied().unwrap_or_default();
     let example = sample_code(spec, &ctx, default_style);
     // functions from every style's code, so a dialog that can write two ways
     // links the functions of both
     let mut functions: Vec<String> = Vec::new();
-    for style in spec.styles {
+    for style in spec.styles() {
         if let Some(code) = sample_code(spec, &ctx, *style) {
             for f in functions_in(&code) {
                 if !functions.contains(&f) {
@@ -472,7 +472,7 @@ pub fn for_spec(spec: &Spec) -> DialogHelp {
         }
     }
     let other_style = spec
-        .styles
+        .styles()
         .iter()
         .skip(1)
         .map(|s| {
@@ -483,9 +483,9 @@ pub fn for_spec(spec: &Spec) -> DialogHelp {
         })
         .next();
     DialogHelp {
-        title: spec.entry.to_string(),
-        menu: spec.menu.to_string(),
-        about: spec.about.to_string(),
+        title: spec.entry().to_string(),
+        menu: spec.menu().to_string(),
+        about: spec.about().to_string(),
         options: options_of(spec),
         needs: spec
             .packages(default_style)
@@ -554,13 +554,14 @@ pub fn packages_window() -> DialogHelp {
 }
 
 /// Every style a spec can write, as a label (for tests and the page).
-pub fn style_labels(spec: &Spec) -> Vec<&'static str> {
-    spec.styles.iter().map(|s: &Style| s.label()).collect()
+pub fn style_labels(spec: &dyn Dialog) -> Vec<&'static str> {
+    spec.styles().iter().map(|s: &Style| s.label()).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialog::Spec;
 
     #[test]
     fn calls_are_found_outside_strings_comments_and_definitions() {

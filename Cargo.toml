@@ -39,6 +39,7 @@ rcraft-report = { path = "crates/report" }
 rcraft-catalog = { path = "crates/catalog" }
 rcraft-engine = { path = "crates/engine" }
 rcraft-ui-egui = { path = "crates/ui-egui" }
+toml_edit = "0.25.17"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

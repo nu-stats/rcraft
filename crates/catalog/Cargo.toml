@@ -14,6 +14,7 @@ layer = 4
 [dependencies]
 rcraft-core.workspace = true
 rcraft-rcodegen.workspace = true
+toml_edit.workspace = true
 
 [lints]
 workspace = true

@@ -318,11 +318,31 @@ pub fn no_check(_: &Args) -> Vec<Problem> {
     Vec::new()
 }
 
-impl Spec {
+/// A dialog the interface can draw: the built-in [`Spec`] (all `'static`) and
+/// the plugin specs read from text files at run time (`catalog::plugin`)
+/// both are one, so one renderer and one help page serve both. Only what
+/// differs between them is required; the rest is the same for every dialog.
+pub trait Dialog {
+    /// The dialog's name (`"Sort rows"`).
+    fn entry(&self) -> &str;
+    /// Where it sits, as the history and log show it (`"Data > Sort rows"`).
+    fn menu(&self) -> &str;
+    /// One line under the title saying what the dialog does.
+    fn about(&self) -> &str;
+    fn widgets(&self) -> &[Widget];
+    /// Packages needed whatever the style, beyond base R and the style's own.
+    fn needs(&self) -> &[&'static str];
+    /// The styles it can write, the first being the default.
+    fn styles(&self) -> &[Style];
+    /// Checks beyond each widget's own.
+    fn check(&self, args: &Args) -> Vec<Problem>;
+    /// The R, once every check has passed.
+    fn code(&self, args: &Args, style: Style) -> String;
+
     /// Every package the code needs in `style`: the dialog's own, then the
     /// style's, each once.
-    pub fn packages(&self, style: Style) -> Vec<&'static str> {
-        let mut out: Vec<&'static str> = self.needs.to_vec();
+    fn packages(&self, style: Style) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = self.needs().to_vec();
         for p in style.packages() {
             if !out.contains(p) {
                 out.push(p);
@@ -332,9 +352,9 @@ impl Spec {
     }
 
     /// The values a dialog opens with.
-    pub fn defaults(&self, ctx: &Context) -> Values {
+    fn defaults(&self, ctx: &Context) -> Values {
         let mut values = Values::default();
-        for w in self.widgets {
+        for w in self.widgets() {
             match *w {
                 Widget::Variable { id, .. } | Widget::Frame { id, .. } => values.set_text(id, ""),
                 Widget::Text { id, default, .. } => values.set_text(
@@ -357,7 +377,7 @@ impl Spec {
 
     /// The columns a [`Widget::FrameVariables`] offers: those of the data frame
     /// chosen in the widget it points at; none until one is chosen.
-    pub fn frame_choices<'a>(
+    fn frame_choices<'a>(
         &self,
         widget: &Widget,
         ctx: &'a Context,
@@ -372,7 +392,7 @@ impl Spec {
     }
 
     /// The columns a variable widget offers.
-    pub fn choices<'a>(&self, widget: &Widget, ctx: &'a Context) -> Vec<&'a ColumnInfo> {
+    fn choices<'a>(&self, widget: &Widget, ctx: &'a Context) -> Vec<&'a ColumnInfo> {
         let kinds: &[VarKind] = match widget {
             Widget::Variable { kinds, .. } | Widget::Variables { kinds, .. } => kinds,
             _ => return Vec::new(),
@@ -384,21 +404,21 @@ impl Spec {
     }
 
     /// Everything that stops the code from being made; empty when it can be.
-    pub fn problems(&self, ctx: &Context, values: &Values) -> Vec<Problem> {
+    fn problems(&self, ctx: &Context, values: &Values) -> Vec<Problem> {
         let mut out = Vec::new();
-        for w in self.widgets {
+        for w in self.widgets() {
             if let Some(p) = widget_problem(w, ctx, values) {
                 out.push(p);
             }
         }
         if out.is_empty() {
-            out.extend((self.check)(&Args { ctx, values }));
+            out.extend(self.check(&Args { ctx, values }));
         }
         out
     }
 
     /// The R, or why it cannot be made yet.
-    pub fn generate(
+    fn generate(
         &self,
         ctx: &Context,
         values: &Values,
@@ -408,12 +428,76 @@ impl Spec {
         if !problems.is_empty() {
             return Err(problems);
         }
-        let style = if self.styles.contains(&style) {
+        let style = if self.styles().contains(&style) {
             style
         } else {
-            self.styles.first().copied().unwrap_or_default()
+            self.styles().first().copied().unwrap_or_default()
         };
-        Ok((self.code)(&Args { ctx, values }, style))
+        Ok(self.code(&Args { ctx, values }, style))
+    }
+}
+
+impl Dialog for Spec {
+    fn entry(&self) -> &str {
+        self.entry
+    }
+    fn menu(&self) -> &str {
+        self.menu
+    }
+    fn about(&self) -> &str {
+        self.about
+    }
+    fn widgets(&self) -> &[Widget] {
+        self.widgets
+    }
+    fn needs(&self) -> &[&'static str] {
+        self.needs
+    }
+    fn styles(&self) -> &[Style] {
+        self.styles
+    }
+    fn check(&self, args: &Args) -> Vec<Problem> {
+        (self.check)(args)
+    }
+    fn code(&self, args: &Args, style: Style) -> String {
+        (self.code)(args, style)
+    }
+}
+
+/// The same calls on a [`Spec`] itself, so code that holds one needs no import.
+impl Spec {
+    pub fn packages(&self, style: Style) -> Vec<&'static str> {
+        Dialog::packages(self, style)
+    }
+
+    pub fn defaults(&self, ctx: &Context) -> Values {
+        Dialog::defaults(self, ctx)
+    }
+
+    pub fn frame_choices<'a>(
+        &self,
+        widget: &Widget,
+        ctx: &'a Context,
+        values: &Values,
+    ) -> Vec<&'a ColumnInfo> {
+        Dialog::frame_choices(self, widget, ctx, values)
+    }
+
+    pub fn choices<'a>(&self, widget: &Widget, ctx: &'a Context) -> Vec<&'a ColumnInfo> {
+        Dialog::choices(self, widget, ctx)
+    }
+
+    pub fn problems(&self, ctx: &Context, values: &Values) -> Vec<Problem> {
+        Dialog::problems(self, ctx, values)
+    }
+
+    pub fn generate(
+        &self,
+        ctx: &Context,
+        values: &Values,
+        style: Style,
+    ) -> Result<String, Vec<Problem>> {
+        Dialog::generate(self, ctx, values, style)
     }
 }
 
