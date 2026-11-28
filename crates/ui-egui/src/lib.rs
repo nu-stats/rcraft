@@ -18,6 +18,7 @@ pub mod look;
 mod manual;
 mod package_window;
 mod packages;
+mod plugins_window;
 mod project;
 mod properties;
 mod result_table;

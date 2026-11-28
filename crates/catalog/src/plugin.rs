@@ -609,7 +609,47 @@ fn is_widget_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-const KINDS_TEXT: &str = "data, variable, variables, number, text, choice, check, output";
+/// The widget kinds a plugin may use, with what each fills in. The parser's
+/// messages and `docs/coverage.md` both read this list.
+pub const WIDGET_KINDS: &[(&str, &str)] = &[
+    ("data", "another data frame of the workspace, as a name"),
+    ("variable", "one column, as a name"),
+    ("variables", "several columns, each a name, joined"),
+    ("number", "a number, as typed"),
+    ("text", "text as an R string, an R expression or a name"),
+    ("choice", "the chosen option's value, as written"),
+    ("check", "TRUE or FALSE"),
+    ("output", "the name the result is put in"),
+];
+
+/// What `{...}` may be in a plugin's `code`, with what it fills in.
+pub const PLACEHOLDERS: &[(&str, &str)] = &[
+    (
+        "{name}",
+        "what the widget called `name` holds, quoted for R",
+    ),
+    (
+        "{data}",
+        "the data frame the dialog works on; needs no widget",
+    ),
+    (
+        "{name:string}",
+        "a variable, variables or data widget written as an R string",
+    ),
+    ("{{ and }}", "a literal { and }"),
+];
+
+/// The version of the plugin file format, for the compatibility list. A new
+/// kind of widget, key or placeholder that older files cannot use raises it.
+pub const FORMAT_VERSION: u32 = 1;
+
+fn kinds_text() -> String {
+    WIDGET_KINDS
+        .iter()
+        .map(|(k, _)| *k)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 fn read_widgets(
     src: &Source,
@@ -629,7 +669,7 @@ fn read_widgets(
         let kind = src.text(table, "kind")?.ok_or_else(|| {
             error(
                 at,
-                format!("this widget has no `kind`: one of {KINDS_TEXT}."),
+                format!("this widget has no `kind`: one of {}.", kinds_text()),
             )
         })?;
         let name = src.text(table, "name")?.ok_or_else(|| {
@@ -841,7 +881,10 @@ fn read_widgets(
             other => {
                 return Err(error(
                     src.key(table, "kind"),
-                    format!("{other} is not a widget kind; the kinds are {KINDS_TEXT}."),
+                    format!(
+                        "{other} is not a widget kind; the kinds are {}.",
+                        kinds_text()
+                    ),
                 ));
             }
         };
@@ -1084,14 +1127,32 @@ pub struct Loaded {
     pub problems: Vec<String>,
 }
 
+/// One file of the plugins folder: its name and what became of it.
+struct Scanned {
+    file: String,
+    /// The plugin, or the message for Results (starting `Plugin <file> skipped`).
+    outcome: Result<Arc<PluginSpec>, String>,
+}
+
 /// Reads every `.toml` file in `dir` (in name order). A folder that is not
 /// there holds no plugins. A file that cannot be read or is wrong is skipped
 /// with a message, and so is one whose menu path is already taken by a
 /// built-in dialog or an earlier plugin.
 pub fn load_dir(dir: &Path) -> Loaded {
     let mut loaded = Loaded::default();
+    for s in scan(dir) {
+        match s.outcome {
+            Ok(spec) => loaded.plugins.push(spec),
+            Err(message) => loaded.problems.push(message),
+        }
+    }
+    loaded
+}
+
+fn scan(dir: &Path) -> Vec<Scanned> {
+    let mut out: Vec<Scanned> = Vec::new();
     let Ok(read) = std::fs::read_dir(dir) else {
-        return loaded;
+        return out;
     };
     let mut files: Vec<std::path::PathBuf> = read
         .filter_map(Result::ok)
@@ -1113,25 +1174,29 @@ pub fn load_dir(dir: &Path) -> Loaded {
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let skip = |message: String| Scanned {
+            file: name.clone(),
+            outcome: Err(message),
+        };
         let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_FILE_BYTES);
         if too_big {
-            loaded.problems.push(format!(
+            out.push(skip(format!(
                 "Plugin {name} skipped: the file is larger than {} KB.",
                 MAX_FILE_BYTES / 1024
-            ));
+            )));
             continue;
         }
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) => {
-                loaded
-                    .problems
-                    .push(format!("Plugin {name} skipped: it cannot be read ({e})."));
+                out.push(skip(format!(
+                    "Plugin {name} skipped: it cannot be read ({e})."
+                )));
                 continue;
             }
         };
         match PluginSpec::parse(&name, &text) {
-            Err(e) => loaded.problems.push(format!("Plugin {name} skipped, {e}")),
+            Err(e) => out.push(skip(format!("Plugin {name} skipped, {e}"))),
             Ok(spec) => {
                 if taken.contains(&spec.menu) {
                     let by = owners
@@ -1140,19 +1205,182 @@ pub fn load_dir(dir: &Path) -> Loaded {
                         .map_or("RCraft itself".to_string(), |(_, f)| {
                             format!("the plugin {f}")
                         });
-                    loaded.problems.push(format!(
+                    out.push(skip(format!(
                         "Plugin {name} skipped: \"{}\" is already a menu entry of {by}.",
                         spec.menu
-                    ));
+                    )));
                 } else {
                     taken.push(spec.menu.clone());
-                    owners.push((spec.menu.clone(), name));
-                    loaded.plugins.push(Arc::new(spec));
+                    owners.push((spec.menu.clone(), name.clone()));
+                    out.push(Scanned {
+                        file: name,
+                        outcome: Ok(Arc::new(spec)),
+                    });
                 }
             }
         }
     }
-    loaded
+    out
+}
+
+// ---------------------------------------------------------------------
+// managing and sharing plugin files (P9.2)
+
+/// A file of the plugins folder, for the Plugins window's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    /// The file's name.
+    pub file: String,
+    /// Its menu path; empty when the file is not usable.
+    pub menu: String,
+    /// The R packages it needs.
+    pub needs: Vec<String>,
+    /// Why it is not loaded, if it is not.
+    pub problem: Option<String>,
+}
+
+/// The files of the plugins folder, in name order, each with its menu path
+/// and packages, or what is wrong with it. A folder that is not there holds
+/// none. The `removed` folder is not looked into.
+pub fn list_dir(dir: &Path) -> Vec<Installed> {
+    scan(dir)
+        .into_iter()
+        .map(|s| match s.outcome {
+            Ok(spec) => Installed {
+                file: s.file,
+                menu: spec.menu.clone(),
+                needs: spec.needs.iter().map(|n| (*n).to_string()).collect(),
+                problem: None,
+            },
+            Err(message) => Installed {
+                file: s.file,
+                menu: String::new(),
+                needs: Vec::new(),
+                problem: Some(message),
+            },
+        })
+        .collect()
+}
+
+/// The folder a removed plugin file is moved to, inside the plugins folder.
+pub const REMOVED_FOLDER: &str = "removed";
+
+/// A plain `.toml` file name: no folder part, not hidden.
+fn is_plugin_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && Path::new(name)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+}
+
+/// Copies the plugin file `from` into `dir`, unchanged, after checking it as
+/// loading would: it must be a file of at most [`MAX_FILE_BYTES`], valid, and
+/// its menu path must be free. A file of the same name already in `dir` is
+/// never overwritten. Returns the file's name.
+pub fn import(dir: &Path, from: &Path) -> Result<String, String> {
+    let name = from
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !is_plugin_file_name(&name) {
+        return Err("A plugin is a file whose name ends in .toml.".into());
+    }
+    let meta = std::fs::metadata(from).map_err(|e| format!("{name} cannot be read ({e})."))?;
+    if !meta.is_file() {
+        return Err(format!("{name} is not a file."));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "{name} is larger than {} KB, the most a plugin file may be.",
+            MAX_FILE_BYTES / 1024
+        ));
+    }
+    let bytes = std::fs::read(from).map_err(|e| format!("{name} cannot be read ({e})."))?;
+    let text = String::from_utf8(bytes.clone())
+        .map_err(|_| format!("{name} is not text (it must be UTF-8)."))?;
+    let spec =
+        PluginSpec::parse(&name, &text).map_err(|e| format!("{name} is not a plugin: {e}"))?;
+    let target = dir.join(&name);
+    if target.exists() {
+        return Err(format!(
+            "The plugins folder already has {name}. Remove it first to bring in another."
+        ));
+    }
+    let owner = scan(dir).into_iter().find_map(|s| {
+        s.outcome
+            .ok()
+            .filter(|p| p.menu == spec.menu)
+            .map(|_| s.file)
+    });
+    if let Some(owner) = owner {
+        return Err(format!(
+            "\"{}\" is already a menu entry of the plugin {owner}.",
+            spec.menu
+        ));
+    }
+    if crate::all_specs().iter().any(|s| s.menu == spec.menu)
+        || RESERVED_MENUS.contains(&spec.menu.as_str())
+    {
+        return Err(format!(
+            "\"{}\" is already a menu entry of RCraft itself.",
+            spec.menu
+        ));
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("The plugins folder cannot be made ({e})."))?;
+    std::fs::write(&target, bytes).map_err(|e| format!("{name} cannot be copied in ({e})."))?;
+    Ok(name)
+}
+
+/// Writes the plugin file `file` of `dir` to `to`, byte for byte.
+pub fn export(dir: &Path, file: &str, to: &Path) -> Result<(), String> {
+    if !is_plugin_file_name(file) {
+        return Err(format!("{file} is not a plugin file name."));
+    }
+    let from = dir.join(file);
+    let bytes = std::fs::read(&from).map_err(|e| format!("{file} cannot be read ({e})."))?;
+    let same = match (std::fs::canonicalize(&from), std::fs::canonicalize(to)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if same {
+        return Err("That is the plugin file itself; choose another place.".into());
+    }
+    std::fs::write(to, bytes)
+        .map_err(|e| format!("It cannot be written to {} ({e}).", to.display()))
+}
+
+/// Takes a plugin file out of use by moving it to the `removed` folder inside
+/// `dir` (a name already there gets a number). The file is never deleted.
+/// Returns where it went.
+pub fn remove(dir: &Path, file: &str) -> Result<std::path::PathBuf, String> {
+    if !is_plugin_file_name(file) {
+        return Err(format!("{file} is not a plugin file name."));
+    }
+    let from = dir.join(file);
+    if !from.is_file() {
+        return Err(format!("{file} is not in the plugins folder."));
+    }
+    let bin = dir.join(REMOVED_FOLDER);
+    std::fs::create_dir_all(&bin)
+        .map_err(|e| format!("The removed folder cannot be made ({e})."))?;
+    let stem = Path::new(file)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut to = bin.join(file);
+    let mut n = 1;
+    while to.exists() {
+        n += 1;
+        if n > 10_000 {
+            return Err("The removed folder holds too many copies of that name.".into());
+        }
+        to = bin.join(format!("{stem}-{n}.toml"));
+    }
+    std::fs::rename(&from, &to).map_err(|e| format!("{file} cannot be moved ({e})."))?;
+    Ok(to)
 }
 
 #[cfg(test)]
@@ -1495,6 +1723,108 @@ name = "s"
         assert!(loaded.problems[2].contains("RCraft itself"));
         // a folder that is not there holds none
         assert!(load_dir(&dir).plugins.is_empty());
+    }
+
+    /// P9.2: a plugin goes from one person's folder to another's, byte for
+    /// byte, and removing one moves it aside rather than deleting it.
+    #[test]
+    fn specs_export_and_import_unchanged() {
+        let root = std::env::temp_dir().join(format!("rcraft-p92-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mine = root.join("mine");
+        let theirs = root.join("theirs");
+        let shared = root.join("robust-shared.toml");
+        assert!(std::fs::create_dir_all(&mine).is_ok());
+        // CRLF and a trailing comment: nothing about the file may be tidied
+        let text = format!(
+            "{}\r\n# shared by a colleague\r\n",
+            SAMPLE.replace('\n', "\r\n")
+        );
+        assert!(std::fs::write(mine.join("robust.toml"), &text).is_ok());
+
+        // the list shows the menu path and the packages
+        let listed = list_dir(&mine);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].file, "robust.toml");
+        assert_eq!(listed[0].menu, "Statistics > My tools > Robust regression");
+        assert_eq!(listed[0].needs, ["MASS"]);
+        assert_eq!(listed[0].problem, None);
+
+        // export, then import into a folder that is not there yet
+        assert_eq!(export(&mine, "robust.toml", &shared), Ok(()));
+        assert_eq!(
+            import(&theirs, &shared),
+            Ok("robust-shared.toml".to_string())
+        );
+        let original = std::fs::read(mine.join("robust.toml")).unwrap_or_default();
+        assert_eq!(original, text.as_bytes());
+        assert_eq!(std::fs::read(&shared).unwrap_or_default(), original);
+        assert_eq!(
+            std::fs::read(theirs.join("robust-shared.toml")).unwrap_or_default(),
+            original
+        );
+        assert_eq!(load_dir(&theirs).plugins.len(), 1);
+
+        // nothing is overwritten, and a menu path is never taken twice
+        let again = import(&theirs, &shared).unwrap_err();
+        assert!(again.contains("already has"), "{again}");
+        let copy = root.join("copy.toml");
+        assert!(std::fs::write(&copy, &text).is_ok());
+        let clash = import(&theirs, &copy).unwrap_err();
+        assert!(clash.contains("robust-shared.toml"), "{clash}");
+        // a file is checked first: a wrong one reaches nobody's folder
+        let bad = root.join("bad.toml");
+        assert!(std::fs::write(&bad, "menu = \"Data > Mine\"\ncode = \"{x}\"\n").is_ok());
+        let refused = import(&theirs, &bad).unwrap_err();
+        assert!(refused.contains("line 2"), "{refused}");
+        assert!(!theirs.join("bad.toml").exists());
+        let not_toml = root.join("notes.txt");
+        assert!(std::fs::write(&not_toml, "hello").is_ok());
+        assert!(import(&theirs, &not_toml).is_err());
+        let big = root.join("big.toml");
+        assert!(std::fs::write(&big, "#".repeat(MAX_FILE_BYTES as usize + 1)).is_ok());
+        assert!(import(&theirs, &big).unwrap_err().contains("larger"));
+        // a plugin file cannot be exported over itself
+        assert!(export(&mine, "robust.toml", &mine.join("robust.toml")).is_err());
+        assert!(export(&mine, "..\\evil.toml", &shared).is_err());
+
+        // remove: the file moves to `removed`, is not loaded, is never deleted,
+        // and a second one of the same name gets its own copy
+        let moved = remove(&theirs, "robust-shared.toml").expect("it moves");
+        assert_eq!(std::fs::read(&moved).unwrap_or_default(), original);
+        assert!(moved.starts_with(theirs.join(REMOVED_FOLDER)));
+        assert!(!theirs.join("robust-shared.toml").exists());
+        assert!(load_dir(&theirs).plugins.is_empty());
+        assert!(list_dir(&theirs).is_empty());
+        assert!(remove(&theirs, "robust-shared.toml").is_err());
+        assert_eq!(
+            import(&theirs, &shared),
+            Ok("robust-shared.toml".to_string())
+        );
+        let second = remove(&theirs, "robust-shared.toml").expect("it moves");
+        assert_ne!(second, moved);
+        assert!(moved.exists() && second.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_listed_widget_kind_is_one_the_parser_reads() {
+        for (kind, _) in WIDGET_KINDS {
+            let text = format!(
+                "menu = \"Data > Mine\"\ncode = \"{{w}}\"\n[[widget]]\nkind = \"{kind}\"\nname = \"w\"\n"
+            );
+            if let Err(e) = PluginSpec::parse("k.toml", &text) {
+                assert!(!e.message.contains("is not a widget kind"), "{kind}: {e}");
+            }
+        }
+        let e = PluginSpec::parse(
+            "k.toml",
+            "menu = \"Data > Mine\"\ncode = \"{w}\"\n[[widget]]\nkind = \"nope\"\nname = \"w\"\n",
+        )
+        .unwrap_err();
+        for (kind, _) in WIDGET_KINDS {
+            assert!(e.message.contains(kind), "{e}");
+        }
     }
 
     #[test]

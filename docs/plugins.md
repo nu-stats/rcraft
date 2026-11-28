@@ -84,3 +84,22 @@ A file is at most 64 KB, with at most 40 widgets, 60 options a choice and
 20,000 characters of code. The code runs with the same rights as anything else
 typed into RCraft: only add plugins you trust, and read what the dialog shows
 under "R that will run" before you press Run.
+
+## Managing and sharing
+
+**Packages > Plugins** lists the files in the plugins folder: each one's menu
+path, the R packages it needs and whether they are installed (the Installed
+packages list tells it; until R has listed them it says "not checked yet"). A
+file that is wrong is listed with what is wrong.
+
+- **Import** copies a `.toml` file in. It is checked first, as at start: a file
+  that is wrong, larger than 64 KB, or whose menu path is taken is refused and
+  nothing is copied. A file of the same name is never overwritten.
+- **Export** writes a copy of a plugin file where you choose, byte for byte, so
+  it can be sent to someone and imported there.
+- **Remove** moves the file into the `removed` folder inside the plugins folder
+  (a second file of the same name gets a number). Nothing is deleted; move the
+  file back to use it again.
+
+What a file may use, by format version, is listed in `docs/coverage.md`
+under "Plugin format"; it is generated from the same lists the loader reads.

@@ -29,6 +29,7 @@ use crate::help_window::{HelpOut, HelpWindow};
 use crate::import_dialog::{DialogAction, ImportDialog};
 use crate::look::{self, Accent, Palette};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
+use crate::plugins_window::{PluginsOut, PluginsWindow};
 use crate::project;
 use crate::script_file::ScriptFile;
 use crate::script_tools;
@@ -243,6 +244,8 @@ enum Action {
     OpenSpec(&'static Spec),
     /// Open a dialog read from a plugin file (P9.1).
     OpenPlugin(Arc<PluginSpec>),
+    /// Open the Plugins window (Packages > Plugins, P9.2).
+    OpenPlugins,
     /// Read the plugins folder again (Packages > Reload plugins).
     ReloadPlugins,
     /// Open one of the Objects pane's dialogs on this object.
@@ -374,6 +377,8 @@ pub struct App {
     /// The CRAN package list, cached on this computer.
     package_index: PackageIndexService,
     packages_window: PackagesWindow,
+    /// The Plugins window: list, import, export, remove (P9.2).
+    plugins_window: PluginsWindow,
     help_window: HelpWindow,
     /// What Tab could complete the `rc` line to, when it was more than one word.
     completions: Vec<String>,
@@ -485,6 +490,7 @@ impl App {
             },
             package_index: PackageIndexService::for_machine(&Env::from_process()),
             packages_window: PackagesWindow::default(),
+            plugins_window: PluginsWindow::default(),
             help_window: HelpWindow::default(),
             completions: Vec::new(),
             tab_pending: None,
@@ -1079,6 +1085,7 @@ impl App {
                     }
                 }
             }
+            Action::OpenPlugins => self.plugins_window.open(plugins_folder().as_deref()),
             Action::ReloadPlugins => {
                 let loaded = load_plugins();
                 let folder = plugins_folder().map_or_else(
@@ -2193,6 +2200,20 @@ impl App {
             }
         }
 
+        if self.plugins_window.is_open() {
+            let names = self.packages_window.installed_names();
+            let folder = plugins_folder();
+            let shown = self.plugins_window.show(
+                ctx,
+                folder.as_deref(),
+                (!names.is_empty()).then_some(names.as_slice()),
+            );
+            if let Some(PluginsOut::Changed(say)) = shown {
+                self.perform(ctx, Action::ReloadPlugins);
+                self.plugin_notes.insert(0, say);
+            }
+        }
+
         // what loading the plugins had to say goes into Results once R is up
         if !self.plugin_notes.is_empty() {
             if let EngineState::Ready(engine) = &mut self.engine {
@@ -2501,6 +2522,16 @@ impl App {
                     ui.close_menu();
                 }
                 ui.separator();
+                if ui
+                    .button("Plugins…")
+                    .on_hover_text(
+                        "The plugin files: import one, export one to share, or remove one",
+                    )
+                    .clicked()
+                {
+                    out.push(Action::OpenPlugins);
+                    ui.close_menu();
+                }
                 if ui
                     .button("Reload plugins")
                     .on_hover_text(

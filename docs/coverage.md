@@ -203,3 +203,27 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 | Search help | verified |
 | Vignettes | verified |
 | RCraft manual | verified |
+
+## Plugin format
+
+Dialog-spec plugins (`docs/plugins.md`) use format version **1**. A file is at most 64 KB with at most 40 widgets.
+
+Menus a plugin may add to: Data, Statistics, Graphs, Reports, Packages.
+
+| Widget kind | Fills in |
+|---|---|
+| `data` | another data frame of the workspace, as a name |
+| `variable` | one column, as a name |
+| `variables` | several columns, each a name, joined |
+| `number` | a number, as typed |
+| `text` | text as an R string, an R expression or a name |
+| `choice` | the chosen option's value, as written |
+| `check` | TRUE or FALSE |
+| `output` | the name the result is put in |
+
+| Placeholder in `code` | Fills in |
+|---|---|
+| `{name}` | what the widget called `name` holds, quoted for R |
+| `{data}` | the data frame the dialog works on; needs no widget |
+| `{name:string}` | a variable, variables or data widget written as an R string |
+| `{{ and }}` | a literal { and } |
