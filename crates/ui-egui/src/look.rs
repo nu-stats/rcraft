@@ -144,23 +144,36 @@ pub fn mix(a: Color32, b: Color32, percent: u8) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
-/// Sets fonts and sizes once, when the window opens.
-pub fn apply_static(ctx: &egui::Context) {
+/// Sets fonts and sizes once, when the window opens, at body size `font_size`
+/// points (Edit > Preferences; 14 is the standard).
+pub fn apply_static(ctx: &egui::Context, font_size: f32) {
     system_fonts(ctx);
+    apply_font_size(ctx, font_size);
     ctx.all_styles_mut(|style| {
-        use FontFamily::{Monospace, Proportional};
-        style.text_styles = [
-            (TextStyle::Small, FontId::new(11.5, Proportional)),
-            (TextStyle::Body, FontId::new(14.0, Proportional)),
-            (TextStyle::Button, FontId::new(14.0, Proportional)),
-            (TextStyle::Heading, FontId::new(15.5, Proportional)),
-            (TextStyle::Monospace, FontId::new(13.5, Monospace)),
-        ]
-        .into();
         style.spacing.item_spacing = egui::vec2(8.0, 5.0);
         style.spacing.button_padding = egui::vec2(10.0, 4.0);
         style.spacing.menu_margin = egui::Margin::same(6.0);
         style.spacing.interact_size.y = 24.0;
+    });
+}
+
+/// Sets the text sizes from the body size, keeping their proportions.
+pub fn apply_font_size(ctx: &egui::Context, body: f32) {
+    let scale = if body.is_finite() {
+        body.clamp(10.0, 24.0) / 14.0
+    } else {
+        1.0
+    };
+    ctx.all_styles_mut(|style| {
+        use FontFamily::{Monospace, Proportional};
+        style.text_styles = [
+            (TextStyle::Small, FontId::new(11.5 * scale, Proportional)),
+            (TextStyle::Body, FontId::new(14.0 * scale, Proportional)),
+            (TextStyle::Button, FontId::new(14.0 * scale, Proportional)),
+            (TextStyle::Heading, FontId::new(15.5 * scale, Proportional)),
+            (TextStyle::Monospace, FontId::new(13.5 * scale, Monospace)),
+        ]
+        .into();
     });
 }
 

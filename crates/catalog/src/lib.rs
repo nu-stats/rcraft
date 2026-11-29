@@ -307,6 +307,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_catalog_dialog_starts_in_the_preferred_style_when_it_offers_it() {
+        use rcraft_rcodegen::dialog::{Dialog, Style};
+        for spec in all_specs() {
+            for preferred in [Style::Base, Style::Tidyverse] {
+                let start = spec.start_style(preferred);
+                assert!(spec.styles.contains(&start), "{}", spec.entry);
+                if spec.styles.contains(&preferred) {
+                    assert_eq!(start, preferred, "{}", spec.entry);
+                } else {
+                    assert_eq!(Some(&start), spec.styles.first(), "{}", spec.entry);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_dialog_has_a_help_page_with_an_example_and_function_links() {
         let specs = all_specs();
         assert!(specs.len() > 60, "{} dialogs", specs.len());

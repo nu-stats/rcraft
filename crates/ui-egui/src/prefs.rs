@@ -1,0 +1,458 @@
+//! Edit > Preferences (P9.3): the settings kept between runs, and the window
+//! that changes them.
+//!
+//! The file lives in RCraft's own folder (`preferences.txt`, one `key=value`
+//! line each), the way the recent-files list does. Keeping preferences is a
+//! convenience, so nothing here fails loudly: a missing, unreadable or damaged
+//! file means the defaults (a bad line costs only that setting), and a file
+//! that cannot be saved leaves the preference in force for this run.
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, RichText};
+use rcraft_engine::package_index::snapshot_mirror;
+use rcraft_rcodegen::dialog::Style;
+use rcraft_rhost::library::app_data_dir;
+use rcraft_rhost::Env;
+
+/// The body text size the window starts with, in points.
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+pub const MIN_FONT_SIZE: f32 = 10.0;
+pub const MAX_FONT_SIZE: f32 = 24.0;
+
+/// Light, dark, or whichever the computer is using.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Theme::System => "Match the system",
+            Theme::Light => "Light",
+            Theme::Dark => "Dark",
+        }
+    }
+
+    pub fn egui(self) -> egui::ThemePreference {
+        match self {
+            Theme::System => egui::ThemePreference::System,
+            Theme::Light => egui::ThemePreference::Light,
+            Theme::Dark => egui::ThemePreference::Dark,
+        }
+    }
+
+    pub fn of(pref: egui::ThemePreference) -> Theme {
+        match pref {
+            egui::ThemePreference::System => Theme::System,
+            egui::ThemePreference::Light => Theme::Light,
+            egui::ThemePreference::Dark => Theme::Dark,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Theme::System => "system",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        }
+    }
+
+    fn from_key(text: &str) -> Option<Theme> {
+        Theme::ALL.into_iter().find(|t| t.key() == text)
+    }
+}
+
+fn style_key(style: Style) -> &'static str {
+    match style {
+        Style::Base => "base",
+        Style::Tidyverse => "tidyverse",
+    }
+}
+
+fn style_from_key(text: &str) -> Option<Style> {
+    [Style::Base, Style::Tidyverse]
+        .into_iter()
+        .find(|s| style_key(*s) == text)
+}
+
+/// The settings, and where they are kept (nowhere, for a run that keeps none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prefs {
+    /// The code style every dialog opens in, when it offers it.
+    pub style: Style,
+    /// A dated CRAN snapshot (`YYYY-MM-DD`) packages are installed from; `None`
+    /// uses the mirror chosen in the Packages window.
+    pub snapshot: Option<String>,
+    pub theme: Theme,
+    /// The body text size in points.
+    pub font_size: f32,
+    file: Option<PathBuf>,
+}
+
+impl Default for Prefs {
+    fn default() -> Prefs {
+        Prefs {
+            style: Style::default(),
+            snapshot: None,
+            theme: Theme::default(),
+            font_size: DEFAULT_FONT_SIZE,
+            file: None,
+        }
+    }
+}
+
+/// Where the preferences are kept on this machine.
+pub fn prefs_file(env: &Env) -> Option<PathBuf> {
+    app_data_dir(env).map(|d| d.join("preferences.txt"))
+}
+
+impl Prefs {
+    /// The preferences kept in `file` (the defaults when there is none, or it
+    /// cannot be read). With `None` they live in memory only.
+    pub fn at(file: Option<PathBuf>) -> Prefs {
+        let mut prefs = Prefs {
+            file,
+            ..Prefs::default()
+        };
+        if let Some(bytes) = prefs.file.as_ref().and_then(|f| std::fs::read(f).ok()) {
+            // a file that is not text is a damaged one
+            if let Ok(text) = String::from_utf8(bytes) {
+                prefs.read(&text);
+            }
+        }
+        prefs
+    }
+
+    /// The preferences for this machine. Tests never read the user's own.
+    pub fn load(env: &Env) -> Prefs {
+        if cfg!(test) {
+            return Prefs::default();
+        }
+        Prefs::at(prefs_file(env))
+    }
+
+    /// Takes each good `key=value` line; a bad line or a key not known leaves
+    /// that setting as it was.
+    fn read(&mut self, text: &str) {
+        for line in text.lines().take(100) {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            match key.trim() {
+                "style" => {
+                    if let Some(s) = style_from_key(value) {
+                        self.style = s;
+                    }
+                }
+                "snapshot" => {
+                    if snapshot_mirror(value).is_ok() {
+                        self.snapshot = Some(value.to_string());
+                    }
+                }
+                "theme" => {
+                    if let Some(t) = Theme::from_key(value) {
+                        self.theme = t;
+                    }
+                }
+                "font_size" => {
+                    if let Some(size) = value.parse::<f32>().ok().and_then(valid_size) {
+                        self.font_size = size;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut text = format!(
+            "style={}\ntheme={}\nfont_size={}\n",
+            style_key(self.style),
+            self.theme.key(),
+            self.font_size
+        );
+        if let Some(date) = &self.snapshot {
+            text.push_str(&format!("snapshot={date}\n"));
+        }
+        text
+    }
+
+    /// Writes the file; false when it could not be (the preference stays in
+    /// force for this run).
+    pub fn save(&self) -> bool {
+        let Some(file) = &self.file else { return true };
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // write beside it and rename, so a crash cannot leave half a file
+        let temp = file.with_extension("tmp");
+        if std::fs::write(&temp, self.text()).is_ok() && std::fs::rename(&temp, file).is_ok() {
+            true
+        } else {
+            let _ = std::fs::remove_file(&temp);
+            false
+        }
+    }
+
+    /// Back to the defaults (and saved so).
+    pub fn reset(&mut self) {
+        *self = Prefs {
+            file: self.file.take(),
+            ..Prefs::default()
+        };
+        self.save();
+    }
+
+    /// The dated repository packages install from, when a snapshot is set.
+    pub fn snapshot_repository(&self) -> Option<String> {
+        self.snapshot
+            .as_deref()
+            .and_then(|d| snapshot_mirror(d).ok())
+    }
+}
+
+/// A size in points the window can use: finite and between the limits.
+fn valid_size(size: f32) -> Option<f32> {
+    (size.is_finite() && (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size)).then_some(size)
+}
+
+/// What the app does after the window.
+pub enum PrefsOut {
+    /// Something changed: apply it (theme, font size, snapshot, style).
+    Changed,
+}
+
+#[derive(Default)]
+pub struct PrefsWindow {
+    open: bool,
+    /// The snapshot box as typed, before it is a date.
+    snapshot_text: String,
+    note: Option<String>,
+}
+
+impl PrefsWindow {
+    pub fn open(&mut self, prefs: &Prefs) {
+        self.open = true;
+        self.snapshot_text = prefs.snapshot.clone().unwrap_or_default();
+        self.note = None;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs) -> Option<PrefsOut> {
+        if !self.open {
+            return None;
+        }
+        let mut out = None;
+        let mut open = true;
+        egui::Window::new("Preferences")
+            .open(&mut open)
+            .default_width(460.0)
+            .show(ctx, |ui| self.body(ui, prefs, &mut out));
+        if !open {
+            self.open = false;
+        }
+        out
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, prefs: &mut Prefs, out: &mut Option<PrefsOut>) {
+        let mut changed = false;
+        egui::Grid::new("preferences")
+            .num_columns(2)
+            .spacing([12.0, 8.0])
+            .show(ui, |ui| {
+                ui.label("Code style");
+                ui.horizontal(|ui| {
+                    for style in [Style::Base, Style::Tidyverse] {
+                        changed |= ui
+                            .selectable_value(&mut prefs.style, style, style.label())
+                            .changed();
+                    }
+                });
+                ui.end_row();
+
+                ui.label("Theme");
+                egui::ComboBox::from_id_salt("pref-theme")
+                    .selected_text(prefs.theme.label())
+                    .show_ui(ui, |ui| {
+                        for t in Theme::ALL {
+                            changed |= ui
+                                .selectable_value(&mut prefs.theme, t, t.label())
+                                .changed();
+                        }
+                    });
+                ui.end_row();
+
+                ui.label("Font size");
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut prefs.font_size, MIN_FONT_SIZE..=MAX_FONT_SIZE)
+                            .step_by(0.5)
+                            .suffix(" pt"),
+                    )
+                    .changed();
+                ui.end_row();
+
+                ui.label("Package snapshot");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.snapshot_text)
+                            .hint_text("YYYY-MM-DD")
+                            .desired_width(110.0),
+                    );
+                    if ui.button("Use").clicked() {
+                        match self.snapshot_text.trim() {
+                            "" => {
+                                prefs.snapshot = None;
+                                self.note = None;
+                                changed = true;
+                            }
+                            date => match snapshot_mirror(date) {
+                                Ok(_) => {
+                                    prefs.snapshot = Some(date.to_string());
+                                    self.note = None;
+                                    changed = true;
+                                }
+                                Err(why) => self.note = Some(why),
+                            },
+                        }
+                    }
+                });
+                ui.end_row();
+            });
+        ui.label(
+            RichText::new(
+                "The code style is where each dialog starts; a dialog that has only one style \
+                 keeps it, and the Code style box in a dialog still changes it for that run. \
+                 A package snapshot makes installs come from CRAN as it was on that date \
+                 (Posit Package Manager); leave it empty to use the mirror chosen in Packages.",
+            )
+            .small()
+            .weak(),
+        );
+        if let Some(date) = prefs.snapshot_repository() {
+            ui.label(RichText::new(format!("Installing from {date}")).small());
+        }
+        if let Some(note) = &self.note {
+            ui.colored_label(ui.visuals().error_fg_color, note);
+        }
+        ui.separator();
+        if ui.button("Reset to defaults").clicked() {
+            prefs.reset();
+            self.snapshot_text.clear();
+            self.note = None;
+            *out = Some(PrefsOut::Changed);
+            return;
+        }
+        if changed {
+            if !prefs.save() {
+                self.note = Some(
+                    "The preferences could not be saved; they apply for this run only.".into(),
+                );
+            }
+            *out = Some(PrefsOut::Changed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rcraft-prefs-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("preferences.txt")
+    }
+
+    #[test]
+    fn preferences_survive_a_restart() {
+        let file = temp_file("restart");
+        let mut p = Prefs::at(Some(file.clone()));
+        assert_eq!(p, Prefs::at(Some(file.clone())), "no file is the defaults");
+        assert_eq!(p.style, Style::Base);
+        assert_eq!(p.theme, Theme::System);
+        assert_eq!(p.font_size, DEFAULT_FONT_SIZE);
+        assert_eq!(p.snapshot, None);
+
+        p.style = Style::Tidyverse;
+        p.theme = Theme::Dark;
+        p.font_size = 17.5;
+        p.snapshot = Some("2025-03-15".into());
+        assert!(p.save());
+        // a new run reads what the last one wrote
+        let again = Prefs::at(Some(file.clone()));
+        assert_eq!(again, p);
+        assert_eq!(
+            again.snapshot_repository().as_deref(),
+            Some("https://packagemanager.posit.co/cran/2025-03-15")
+        );
+
+        // reset goes back to the defaults, and stays there
+        let mut reset = again.clone();
+        reset.reset();
+        assert_eq!(
+            Prefs::at(Some(file.clone())),
+            Prefs {
+                file: Some(file.clone()),
+                ..Prefs::default()
+            }
+        );
+
+        // a bad line costs only that setting; a bad file is the defaults
+        std::fs::write(
+            &file,
+            "style=tidyverse\ntheme=purple\nfont_size=400\nsnapshot=yesterday\nfont_size\nx=1\n",
+        )
+        .expect("write");
+        let partly = Prefs::at(Some(file.clone()));
+        assert_eq!(partly.style, Style::Tidyverse);
+        assert_eq!(partly.theme, Theme::System);
+        assert_eq!(partly.font_size, DEFAULT_FONT_SIZE);
+        assert_eq!(partly.snapshot, None);
+        std::fs::write(&file, [0xff, 0xfe, 0x00, 0x9f]).expect("write");
+        let bad = Prefs::at(Some(file.clone()));
+        assert_eq!(bad.style, Style::Base);
+        assert_eq!(bad.theme, Theme::System);
+        std::fs::write(&file, "font_size=NaN\nstyle=tidyverse\n").expect("write");
+        assert_eq!(Prefs::at(Some(file.clone())).font_size, DEFAULT_FONT_SIZE);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap_or(&file));
+    }
+
+    #[test]
+    fn snapshot_dates_are_checked() {
+        assert!(snapshot_mirror("2025-03-15").is_ok());
+        for bad in [
+            "",
+            "2025-3-15",
+            "2025/03/15",
+            "2025-13-01",
+            "20250315",
+            "2025-03-1x",
+        ] {
+            assert!(snapshot_mirror(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_unwritable_place_keeps_the_preference_for_the_run() {
+        // a folder where the file should be: the save fails, the value stays
+        let dir = temp_file("blocked");
+        let _ = std::fs::create_dir_all(&dir);
+        let mut p = Prefs::at(Some(dir.clone()));
+        p.theme = Theme::Light;
+        assert!(!p.save());
+        assert_eq!(p.theme, Theme::Light);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
+    }
+}

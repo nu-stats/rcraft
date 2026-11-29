@@ -54,6 +54,29 @@ struct Job {
     cancel: Arc<AtomicBool>,
 }
 
+/// The dated repository a package snapshot preference points at: Posit Package
+/// Manager keeps CRAN as it was on `date` (`YYYY-MM-DD`), so installs give the
+/// same versions whenever they run.
+pub fn snapshot_mirror(date: &str) -> Result<String, String> {
+    let d = date.trim();
+    let ok = d.len() == 10
+        && d.char_indices().all(|(i, c)| match i {
+            4 | 7 => c == '-',
+            _ => c.is_ascii_digit(),
+        });
+    let part = |a: usize, b: usize| d.get(a..b).and_then(|t| t.parse::<u32>().ok());
+    let (Some(y), Some(m), Some(day)) = (part(0, 4), part(5, 7), part(8, 10)) else {
+        return Err(format!("\"{d}\" is not a date written YYYY-MM-DD"));
+    };
+    if !ok || !(2015..=2100).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return Err(format!("\"{d}\" is not a date written YYYY-MM-DD"));
+    }
+    Ok(format!("{SNAPSHOT_HOST}/{d}"))
+}
+
+/// The snapshot service's address, before the date.
+pub const SNAPSHOT_HOST: &str = "https://packagemanager.posit.co/cran";
+
 /// Where the chosen mirror is kept on this machine.
 pub fn mirror_file(env: &Env) -> Option<PathBuf> {
     app_data_dir(env).map(|d| d.join("cran-mirror.txt"))
@@ -101,6 +124,9 @@ pub struct PackageIndexService {
     cache: Option<Cache>,
     mirror_file: Option<PathBuf>,
     mirror: String,
+    /// A dated snapshot from Edit > Preferences; while set it is the repository
+    /// used, whatever mirror was chosen.
+    snapshot: Option<String>,
     index: Option<Index>,
     /// Prepared for `index` by the worker that read or fetched it.
     searcher: Option<Searcher>,
@@ -146,6 +172,7 @@ impl PackageIndexService {
             cache: cache_dir.map(Cache::new),
             mirror_file,
             mirror,
+            snapshot: None,
             index: None,
             searcher: None,
             views: None,
@@ -207,8 +234,20 @@ impl PackageIndexService {
         self.note.as_deref()
     }
 
+    /// The repository in use: the preferred snapshot when there is one, else
+    /// the chosen mirror.
     pub fn mirror(&self) -> &str {
-        &self.mirror
+        self.snapshot.as_deref().unwrap_or(&self.mirror)
+    }
+
+    /// Uses the dated snapshot `date` (`None` goes back to the mirror). A date
+    /// that is not one is refused and nothing changes.
+    pub fn set_snapshot(&mut self, date: Option<&str>) -> Result<(), String> {
+        self.snapshot = match date.map(str::trim).filter(|d| !d.is_empty()) {
+            Some(d) => Some(snapshot_mirror(d)?),
+            None => None,
+        };
+        Ok(())
     }
 
     /// Whether a worker is running (so the window should keep redrawing).
@@ -296,7 +335,7 @@ impl PackageIndexService {
         self.status = Status::Refreshing { progress: None };
         self.note = None;
         let fetcher = self.fetcher.clone();
-        let mirror = self.mirror.clone();
+        let mirror = self.mirror().to_string();
         let now = (self.clock)();
         // with no folder to keep it in, the cache is a throwaway one
         let cache = self.cache.clone().unwrap_or_else(|| {
@@ -588,6 +627,30 @@ mod tests {
         finish(&mut bad);
         assert!(matches!(bad.status(), Status::Failed(m) if m.contains("offline")));
         assert_eq!(bad.index().cloned(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_snapshot_replaces_the_mirror_until_it_is_cleared() {
+        let dir = temp("snapshot");
+        let mut s = service(
+            &dir,
+            Canned::serving(Ok(PACKAGES_GZ.to_vec()), Ok(DB_V3.to_vec())),
+        );
+        let mirror = s.mirror().to_string();
+        assert!(s.set_snapshot(Some("2025-03-15")).is_ok());
+        assert_eq!(
+            s.mirror(),
+            "https://packagemanager.posit.co/cran/2025-03-15"
+        );
+        // not a date: refused, and the snapshot in force stays
+        assert!(s.set_snapshot(Some("soon")).is_err());
+        assert_eq!(
+            s.mirror(),
+            "https://packagemanager.posit.co/cran/2025-03-15"
+        );
+        assert!(s.set_snapshot(None).is_ok());
+        assert_eq!(s.mirror(), mirror);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
