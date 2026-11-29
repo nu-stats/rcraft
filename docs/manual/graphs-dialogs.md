@@ -1,6 +1,6 @@
 # The Graphs menu
 
-The Graphs menu draws plots of the data frame shown in Variables. Its dialogs work like every other: choose the variables, read the R that will run, and press **Run**. They write base R graphics, so they need no package. Each has an optional **Title**; left empty, the title names the variables.
+The Graphs menu draws plots of the data frame shown in Variables. Its dialogs work like every other: choose the variables, read the R that will run, and press **Run**. They write base R graphics, so they need no package (the Plot builder, below, writes ggplot2). Each has an optional **Title**; left empty, the title names the variables.
 
 ![The Histogram dialog for mpg, with the R it will run](images/dialog-histogram.png)
 
@@ -25,6 +25,19 @@ Rows missing either value are left out of both.
 - **Heatmap**: a grid of coloured cells, either the correlation of each pair of variables (the number can be written in each cell) or each row's values, standardised. Alike variables can be put next to each other.
 
 A plot of time series is under Statistics > Time series > **Time-series plot**.
+
+## Plot builder
+
+**Graphs > Plot builder** builds a ggplot2 picture piece by piece, and needs the ggplot2 package (RCraft offers to install it).
+
+- **Kind of plot**: points, a line, bars (counting the rows), columns (heights from a variable), a histogram, a density, a box plot, or a smooth (a straight line or a loess curve, with or without its confidence band).
+- **Horizontal axis**, **Vertical axis**, **Colour by**, **Fill by**, **Group by**: the variables behind the picture. Bars, histograms and densities count the rows, so they take only a horizontal variable; a box plot takes a vertical one and, if you like, a group for the horizontal.
+- **Second layer**: a smooth, points or a line drawn over the first with the same variables, a smooth over points say.
+- **Panels**: none, one panel for each value of a variable (wrap), or a grid of two variables.
+- **Theme**, **Title** and the axis labels.
+
+The R it writes has each piece on its own line, joined with `+`, so you can copy it and keep adding to it.
+
 
 ## The Graph tab
 

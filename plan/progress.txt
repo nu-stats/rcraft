@@ -117,7 +117,7 @@ P9.1 | done | 2026-11-28 | test: crates/catalog/src/plugin.rs::a_spec_file_becom
 P9.2 | done | 2026-11-28 | test: crates/catalog/src/plugin.rs::specs_export_and_import_unchanged; test: xtask/src/coverage.rs::coverage_lists_plugin_compatibility
 P9.3 | done | 2026-11-28 | test: crates/ui-egui/src/prefs.rs::preferences_survive_a_restart; test: crates/rcodegen/src/dialog.rs::the_preferred_style_reaches_every_dialog
 P8.4 | part | 2026-12-04 | entry: RCraft manual; owner: has read the RCraft manual
-P5.2 | open | 2026-12-05 | entry: Plot builder; test: crates/engine/tests/graphs.rs::plot_builder_draws_what_it_writes
+P5.2 | done | 2026-12-05 | entry: Plot builder; test: crates/engine/tests/graphs.rs::plot_builder_draws_what_it_writes
 P8.2 | open | 2026-12-07 | file: .github/workflows/release.yml; owner: a release run built every installer and each one started
 P1.2 | open | 2026-12-08 | test: crates/rhost/src/portable.rs::a_wrong_checksum_is_refused; test: crates/rhost/tests/portable.rs::the_pinned_r_downloads_verifies_and_starts
 P2A.10 | open | 2026-12-10 | test: crates/report/src/pdf.rs::fonts_are_embedded; test: crates/report/src/pdf.rs::a_package_manual_has_contents_and_index; test: crates/engine/tests/manual_pdf.rs::the_rcraft_manual_saves_as_pdf
