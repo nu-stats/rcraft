@@ -51,6 +51,8 @@ pub struct SpecDialog {
     open: Option<Open>,
     packages: PackageCheck,
     folder: Option<std::path::PathBuf>,
+    /// The code style a dialog opens in when it offers it (Edit > Preferences).
+    preferred: Style,
 }
 
 /// The columns of `table` as a dialog sees them.
@@ -75,6 +77,18 @@ pub fn columns_of(table: &Table) -> Vec<rcraft_rcodegen::dialog::ColumnInfo> {
 }
 
 impl SpecDialog {
+    /// A dialog holder whose dialogs open in `preferred` where they offer it.
+    pub fn with_preferred(preferred: Style) -> SpecDialog {
+        SpecDialog {
+            preferred,
+            ..SpecDialog::default()
+        }
+    }
+
+    pub fn set_preferred(&mut self, preferred: Style) {
+        self.preferred = preferred;
+    }
+
     pub fn open(&mut self, spec: &'static Spec, ctx: Context) {
         self.open_dialog(Arc::new(*spec), ctx);
     }
@@ -86,7 +100,7 @@ impl SpecDialog {
 
     fn open_dialog(&mut self, spec: Arc<dyn Dialog>, ctx: Context) {
         let values = spec.defaults(&ctx);
-        let style = spec.styles().first().copied().unwrap_or_default();
+        let style = spec.start_style(self.preferred);
         self.packages.reset();
         self.open = Some(Open {
             spec,

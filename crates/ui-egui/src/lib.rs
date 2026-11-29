@@ -19,6 +19,7 @@ mod manual;
 mod package_window;
 mod packages;
 mod plugins_window;
+mod prefs;
 mod project;
 mod properties;
 mod result_table;

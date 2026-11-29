@@ -30,6 +30,7 @@ use crate::import_dialog::{DialogAction, ImportDialog};
 use crate::look::{self, Accent, Palette};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
 use crate::plugins_window::{PluginsOut, PluginsWindow};
+use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
 use crate::project;
 use crate::script_file::ScriptFile;
 use crate::script_tools;
@@ -246,6 +247,8 @@ enum Action {
     OpenPlugin(Arc<PluginSpec>),
     /// Open the Plugins window (Packages > Plugins, P9.2).
     OpenPlugins,
+    /// Edit > Preferences...
+    OpenPrefs,
     /// Read the plugins folder again (Packages > Reload plugins).
     ReloadPlugins,
     /// Open one of the Objects pane's dialogs on this object.
@@ -379,6 +382,9 @@ pub struct App {
     packages_window: PackagesWindow,
     /// The Plugins window: list, import, export, remove (P9.2).
     plugins_window: PluginsWindow,
+    /// Edit > Preferences: what is kept between runs, and the window for it.
+    prefs: Prefs,
+    prefs_window: PrefsWindow,
     help_window: HelpWindow,
     /// What Tab could complete the `rc` line to, when it was more than one word.
     completions: Vec<String>,
@@ -431,10 +437,11 @@ enum ScriptAsk {
 
 impl App {
     pub fn new(ctx: &egui::Context) -> App {
-        look::apply_static(ctx);
+        let prefs = Prefs::load(&Env::from_process());
+        look::apply_static(ctx, prefs.font_size);
         let accent = Accent::default();
         look::apply_colors(ctx, accent);
-        let theme = egui::ThemePreference::System;
+        let theme = prefs.theme.egui();
         ctx.set_theme(theme);
         let recent = Recent::load(&Env::from_process());
         let start_folder = rcraft_rhost::folder::load(&Env::from_process());
@@ -477,7 +484,7 @@ impl App {
             side_tab: SideTab::Variables,
             type_filter: TypeFilter::default(),
             import,
-            spec_dialog: SpecDialog::default(),
+            spec_dialog: SpecDialog::with_preferred(prefs.style),
             show_when_listed: None,
             recent,
             // tests keep theirs in memory, so they never touch the user's list
@@ -488,9 +495,16 @@ impl App {
                     &Env::from_process(),
                 ))
             },
-            package_index: PackageIndexService::for_machine(&Env::from_process()),
+            package_index: {
+                let mut index = PackageIndexService::for_machine(&Env::from_process());
+                // a snapshot that is no date is dropped on reading, so this cannot fail
+                let _ = index.set_snapshot(prefs.snapshot.as_deref());
+                index
+            },
             packages_window: PackagesWindow::default(),
             plugins_window: PluginsWindow::default(),
+            prefs_window: PrefsWindow::default(),
+            prefs: prefs.clone(),
             help_window: HelpWindow::default(),
             completions: Vec::new(),
             tab_pending: None,
@@ -588,7 +602,7 @@ impl App {
         self.exchange(self.active);
         self.exchange(to);
         self.active = to;
-        self.spec_dialog = SpecDialog::default();
+        self.spec_dialog = SpecDialog::with_preferred(self.prefs.style);
         self.import.open = false;
         self.focus_command = true;
     }
@@ -1086,6 +1100,7 @@ impl App {
                 }
             }
             Action::OpenPlugins => self.plugins_window.open(plugins_folder().as_deref()),
+            Action::OpenPrefs => self.prefs_window.open(&self.prefs),
             Action::ReloadPlugins => {
                 let loaded = load_plugins();
                 let folder = plugins_folder().map_or_else(
@@ -1177,6 +1192,8 @@ impl App {
             Action::SetTheme(theme) => {
                 self.theme = theme;
                 ctx.set_theme(theme);
+                self.prefs.theme = Theme::of(theme);
+                self.prefs.save();
             }
             Action::NewSession => self.new_session(),
             Action::SwitchSession(i) => self.switch_session(i),
@@ -2200,6 +2217,12 @@ impl App {
             }
         }
 
+        if self.prefs_window.is_open() {
+            if let Some(PrefsOut::Changed) = self.prefs_window.show(ctx, &mut self.prefs) {
+                self.apply_prefs(ctx);
+            }
+        }
+
         if self.plugins_window.is_open() {
             let names = self.packages_window.installed_names();
             let folder = plugins_folder();
@@ -2417,6 +2440,10 @@ impl App {
                     ui.close_menu();
                 }
                 ui.separator();
+                if ui.button("Preferences…").clicked() {
+                    out.push(Action::OpenPrefs);
+                    ui.close_menu();
+                }
                 ui.menu_button("Accent", |ui| {
                     for accent in Accent::ALL {
                         let dot = RichText::new("●").color(accent.color(pal.dark));
@@ -3975,6 +4002,19 @@ impl App {
 
     pub fn is_ready(&self) -> bool {
         matches!(self.engine, EngineState::Ready(_))
+    }
+
+    /// Puts the preferences into force: theme, text size, the snapshot packages
+    /// install from, and the style dialogs start in.
+    fn apply_prefs(&mut self, ctx: &egui::Context) {
+        self.theme = self.prefs.theme.egui();
+        ctx.set_theme(self.theme);
+        look::apply_font_size(ctx, self.prefs.font_size);
+        // a snapshot that is no date cannot get here; the mirror is the fallback
+        let _ = self
+            .package_index
+            .set_snapshot(self.prefs.snapshot.as_deref());
+        self.spec_dialog.set_preferred(self.prefs.style);
     }
 
     pub fn set_theme(&mut self, ctx: &egui::Context, theme: egui::ThemePreference) {

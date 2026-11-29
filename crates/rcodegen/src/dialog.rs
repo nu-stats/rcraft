@@ -339,6 +339,18 @@ pub trait Dialog {
     /// The R, once every check has passed.
     fn code(&self, args: &Args, style: Style) -> String;
 
+    /// The style a dialog opens in when the user prefers `preferred` (Edit >
+    /// Preferences): that one when the dialog offers it, else the dialog's own
+    /// first style, so a dialog with a single style keeps it.
+    fn start_style(&self, preferred: Style) -> Style {
+        let styles = self.styles();
+        if styles.contains(&preferred) {
+            preferred
+        } else {
+            styles.first().copied().unwrap_or_default()
+        }
+    }
+
     /// Every package the code needs in `style`: the dialog's own, then the
     /// style's, each once.
     fn packages(&self, style: Style) -> Vec<&'static str> {
@@ -994,6 +1006,44 @@ mod tests {
         );
         // only number columns are offered
         assert_eq!(SPEC2.choices(&MANY, &c).len(), 1);
+    }
+
+    #[test]
+    fn the_preferred_style_reaches_every_dialog() {
+        // the three shapes a dialog takes: both styles, base only, tidyverse only
+        const BOTH: Spec = Spec {
+            styles: &[Style::Base, Style::Tidyverse],
+            ..SPEC
+        };
+        const TIDY_ONLY: Spec = Spec {
+            styles: &[Style::Tidyverse],
+            ..SPEC
+        };
+        let c = ctx();
+        for spec in [&BOTH, &SPEC, &TIDY_ONLY] {
+            let mut v = spec.defaults(&c);
+            v.set_text("by", "age");
+            for preferred in [Style::Base, Style::Tidyverse] {
+                let start = spec.start_style(preferred);
+                if spec.styles.contains(&preferred) {
+                    assert_eq!(start, preferred, "{} offers it", spec.entry);
+                } else {
+                    assert_eq!(Some(&start), spec.styles.first(), "keeps its only style");
+                }
+                // and the code it then writes is that style's
+                let code = spec.generate(&c, &v, start).unwrap_or_default();
+                assert_eq!(
+                    code.contains("dplyr::"),
+                    start == Style::Tidyverse,
+                    "{code}"
+                );
+            }
+        }
+        let none = Spec {
+            styles: &[],
+            ..SPEC
+        };
+        assert_eq!(none.start_style(Style::Tidyverse), Style::default());
     }
 
     #[test]

@@ -12,7 +12,11 @@ use crate::look::Palette;
 /// The CRAN mirror the user chose in the Packages window (the default when
 /// none was chosen).
 pub(crate) fn saved_mirror() -> String {
-    rcraft_engine::package_index::saved_mirror(&rcraft_rhost::Env::from_process())
+    let env = rcraft_rhost::Env::from_process();
+    // a dated snapshot from Edit > Preferences wins over the mirror
+    crate::prefs::Prefs::load(&env)
+        .snapshot_repository()
+        .unwrap_or_else(|| rcraft_engine::package_index::saved_mirror(&env))
 }
 
 /// R code that installs `packages` into RCraft's library, from the saved mirror.
