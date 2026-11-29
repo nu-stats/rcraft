@@ -365,7 +365,11 @@ fn a_character_on_the_read_boundary_is_not_garbled() {
 #[test]
 fn an_interrupt_racing_the_end_of_a_run_does_not_hang_it() {
     let Some(mut s) = session() else { return };
-    for round in 0..20 {
+    // the signal reaches R at a different point of the run each round; 200 rounds
+    // cover the points near its end, where an unguarded interrupt once ended R
+    // (Windows has no signal: each round restarts R, so fewer)
+    let rounds = if cfg!(unix) { 200 } else { 20 };
+    for round in 0..rounds {
         let id = s.run("1").expect("run");
         let outcome = s.interrupt();
         let mut finished = false;
@@ -381,7 +385,7 @@ fn an_interrupt_racing_the_end_of_a_run_does_not_hang_it() {
             s.restart().expect("restart");
         }
         let out = s.run_to_end("2 + 2", LIMIT).expect("run");
-        assert_eq!(out.stdout.trim(), "[1] 4", "round {round}");
+        assert_eq!(out.stdout.trim(), "[1] 4", "round {round}: {out:?}");
     }
 }
 
