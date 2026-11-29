@@ -750,8 +750,100 @@ const PALETTES: &[Opt] = &[
         label: "Brewer Dark2 (a category variable)",
     },
     Opt {
+        value: "set2",
+        label: "Brewer Set2 (a category variable)",
+    },
+    Opt {
+        value: "set3",
+        label: "Brewer Set3 (a category variable)",
+    },
+    Opt {
+        value: "paired",
+        label: "Brewer Paired (a category variable)",
+    },
+    Opt {
+        value: "pastel1",
+        label: "Brewer Pastel1 (a category variable)",
+    },
+    Opt {
+        value: "pastel2",
+        label: "Brewer Pastel2 (a category variable)",
+    },
+    Opt {
+        value: "accent",
+        label: "Brewer Accent (a category variable)",
+    },
+    Opt {
+        value: "blues",
+        label: "Brewer Blues (a number, or ordered categories)",
+    },
+    Opt {
+        value: "greens",
+        label: "Brewer Greens (a number, or ordered categories)",
+    },
+    Opt {
+        value: "oranges",
+        label: "Brewer Oranges (a number, or ordered categories)",
+    },
+    Opt {
+        value: "purples",
+        label: "Brewer Purples (a number, or ordered categories)",
+    },
+    Opt {
+        value: "reds",
+        label: "Brewer Reds (a number, or ordered categories)",
+    },
+    Opt {
         value: "grey",
         label: "Greys (a category variable)",
+    },
+];
+
+/// The Brewer palettes of `PALETTES`: the value, ColorBrewer's name for it, and
+/// whether it is qualitative (for categories only) rather than sequential (a
+/// number, or categories in order).
+const BREWER: &[(&str, &str, bool)] = &[
+    ("set1", "Set1", true),
+    ("dark2", "Dark2", true),
+    ("set2", "Set2", true),
+    ("set3", "Set3", true),
+    ("paired", "Paired", true),
+    ("pastel1", "Pastel1", true),
+    ("pastel2", "Pastel2", true),
+    ("accent", "Accent", true),
+    ("blues", "Blues", false),
+    ("greens", "Greens", false),
+    ("oranges", "Oranges", false),
+    ("purples", "Purples", false),
+    ("reds", "Reds", false),
+];
+
+/// ColorBrewer's name for a palette value, and whether it is qualitative.
+fn brewer_of(palette: &str) -> Option<(&'static str, bool)> {
+    BREWER
+        .iter()
+        .find(|(value, _, _)| *value == palette)
+        .map(|(_, name, qualitative)| (*name, *qualitative))
+}
+
+/// What the bars at the end of a point, line or column stand for (`none`: no
+/// bars).
+const ERROR_BARS: &[Opt] = &[
+    Opt {
+        value: "none",
+        label: "None",
+    },
+    Opt {
+        value: "se",
+        label: "Mean plus and minus one standard error",
+    },
+    Opt {
+        value: "ci",
+        label: "95% confidence interval of the mean",
+    },
+    Opt {
+        value: "sd",
+        label: "Mean plus and minus one standard deviation",
     },
 ];
 
@@ -956,10 +1048,34 @@ fn builder_check(a: &Args) -> Vec<Problem> {
                 "palette",
                 "Colours are chosen for a variable: pick one for Colour by or Fill by.",
             ));
-        } else if a.choice("palette") != "viridis" && (numeric("colour") || numeric("fill")) {
+        } else if (numeric("colour") || numeric("fill"))
+            && (a.choice("palette") == "grey"
+                || brewer_of(a.choice("palette")).is_some_and(|(_, qualitative)| qualitative))
+        {
             out.push(Problem::new(
                 "palette",
-                "This palette is for a category variable; Viridis also suits a number.",
+                "This palette is for a category variable; Viridis and the sequential Brewer \
+                 palettes (Blues, Greens, Oranges, Purples, Reds) also suit a number.",
+            ));
+        }
+    }
+    if a.choice("errorbar") != "none" {
+        let column_of_means = geom == "column" && a.choice("stat") == "mean";
+        if !(matches!(geom, "point" | "line") || column_of_means) {
+            out.push(Problem::new(
+                "errorbar",
+                "Error bars go on Points, Lines, or Columns whose height is the Mean.",
+            ));
+        } else if !(has_x && has_y) {
+            out.push(Problem::new(
+                "errorbar",
+                "Error bars need a horizontal and a vertical variable: the bars are drawn \
+                 for the vertical one at each horizontal value.",
+            ));
+        } else if !numeric("y") {
+            out.push(Problem::new(
+                "errorbar",
+                "Error bars need a number variable on the vertical axis.",
             ));
         }
     }
@@ -1000,18 +1116,37 @@ fn palette_scales(a: &Args) -> Vec<String> {
             continue;
         }
         let continuous = kind_of(a, aes) == Some(VarKind::Number);
-        out.push(match palette {
-            "viridis" => format!(
+        out.push(match (palette, brewer_of(palette)) {
+            ("viridis", _) => format!(
                 "ggplot2::scale_{aes}_viridis_{}()",
                 if continuous { "c" } else { "d" }
             ),
-            "set1" => format!("ggplot2::scale_{aes}_brewer(palette = \"Set1\")"),
-            "dark2" => format!("ggplot2::scale_{aes}_brewer(palette = \"Dark2\")"),
-            "grey" => format!("ggplot2::scale_{aes}_grey()"),
+            // a number gets the palette's colours blended, darkest for the largest
+            (_, Some((name, false))) if continuous => {
+                format!("ggplot2::scale_{aes}_distiller(palette = \"{name}\", direction = 1)")
+            }
+            (_, Some((name, _))) => format!("ggplot2::scale_{aes}_brewer(palette = \"{name}\")"),
+            ("grey", _) => format!("ggplot2::scale_{aes}_grey()"),
             _ => continue,
         });
     }
     out
+}
+
+/// The error bars chosen, drawn for the vertical variable at each horizontal
+/// value (and for each colour, fill or group).
+fn error_bars(a: &Args) -> Option<String> {
+    let summary = match a.choice("errorbar") {
+        "se" => "fun.data = ggplot2::mean_se",
+        "ci" => {
+            "fun.data = function(x) ggplot2::mean_se(x, mult = stats::qt(0.975, length(x) - 1))"
+        }
+        "sd" => "fun.data = function(x) ggplot2::mean_se(x, mult = sqrt(length(x)))",
+        _ => return None,
+    };
+    Some(format!(
+        "ggplot2::stat_summary({summary}, geom = \"errorbar\", width = 0.2)"
+    ))
 }
 
 /// `ggplot2::geom_smooth(...)` for the chosen method.
@@ -1065,6 +1200,9 @@ fn builder_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
         "point" => pieces.push(point_layer(a)),
         "line" => pieces.push("ggplot2::geom_line()".to_string()),
         _ => {}
+    }
+    if let Some(bars) = error_bars(a) {
+        pieces.push(bars);
     }
     pieces.extend(palette_scales(a));
     for (id, axis) in [("xscale", "x"), ("yscale", "y")] {
@@ -1174,6 +1312,14 @@ pub const PLOT_BUILDER: Spec = Spec {
             default: "none",
             hint: "Only for Columns: draw a statistic of the vertical variable for each \
                    horizontal value instead of stacking the values.",
+        },
+        Widget::Choice {
+            id: "errorbar",
+            label: "Error bars",
+            options: ERROR_BARS,
+            default: "none",
+            hint: "For Points, Lines, or Columns whose height is the Mean: a bar for the \
+                   vertical variable at each horizontal value.",
         },
         Widget::Choice {
             id: "layer2",
@@ -1682,6 +1828,82 @@ mod tests {
                 && !brewer.contains("scale_fill"),
             "{brewer}"
         );
+        // every other Brewer palette: a name for each, qualitative ones for categories
+        for (value, name) in [
+            ("set2", "Set2"),
+            ("set3", "Set3"),
+            ("paired", "Paired"),
+            ("pastel1", "Pastel1"),
+            ("pastel2", "Pastel2"),
+            ("accent", "Accent"),
+            ("blues", "Blues"),
+        ] {
+            let pal = code(
+                &PLOT_BUILDER,
+                &[
+                    ("x", "age"),
+                    ("y", "blood pressure"),
+                    ("colour", "arm"),
+                    ("palette", value),
+                ],
+                &[],
+            );
+            assert!(
+                pal.contains(&format!(
+                    "ggplot2::scale_colour_brewer(palette = \"{name}\") +"
+                )),
+                "{pal}"
+            );
+        }
+        // a sequential palette on a number blends its colours, the largest darkest
+        let blended = code(
+            &PLOT_BUILDER,
+            &[
+                ("x", "age"),
+                ("y", "blood pressure"),
+                ("colour", "age"),
+                ("fill", "arm"),
+                ("palette", "greens"),
+            ],
+            &[],
+        );
+        assert!(
+            blended
+                .contains("ggplot2::scale_colour_distiller(palette = \"Greens\", direction = 1) +")
+                && blended.contains("ggplot2::scale_fill_brewer(palette = \"Greens\") +"),
+            "{blended}"
+        );
+        // error bars: a layer after the plot's own, before the colour scales
+        for (choice, fun) in [
+            ("se", "fun.data = ggplot2::mean_se"),
+            (
+                "ci",
+                "fun.data = function(x) ggplot2::mean_se(x, mult = stats::qt(0.975, length(x) - 1))",
+            ),
+            (
+                "sd",
+                "fun.data = function(x) ggplot2::mean_se(x, mult = sqrt(length(x)))",
+            ),
+        ] {
+            let bars = with(&[("errorbar", choice), ("colour", "arm"), ("palette", "set2")], &[]);
+            let lines: Vec<&str> = bars.lines().collect();
+            assert_eq!(
+                lines.get(2).copied(),
+                Some(
+                    format!("  ggplot2::stat_summary({fun}, geom = \"errorbar\", width = 0.2) +")
+                        .as_str()
+                ),
+                "{bars}"
+            );
+            assert!(
+                lines
+                    .get(3)
+                    .is_some_and(|l| l.contains("scale_colour_brewer(palette = \"Set2\")")),
+                "{bars}"
+            );
+        }
+        // and with them off, nothing of them is written
+        assert_eq!(with(&[("errorbar", "none")], &[]), plain);
         // the height of a column
         let mean = code(
             &PLOT_BUILDER,
@@ -1756,6 +1978,67 @@ mod tests {
             pb(&base(&[("palette", "viridis"), ("colour", "age")]), &[]).starts_with("no problem")
         );
         assert!(pb(&base(&[("palette", "grey"), ("colour", "arm")]), &[]).starts_with("no problem"));
+        // the new Brewer palettes: qualitative for categories, sequential for either
+        for value in ["set2", "set3", "paired", "pastel1", "pastel2", "accent"] {
+            assert!(
+                pb(&base(&[("palette", value), ("colour", "age")]), &[])
+                    .contains("category variable"),
+                "{value}"
+            );
+            assert!(
+                pb(&base(&[("palette", value), ("colour", "arm")]), &[]).starts_with("no problem"),
+                "{value}"
+            );
+        }
+        for value in ["blues", "greens", "oranges", "purples", "reds"] {
+            for var in ["age", "arm"] {
+                assert!(
+                    pb(&base(&[("palette", value), ("fill", var)]), &[]).starts_with("no problem"),
+                    "{value} {var}"
+                );
+            }
+        }
+        // error bars: points, lines or columns of means, with a number to average
+        for geom in ["point", "line"] {
+            assert!(pb(
+                &[
+                    ("geom", geom),
+                    ("x", "arm"),
+                    ("y", "age"),
+                    ("errorbar", "se")
+                ],
+                &[]
+            )
+            .starts_with("no problem"));
+        }
+        let column = |stat: &'static str| {
+            pb(
+                &[
+                    ("geom", "column"),
+                    ("x", "arm"),
+                    ("y", "age"),
+                    ("stat", stat),
+                    ("errorbar", "ci"),
+                ],
+                &[],
+            )
+        };
+        assert_eq!(column("mean"), "no problem");
+        assert!(column("none").contains("Columns whose height is the Mean"));
+        assert!(column("max").contains("Columns whose height is the Mean"));
+        assert!(pb(
+            &[
+                ("geom", "box"),
+                ("x", "arm"),
+                ("y", "age"),
+                ("errorbar", "sd")
+            ],
+            &[]
+        )
+        .contains("Error bars go on Points, Lines, or Columns"));
+        assert!(pb(&[("x", "age"), ("errorbar", "se")], &[]).contains("horizontal and a vertical"));
+        assert!(pb(&[("x", "age"), ("y", "arm"), ("errorbar", "se")], &[])
+            .contains("number variable on the vertical axis"));
         assert!(pb(
             &[
                 ("geom", "box"),

@@ -1105,6 +1105,108 @@ fn plot_builder_extras_draw_what_they_write() {
         ),
     );
 
+    // the other Brewer palettes, each against scales' own colours for three groups
+    for (value, name) in [
+        ("set2", "Set2"),
+        ("set3", "Set3"),
+        ("paired", "Paired"),
+        ("pastel1", "Pastel1"),
+        ("pastel2", "Pastel2"),
+        ("accent", "Accent"),
+        ("greens", "Greens"),
+    ] {
+        build(
+            &mut e,
+            &[("x", "x"), ("y", "z"), ("colour", "g"), ("palette", value)],
+            &[],
+        );
+        holds(
+            &mut e,
+            &reads(
+                "",
+                &[(
+                    name,
+                    &format!(
+                        "identical(toupper(lay(1)$colour), \
+                         toupper(scales::brewer_pal(palette = '{name}')(3))[as.integer(d$g)])"
+                    ),
+                )],
+            ),
+        );
+    }
+    // a sequential palette on a number is a continuous scale, lightest at the
+    // smallest value and darkest at the largest
+    build(
+        &mut e,
+        &[
+            ("x", "y"),
+            ("y", "z"),
+            ("colour", "x"),
+            ("palette", "blues"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "pal <- toupper(scales::brewer_pal('seq', 'Blues', direction = 1)(7)); \
+             cols <- toupper(lay(1)$colour)",
+            &[
+                (
+                    "continuous",
+                    "inherits(b$plot$scales$get_scales('colour'), 'ScaleContinuous')",
+                ),
+                (
+                    "ends",
+                    "identical(cols[which.min(d$x)], pal[1]) && identical(cols[which.max(d$x)], pal[7])",
+                ),
+            ],
+        ),
+    );
+
+    // error bars: a layer of the mean and its bar for each group, against the
+    // numbers worked out in plain R, for points and for columns of means
+    for (choice, half) in [("se", "se"), ("ci", "qt(0.975, 3) * se"), ("sd", "sdv")] {
+        for geom in ["point", "column"] {
+            let mut set = vec![("geom", geom), ("x", "g"), ("y", "z"), ("errorbar", choice)];
+            if geom == "column" {
+                set.push(("stat", "mean"));
+            }
+            build(&mut e, &set, &[]);
+            holds(
+                &mut e,
+                &reads(
+                    &format!(
+                        "m <- as.vector(tapply(d$z, d$g, mean)); \
+                         sdv <- as.vector(tapply(d$z, d$g, sd)); se <- sdv / sqrt(4); h <- {half}"
+                    ),
+                    &[
+                        (
+                            "layers",
+                            &format!(
+                                "length(pb$layers) == 2 && geom(1) == 'Geom{}' && \
+                                 geom(2) == 'GeomErrorbar' && \
+                                 class(pb$layers[[2]]$stat)[1] == 'StatSummary'",
+                                if geom == "point" { "Point" } else { "Bar" }
+                            ),
+                        ),
+                        (
+                            "bars",
+                            "same(lay(2)$y, m) && same(lay(2)$ymin, m - h) && \
+                             same(lay(2)$ymax, m + h)",
+                        ),
+                    ],
+                ),
+            );
+        }
+    }
+    // with no error bars there is a single layer
+    build(&mut e, &[("x", "g"), ("y", "z")], &[]);
+    holds(
+        &mut e,
+        &reads("", &[("one_layer", "length(pb$layers) == 1")]),
+    );
+
     // a column's height: the statistic of each group, in x order
     for stat in ["mean", "median", "sum", "min", "max"] {
         build(
