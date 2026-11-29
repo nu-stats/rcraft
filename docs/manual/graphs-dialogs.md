@@ -40,7 +40,8 @@ Each of these is optional and leaves the picture as it was until you use it:
 
 - **Height of a column** (Columns only): draw the mean, median, sum, smallest or largest of the vertical variable for each horizontal value, instead of stacking the values.
 - **Jitter the points**: moves overlapping points a little, the same way every time.
-- **Colour palette**: Viridis (any variable, colour-blind friendly), Brewer Set1 or Dark2, or greys (these three for a category variable), for the variable under Colour by or Fill by.
+- **Error bars**: for Points, Lines, or Columns whose height is the Mean. Draws the mean of the vertical variable at each horizontal value (and each colour or group) with a bar of one standard error, the 95% confidence interval of the mean, or one standard deviation. It needs a number on the vertical axis.
+- **Colour palette**: Viridis (colour-blind friendly, any variable); the Brewer qualitative palettes Set1, Set2, Set3, Dark2, Paired, Pastel1, Pastel2 and Accent, and greys, for a category variable; and the Brewer sequential palettes Blues, Greens, Oranges, Purples and Reds, for a number (blended, darkest for the largest) or for categories in order. It applies to the variable under Colour by or Fill by. A Brewer palette for categories holds 8 to 12 colours (Set1 and Pastel1 nine, Set3 and Paired twelve): with more categories than that ggplot2 draws the rest grey, so use Viridis then.
 - **Horizontal scale** and **Vertical scale**: linear, log (base 10) or square root, for number variables.
 - **Swap the axes**: horizontal bars and boxes.
 - **Another layer or setting (R)**: any ggplot2 piece, added last, for example `geom_hline(yintercept = 0)` or `theme(legend.position = "top")`. A leading ggplot2 function needs no `ggplot2::`; write the package name before any other.
