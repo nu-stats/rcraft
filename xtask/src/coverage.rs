@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::fs;
 
-use rcraft_catalog::{Area, Entry, Status, ENTRIES};
+use rcraft_catalog::{plugin, Area, Entry, Status, ENTRIES};
 
 use crate::{root, Result};
 
@@ -55,5 +55,55 @@ fn render(entries: &[Entry]) -> String {
             let _ = writeln!(s, "| {} | {} |", e.name, e.status.label());
         }
     }
+    s.push_str(&plugin_format());
     s
+}
+
+/// The "Plugin format" section: what a plugin file may use, read from
+/// `plugin.rs`'s own lists so it cannot drift from the parser.
+fn plugin_format() -> String {
+    let mut s = String::new();
+    s.push_str("\n## Plugin format\n\n");
+    let _ = writeln!(
+        s,
+        "Dialog-spec plugins (`docs/plugins.md`) use format version **{}**. A file is at most {} KB with at most {} widgets.\n",
+        plugin::FORMAT_VERSION,
+        plugin::MAX_FILE_BYTES / 1024,
+        plugin::MAX_WIDGETS
+    );
+    let _ = writeln!(
+        s,
+        "Menus a plugin may add to: {}.\n",
+        plugin::MENUS.join(", ")
+    );
+    s.push_str("| Widget kind | Fills in |\n|---|---|\n");
+    for (kind, what) in plugin::WIDGET_KINDS {
+        let _ = writeln!(s, "| `{kind}` | {what} |");
+    }
+    s.push_str("\n| Placeholder in `code` | Fills in |\n|---|---|\n");
+    for (name, what) in plugin::PLACEHOLDERS {
+        let _ = writeln!(s, "| `{name}` | {what} |");
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coverage_lists_plugin_compatibility() {
+        let text = render(ENTRIES);
+        assert!(text.contains("## Plugin format"));
+        assert!(text.contains(&format!("format version **{}**", plugin::FORMAT_VERSION)));
+        for (kind, _) in plugin::WIDGET_KINDS {
+            assert!(text.contains(&format!("| `{kind}` |")), "{kind}");
+        }
+        for (name, _) in plugin::PLACEHOLDERS {
+            assert!(text.contains(&format!("| `{name}` |")), "{name}");
+        }
+        for menu in plugin::MENUS {
+            assert!(text.contains(menu), "{menu}");
+        }
+    }
 }
