@@ -16,7 +16,7 @@ use rcraft_rcodegen::failure::{diagnose, Diagnosis, Os, Retry};
 use rcraft_rcodegen::packages::{
     install_code, install_version_code, installed_packages_code, installed_versions, is_version,
     loaded_packages_code, parse_installed, parse_loaded, parse_user_libraries, remove_code,
-    restore_code, user_libraries_code, where_code, InstallFrom, Installed,
+    restore_code_from, user_libraries_code, where_code, InstallFrom, Installed,
 };
 use rcraft_rcodegen::rc::{Rc, RcSource};
 use rcraft_rcodegen::sources::{
@@ -823,12 +823,19 @@ installation of package 'fixest' had non-zero exit status"
 
     /// An older version of `package`, from CRAN's archive, built from source.
     fn begin_older_version(&mut self, index: &PackageIndexService, package: &str, version: &str) {
+        // the archive is read from the chosen mirror: a dated snapshot may not hold it
         let code = install_version_code(
             package,
             version,
             self.own_library.as_deref(),
-            index.mirror(),
+            index.archive_mirror(),
         );
+        let snapshot_note = if index.has_snapshot() {
+            " The package snapshot in Edit > Preferences is not used for this: the older \
+             version comes from CRAN's archive on the Packages mirror."
+        } else {
+            ""
+        };
         let plan = Plan {
             steps: vec![Step {
                 name: package.to_string(),
@@ -843,12 +850,11 @@ installation of package 'fixest' had non-zero exit status"
             plan,
             code,
             menu: "Packages > Install",
-            note: Some(
-                "An older version is built from source. If the package has compiled code this \
-                 needs a compiler, and its own dependencies are installed as usual. R tells you \
-                 if the archive has no such version."
-                    .to_string(),
-            ),
+            note: Some(format!(
+                "An older version is built from source. If the package has compiled code \
+                     this needs a compiler, and its own dependencies are installed as usual. R \
+                     tells you if the archive has no such version.{snapshot_note}"
+            )),
         });
     }
 
@@ -1745,7 +1751,7 @@ installation of package 'fixest' had non-zero exit status"
                     }
                 });
                 if let Some(v) =
-                    self.older_versions(ui, pal, index.mirror(), p, have.as_deref(), d.needs_compiler(), r_present && r_ready)
+                    self.older_versions(ui, pal, index.archive_mirror(), p, have.as_deref(), d.needs_compiler(), r_present && r_ready)
                 {
                     self.begin_older_version(index, &p.name, &v);
                 }
@@ -2521,11 +2527,12 @@ impl PackagesWindow {
 
     /// Works out what installing the opened list would do and asks for the yes.
     fn begin_restore(&mut self, restore: Restore, index: &PackageIndexService) {
-        let code = restore_code(
+        let code = restore_code_from(
             &restore.current(),
             &restore.older(),
             self.own_library.as_deref(),
             index.mirror(),
+            index.archive_mirror(),
         );
         self.confirm = Some(Confirm::Restore { restore, code });
     }
@@ -4138,6 +4145,34 @@ mod retry_tests {
         };
         assert!(code.is_err());
         assert!(w.confirm.as_ref().and_then(Confirm::run_for).is_none());
+    }
+
+    #[test]
+    fn an_older_version_ignores_a_snapshot_and_says_so() {
+        let mut w = PackagesWindow::default();
+        let mut s = PackageIndexService::in_memory(sample());
+        let mirror = s.mirror().trim_end_matches('/').to_string();
+        assert!(s.set_snapshot(Some("2025-03-15")).is_ok());
+        w.begin_older_version(&s, "fixest", "0.11.2");
+        let Some(Confirm::Install { code, note, .. }) = &w.confirm else {
+            panic!("no confirmation");
+        };
+        let c = code.as_ref().map(String::as_str).unwrap_or("");
+        assert!(!c.contains("packagemanager.posit.co"), "{c}");
+        assert!(
+            c.contains(&format!("{mirror}/src/contrib/Archive/fixest/")),
+            "{c}"
+        );
+        assert!(note
+            .as_deref()
+            .is_some_and(|n| n.contains("snapshot") && n.contains("archive")));
+        // with no snapshot the note stays as it was
+        assert!(s.set_snapshot(None).is_ok());
+        w.begin_older_version(&s, "fixest", "0.11.2");
+        let Some(Confirm::Install { note, .. }) = &w.confirm else {
+            panic!("no confirmation");
+        };
+        assert!(note.as_deref().is_some_and(|n| !n.contains("snapshot")));
     }
 
     #[test]

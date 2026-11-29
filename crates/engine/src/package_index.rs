@@ -58,6 +58,12 @@ struct Job {
 /// Manager keeps CRAN as it was on `date` (`YYYY-MM-DD`), so installs give the
 /// same versions whenever they run.
 pub fn snapshot_mirror(date: &str) -> Result<String, String> {
+    snapshot_mirror_on(date, &today())
+}
+
+/// `snapshot_mirror` as of the day `today` (`YYYY-MM-DD`): a date after it is
+/// refused, since there is no snapshot of a day that has not happened.
+pub fn snapshot_mirror_on(date: &str, today: &str) -> Result<String, String> {
     let d = date.trim();
     let ok = d.len() == 10
         && d.char_indices().all(|(i, c)| match i {
@@ -70,6 +76,12 @@ pub fn snapshot_mirror(date: &str) -> Result<String, String> {
     };
     if !ok || !(2015..=2100).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return Err(format!("\"{d}\" is not a date written YYYY-MM-DD"));
+    }
+    // both are YYYY-MM-DD, so text order is date order
+    if d > today {
+        return Err(format!(
+            "{d} is in the future (today is {today}); a snapshot is CRAN as it was on a day that has passed"
+        ));
     }
     Ok(format!("{SNAPSHOT_HOST}/{d}"))
 }
@@ -238,6 +250,18 @@ impl PackageIndexService {
     /// the chosen mirror.
     pub fn mirror(&self) -> &str {
         self.snapshot.as_deref().unwrap_or(&self.mirror)
+    }
+
+    /// Where CRAN's Archive folder is read: the chosen mirror, never a
+    /// snapshot, which may not hold it (an older version is the same whatever
+    /// the date).
+    pub fn archive_mirror(&self) -> &str {
+        &self.mirror
+    }
+
+    /// True while a dated snapshot is the repository in use.
+    pub fn has_snapshot(&self) -> bool {
+        self.snapshot.is_some()
     }
 
     /// Uses the dated snapshot `date` (`None` goes back to the mirror). A date
@@ -649,8 +673,35 @@ mod tests {
             s.mirror(),
             "https://packagemanager.posit.co/cran/2025-03-15"
         );
+        // the archive folder is never read from a snapshot
+        assert!(s.has_snapshot());
+        assert_eq!(s.archive_mirror(), mirror);
         assert!(s.set_snapshot(None).is_ok());
+        assert!(!s.has_snapshot());
         assert_eq!(s.mirror(), mirror);
+        assert_eq!(s.archive_mirror(), mirror);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_snapshot_of_a_day_to_come_is_refused() {
+        assert!(snapshot_mirror_on("2025-03-15", "2025-03-15").is_ok());
+        assert!(snapshot_mirror_on("2025-03-14", "2025-03-15").is_ok());
+        let why = snapshot_mirror_on("2025-03-16", "2025-03-15").unwrap_err();
+        assert!(
+            why.contains("future") && why.contains("2025-03-15"),
+            "{why}"
+        );
+        // the real clock: far ahead is refused, a past day is not
+        assert!(snapshot_mirror("2099-01-01").is_err());
+        assert!(snapshot_mirror("2020-01-01").is_ok());
+        let dir = temp("future-snapshot");
+        let mut s = service(
+            &dir,
+            Canned::serving(Ok(PACKAGES_GZ.to_vec()), Ok(DB_V3.to_vec())),
+        );
+        assert!(s.set_snapshot(Some("2099-01-01")).is_err());
+        assert!(!s.has_snapshot());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

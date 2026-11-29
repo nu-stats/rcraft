@@ -144,12 +144,29 @@ pub fn restore_code(
     library: Option<&str>,
     repo: &str,
 ) -> Result<String, String> {
+    restore_code_from(current, older, library, repo, repo)
+}
+
+/// `restore_code` with the older versions read from `archive_repo` (a dated
+/// snapshot may not hold CRAN's Archive folder) and the rest from `repo`.
+pub fn restore_code_from(
+    current: &[&str],
+    older: &[(&str, &str)],
+    library: Option<&str>,
+    repo: &str,
+    archive_repo: &str,
+) -> Result<String, String> {
     if current.is_empty() && older.is_empty() {
         return Err("nothing to install".into());
     }
     let mut lines = Vec::new();
     for (package, version) in older {
-        lines.push(install_version_code(package, version, library, repo)?);
+        lines.push(install_version_code(
+            package,
+            version,
+            library,
+            archive_repo,
+        )?);
     }
     if !current.is_empty() {
         lines.push(install_code(current, library, repo, InstallFrom::Default)?);
@@ -578,6 +595,18 @@ mod restore_tests {
             lines[1].contains("install.packages(c(\"dplyr\", \"tidyr\")"),
             "{code}"
         );
+        // the older versions can come from another repository than the rest
+        let split = restore_code_from(
+            &["dplyr"],
+            &[("Rcpp", "1.0.14")],
+            None,
+            "https://snap.test/2025-03-15",
+            "https://cloud.r-project.org",
+        )
+        .unwrap_or_default();
+        let lines: Vec<&str> = split.lines().collect();
+        assert!(lines[0].contains("https://cloud.r-project.org/src/contrib/Archive/Rcpp/"));
+        assert!(lines[1].contains("https://snap.test/2025-03-15"));
         assert!(restore_code(&[], &[], None, "https://x.org").is_err());
         assert!(restore_code(&["a b"], &[], None, "https://x.org").is_err());
         assert!(restore_code(&[], &[("ok", "1/../x")], None, "https://x.org").is_err());

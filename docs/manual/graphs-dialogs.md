@@ -36,6 +36,15 @@ A plot of time series is under Statistics > Time series > **Time-series plot**.
 - **Panels**: none, one panel for each value of a variable (wrap), or a grid of two variables.
 - **Theme**, **Title** and the axis labels.
 
+Each of these is optional and leaves the picture as it was until you use it:
+
+- **Height of a column** (Columns only): draw the mean, median, sum, smallest or largest of the vertical variable for each horizontal value, instead of stacking the values.
+- **Jitter the points**: moves overlapping points a little, the same way every time.
+- **Colour palette**: Viridis (any variable, colour-blind friendly), Brewer Set1 or Dark2, or greys (these three for a category variable), for the variable under Colour by or Fill by.
+- **Horizontal scale** and **Vertical scale**: linear, log (base 10) or square root, for number variables.
+- **Swap the axes**: horizontal bars and boxes.
+- **Another layer or setting (R)**: any ggplot2 piece, added last, for example `geom_hline(yintercept = 0)` or `theme(legend.position = "top")`. A leading ggplot2 function needs no `ggplot2::`; write the package name before any other.
+
 The R it writes has each piece on its own line, joined with `+`, so you can copy it and keep adding to it.
 
 

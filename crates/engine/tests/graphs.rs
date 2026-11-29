@@ -851,3 +851,282 @@ fn plot_builder_draws_what_it_writes() {
         ),
     );
 }
+
+/// The Plot builder's extras, each read back from R against plain R: a jitter
+/// kept inside its limits and the same each time, log and square-root
+/// scales on the plotted numbers, a swapped axis, a free-text layer and
+/// theme setting, the colours of each palette, and a column's height as the
+/// mean, median, sum, smallest or largest of its group.
+#[test]
+fn plot_builder_extras_draw_what_they_write() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    let (has, _, _) = run(
+        &mut e,
+        Source::Typed,
+        "stopifnot(requireNamespace('ggplot2', quietly = TRUE), requireNamespace('rlang', quietly = TRUE), \
+         requireNamespace('scales', quietly = TRUE))",
+    );
+    if has != Outcome::Ok {
+        eprintln!("skipped: the R package ggplot2 is needed");
+        return;
+    }
+    let (made, _, _) = run(&mut e, Source::Typed, MAKE);
+    assert_eq!(made, Outcome::Ok);
+    let reads = |checks: &str, list: &[(&str, &str)]| {
+        pinned::all_of(&format!("{BUILDER_READS}; {checks}"), list)
+    };
+
+    // jitter: every point within 40% of the data's resolution of its value, some
+    // moved, and the same moves when the plot is built again
+    build(&mut e, &[("x", "x"), ("y", "z")], &["jitter"]);
+    holds(
+        &mut e,
+        &reads(
+            "p <- lay(1)",
+            &[
+                ("layer", "length(pb$layers) == 1 && geom(1) == 'GeomPoint'"),
+                (
+                    "inside",
+                    "all(abs(p$x - d$x) <= 0.4 + 1e-9) && all(abs(p$y - d$z) <= 0.4 + 1e-9)",
+                ),
+                ("moved", "any(p$x != d$x) && any(p$y != d$z)"),
+                (
+                    "steady",
+                    "identical(p$x, ggplot2::layer_data(pb, 1)$x) && \
+                     identical(p$y, ggplot2::layer_data(pb, 1)$y)",
+                ),
+            ],
+        ),
+    );
+    // without it the points are where the data put them
+    build(&mut e, &[("x", "x"), ("y", "z")], &[]);
+    holds(
+        &mut e,
+        &reads(
+            "p <- lay(1)",
+            &[("exact", "same(p$x, d$x) && same(p$y, d$z)")],
+        ),
+    );
+
+    // scales act on the numbers drawn
+    build(
+        &mut e,
+        &[
+            ("x", "x"),
+            ("y", "z"),
+            ("xscale", "log10"),
+            ("yscale", "sqrt"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "p <- lay(1)",
+            &[(
+                "transformed",
+                "same(p$x, log10(d$x)) && same(p$y, sqrt(d$z))",
+            )],
+        ),
+    );
+
+    // swapped axes: the same boxes, drawn the other way round
+    build(
+        &mut e,
+        &[("geom", "box"), ("x", "g"), ("y", "y")],
+        &["flip"],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "q <- function(p) as.vector(tapply(d$y, d$g, quantile, p))",
+            &[
+                ("flipped", "inherits(pb$coordinates, 'CoordFlip')"),
+                (
+                    "boxes",
+                    "same(lay(1)$middle, q(0.5)) && same(lay(1)$lower, q(0.25))",
+                ),
+            ],
+        ),
+    );
+    build(&mut e, &[("geom", "box"), ("x", "g"), ("y", "y")], &[]);
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[("not_flipped", "!inherits(pb$coordinates, 'CoordFlip')")],
+        ),
+    );
+
+    // a free-text layer, written without ggplot2:: and drawn over the first
+    build(
+        &mut e,
+        &[
+            ("x", "x"),
+            ("y", "z"),
+            ("extra", "geom_hline(yintercept = 3)"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[
+                (
+                    "layers",
+                    "length(pb$layers) == 2 && geom(1) == 'GeomPoint' && geom(2) == 'GeomHline'",
+                ),
+                ("line", "same(lay(2)$yintercept, 3)"),
+            ],
+        ),
+    );
+    // and a theme setting is kept, not undone by the theme chosen before it
+    build(
+        &mut e,
+        &[
+            ("x", "x"),
+            ("y", "z"),
+            ("colour", "g"),
+            ("theme", "minimal"),
+            ("extra", "theme(legend.position = \"top\")"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[
+                ("top", "identical(pb$theme$legend.position, 'top')"),
+                (
+                    "base",
+                    "identical(pb$theme$panel.background, ggplot2::theme_minimal()$panel.background)",
+                ),
+            ],
+        ),
+    );
+
+    // palettes: the colours each one gives the three groups of g
+    build(
+        &mut e,
+        &[
+            ("x", "x"),
+            ("y", "z"),
+            ("colour", "g"),
+            ("palette", "viridis"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[(
+                "viridis",
+                "identical(sort(unique(toupper(lay(1)$colour))), sort(toupper(scales::viridis_pal()(3))))",
+            )],
+        ),
+    );
+    build(
+        &mut e,
+        &[("x", "x"), ("y", "z"), ("colour", "g"), ("palette", "set1")],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[(
+                "set1",
+                "identical(toupper(lay(1)$colour), \
+                 toupper(c('#E41A1C', '#377EB8', '#4DAF4A'))[as.integer(d$g)])",
+            )],
+        ),
+    );
+    build(
+        &mut e,
+        &[
+            ("geom", "box"),
+            ("x", "g"),
+            ("y", "y"),
+            ("fill", "g"),
+            ("palette", "dark2"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[(
+                "dark2",
+                "identical(toupper(lay(1)$fill), toupper(c('#1B9E77', '#D95F02', '#7570B3')))",
+            )],
+        ),
+    );
+    build(
+        &mut e,
+        &[("x", "x"), ("y", "z"), ("colour", "g"), ("palette", "grey")],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[(
+                "grey",
+                "identical(toupper(lay(1)$colour), \
+                 toupper(grDevices::grey.colors(3, 0.2, 0.8))[as.integer(d$g)])",
+            )],
+        ),
+    );
+    // a number on colour with viridis is a continuous scale
+    build(
+        &mut e,
+        &[
+            ("x", "x"),
+            ("y", "y"),
+            ("colour", "z"),
+            ("palette", "viridis"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[(
+                "continuous",
+                "inherits(b$plot$scales$get_scales('colour'), 'ScaleContinuous') && \
+                 length(unique(lay(1)$colour)) > 3",
+            )],
+        ),
+    );
+
+    // a column's height: the statistic of each group, in x order
+    for stat in ["mean", "median", "sum", "min", "max"] {
+        build(
+            &mut e,
+            &[("geom", "column"), ("x", "g"), ("y", "z"), ("stat", stat)],
+            &[],
+        );
+        holds(
+            &mut e,
+            &reads(
+                &format!("want <- as.vector(tapply(d$z, d$g, {stat}))"),
+                &[
+                    (
+                        "layer",
+                        "geom(1) == 'GeomBar' && class(pb$layers[[1]]$stat)[1] == 'StatSummary'",
+                    ),
+                    (
+                        "heights",
+                        "same(lay(1)$ymax, want) && all(lay(1)$ymin == 0)",
+                    ),
+                ],
+            ),
+        );
+    }
+}

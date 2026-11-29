@@ -44,6 +44,24 @@ impl Accent {
         }
     }
 
+    /// The word kept in `preferences.txt`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Accent::Blue => "blue",
+            Accent::Indigo => "indigo",
+            Accent::Teal => "teal",
+            Accent::Plum => "plum",
+            Accent::Forest => "forest",
+            Accent::Amber => "amber",
+            Accent::Rose => "rose",
+        }
+    }
+
+    /// The accent a saved word names.
+    pub fn from_key(text: &str) -> Option<Accent> {
+        Accent::ALL.into_iter().find(|a| a.key() == text)
+    }
+
     /// The accent for a light window.
     pub fn light(self) -> Color32 {
         let (r, g, b) = match self {
