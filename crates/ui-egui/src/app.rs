@@ -439,7 +439,7 @@ impl App {
     pub fn new(ctx: &egui::Context) -> App {
         let prefs = Prefs::load(&Env::from_process());
         look::apply_static(ctx, prefs.font_size);
-        let accent = Accent::default();
+        let accent = prefs.accent;
         look::apply_colors(ctx, accent);
         let theme = prefs.theme.egui();
         ctx.set_theme(theme);
@@ -1188,12 +1188,18 @@ impl App {
             Action::SetAccent(accent) => {
                 self.accent = accent;
                 look::apply_colors(ctx, accent);
+                self.prefs.accent = accent;
+                if self.keep_settings {
+                    self.prefs.save();
+                }
             }
             Action::SetTheme(theme) => {
                 self.theme = theme;
                 ctx.set_theme(theme);
                 self.prefs.theme = Theme::of(theme);
-                self.prefs.save();
+                if self.keep_settings {
+                    self.prefs.save();
+                }
             }
             Action::NewSession => self.new_session(),
             Action::SwitchSession(i) => self.switch_session(i),
@@ -4007,6 +4013,10 @@ impl App {
     /// Puts the preferences into force: theme, text size, the snapshot packages
     /// install from, and the style dialogs start in.
     fn apply_prefs(&mut self, ctx: &egui::Context) {
+        if self.accent != self.prefs.accent {
+            self.accent = self.prefs.accent;
+            look::apply_colors(ctx, self.accent);
+        }
         self.theme = self.prefs.theme.egui();
         ctx.set_theme(self.theme);
         look::apply_font_size(ctx, self.prefs.font_size);

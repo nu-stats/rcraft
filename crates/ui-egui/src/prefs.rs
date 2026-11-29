@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use crate::look::Accent;
 use eframe::egui::{self, RichText};
 use rcraft_engine::package_index::snapshot_mirror;
 use rcraft_rcodegen::dialog::Style;
@@ -91,6 +92,8 @@ pub struct Prefs {
     /// uses the mirror chosen in the Packages window.
     pub snapshot: Option<String>,
     pub theme: Theme,
+    /// The colour added to the window (Teal unless chosen).
+    pub accent: Accent,
     /// The body text size in points.
     pub font_size: f32,
     file: Option<PathBuf>,
@@ -102,6 +105,7 @@ impl Default for Prefs {
             style: Style::default(),
             snapshot: None,
             theme: Theme::default(),
+            accent: Accent::default(),
             font_size: DEFAULT_FONT_SIZE,
             file: None,
         }
@@ -162,6 +166,11 @@ impl Prefs {
                         self.theme = t;
                     }
                 }
+                "accent" => {
+                    if let Some(a) = Accent::from_key(value) {
+                        self.accent = a;
+                    }
+                }
                 "font_size" => {
                     if let Some(size) = value.parse::<f32>().ok().and_then(valid_size) {
                         self.font_size = size;
@@ -174,9 +183,10 @@ impl Prefs {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "style={}\ntheme={}\nfont_size={}\n",
+            "style={}\ntheme={}\naccent={}\nfont_size={}\n",
             style_key(self.style),
             self.theme.key(),
+            self.accent.key(),
             self.font_size
         );
         if let Some(date) = &self.snapshot {
@@ -293,6 +303,22 @@ impl PrefsWindow {
                     });
                 ui.end_row();
 
+                ui.label("Accent colour");
+                egui::ComboBox::from_id_salt("pref-accent")
+                    .selected_text(prefs.accent.name())
+                    .show_ui(ui, |ui| {
+                        for a in Accent::ALL {
+                            let dot = RichText::new("●").color(a.color(ui.visuals().dark_mode));
+                            ui.horizontal(|ui| {
+                                ui.label(dot);
+                                changed |= ui
+                                    .selectable_value(&mut prefs.accent, a, a.name())
+                                    .changed();
+                            });
+                        }
+                    });
+                ui.end_row();
+
                 ui.label("Font size");
                 changed |= ui
                     .add(
@@ -387,6 +413,7 @@ mod tests {
 
         p.style = Style::Tidyverse;
         p.theme = Theme::Dark;
+        p.accent = Accent::Plum;
         p.font_size = 17.5;
         p.snapshot = Some("2025-03-15".into());
         assert!(p.save());
@@ -398,9 +425,11 @@ mod tests {
             Some("https://packagemanager.posit.co/cran/2025-03-15")
         );
 
-        // reset goes back to the defaults, and stays there
+        assert_eq!(again.accent, Accent::Plum);
+        // reset goes back to the defaults (Teal), and stays there
         let mut reset = again.clone();
         reset.reset();
+        assert_eq!(reset.accent, Accent::Teal);
         assert_eq!(
             Prefs::at(Some(file.clone())),
             Prefs {
@@ -412,10 +441,11 @@ mod tests {
         // a bad line costs only that setting; a bad file is the defaults
         std::fs::write(
             &file,
-            "style=tidyverse\ntheme=purple\nfont_size=400\nsnapshot=yesterday\nfont_size\nx=1\n",
+            "style=tidyverse\ntheme=purple\naccent=mauve\nfont_size=400\nsnapshot=yesterday\nfont_size\nx=1\n",
         )
         .expect("write");
         let partly = Prefs::at(Some(file.clone()));
+        assert_eq!(partly.accent, Accent::Teal);
         assert_eq!(partly.style, Style::Tidyverse);
         assert_eq!(partly.theme, Theme::System);
         assert_eq!(partly.font_size, DEFAULT_FONT_SIZE);
@@ -439,9 +469,18 @@ mod tests {
             "2025-13-01",
             "20250315",
             "2025-03-1x",
+            "2099-01-01",
         ] {
             assert!(snapshot_mirror(bad).is_err(), "{bad}");
         }
+        // a day to come is refused with a plain message, in the file too
+        let why = snapshot_mirror("2099-01-01").unwrap_err();
+        assert!(why.contains("in the future"), "{why}");
+        let file = temp_file("future");
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+        std::fs::write(&file, "snapshot=2099-01-01\n").expect("write");
+        assert_eq!(Prefs::at(Some(file.clone())).snapshot, None);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap_or(&file));
     }
 
     #[test]

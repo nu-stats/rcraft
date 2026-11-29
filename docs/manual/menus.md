@@ -16,7 +16,7 @@ Bringing data in and taking work out.
 
 ## Edit
 
-Clear the Results, copy the session log, or copy the session as a script. **Accent** and **Appearance** change the colours: light, dark, or the system's setting.
+Clear the Results, copy the session log, or copy the session as a script. **Accent** and **Appearance** change the colours: light, dark, or the system's setting. Both are kept between runs, and also set in **Preferences**, whose **Reset** goes back to Teal and the system setting.
 
 ## Data
 

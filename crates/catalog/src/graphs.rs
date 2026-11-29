@@ -3,7 +3,9 @@
 //! command can add to it. None changes the data. A title is optional: left empty,
 //! the plot gets a plain one naming its variables.
 
-use rcraft_rcodegen::dialog::{no_check, Args, Opt, Problem, Spec, TextDefault, TextRule};
+use rcraft_rcodegen::dialog::{
+    expression_problem, no_check, Args, Opt, Problem, Spec, TextDefault, TextRule,
+};
 use rcraft_rcodegen::dialog::{VarKind, Widget};
 use rcraft_rcodegen::r_string;
 
@@ -702,6 +704,105 @@ const THEMES: &[Opt] = &[
     },
 ];
 
+/// What a column bar stands for (`none`: the values stacked, as `geom_col`).
+const STATS: &[Opt] = &[
+    Opt {
+        value: "none",
+        label: "The values themselves (stacked)",
+    },
+    Opt {
+        value: "mean",
+        label: "Mean",
+    },
+    Opt {
+        value: "median",
+        label: "Median",
+    },
+    Opt {
+        value: "sum",
+        label: "Sum",
+    },
+    Opt {
+        value: "min",
+        label: "Smallest",
+    },
+    Opt {
+        value: "max",
+        label: "Largest",
+    },
+];
+
+const PALETTES: &[Opt] = &[
+    Opt {
+        value: "none",
+        label: "ggplot2's own colours",
+    },
+    Opt {
+        value: "viridis",
+        label: "Viridis (colour-blind friendly; any variable)",
+    },
+    Opt {
+        value: "set1",
+        label: "Brewer Set1 (a category variable)",
+    },
+    Opt {
+        value: "dark2",
+        label: "Brewer Dark2 (a category variable)",
+    },
+    Opt {
+        value: "grey",
+        label: "Greys (a category variable)",
+    },
+];
+
+const AXIS_SCALES: &[Opt] = &[
+    Opt {
+        value: "none",
+        label: "Linear",
+    },
+    Opt {
+        value: "log10",
+        label: "Log (base 10)",
+    },
+    Opt {
+        value: "sqrt",
+        label: "Square root",
+    },
+];
+
+/// The start of a ggplot2 function a free-text layer may be written with
+/// (so `geom_hline(yintercept = 0)` works without typing `ggplot2::`).
+const GGPLOT_PREFIXES: &[&str] = &[
+    "geom_",
+    "stat_",
+    "scale_",
+    "theme",
+    "annotate",
+    "labs",
+    "coord_",
+    "facet_",
+    "guides",
+    "xlim",
+    "ylim",
+    "lims",
+    "expand_limits",
+];
+
+/// The free-text layer, with `ggplot2::` put before a leading ggplot2 call
+/// that has none. Anything else is left exactly as typed.
+fn qualified_extra(text: &str) -> String {
+    let t = text.trim();
+    let end = t
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        .unwrap_or(t.len());
+    let (name, rest) = t.split_at(end);
+    if rest.starts_with('(') && GGPLOT_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        format!("ggplot2::{t}")
+    } else {
+        t.to_string()
+    }
+}
+
 /// A column of any kind, optional.
 const fn any_var(id: &'static str, label: &'static str, hint: &'static str) -> Widget {
     Widget::Variable {
@@ -826,6 +927,90 @@ fn builder_check(a: &Args) -> Vec<Problem> {
             "Type a whole number of bars from 1 to 1000, or leave it empty.",
         ));
     }
+    if a.choice("stat") != "none" && geom != "column" {
+        out.push(Problem::new(
+            "stat",
+            "A statistic for the bars needs the Columns kind of plot; the others count or draw \
+             the rows themselves.",
+        ));
+    }
+    if a.flag("jitter") && !has_point_layer(a) {
+        out.push(Problem::new(
+            "jitter",
+            "Jitter moves points: choose Points as the kind of plot or as the second layer.",
+        ));
+    }
+    let extra = a.values.text("extra").trim();
+    if !extra.is_empty() {
+        if let Some(why) = expression_problem(extra) {
+            out.push(Problem::new("extra", why));
+        }
+    }
+    if a.choice("palette") != "none" {
+        let (colour, fill) = (
+            !a.var_text("colour").is_empty(),
+            !a.var_text("fill").is_empty(),
+        );
+        if !(colour || fill) {
+            out.push(Problem::new(
+                "palette",
+                "Colours are chosen for a variable: pick one for Colour by or Fill by.",
+            ));
+        } else if a.choice("palette") != "viridis" && (numeric("colour") || numeric("fill")) {
+            out.push(Problem::new(
+                "palette",
+                "This palette is for a category variable; Viridis also suits a number.",
+            ));
+        }
+    }
+    for (id, label) in [("xscale", "horizontal"), ("yscale", "vertical")] {
+        let var = &id[..1];
+        if a.choice(id) != "none" && !a.var_text(var).is_empty() && !numeric(var) {
+            out.push(Problem::new(
+                id,
+                format!("A log or square-root scale needs a number on the {label} axis."),
+            ));
+        }
+    }
+    out
+}
+
+/// A point layer is drawn: the first plot or the second layer.
+fn has_point_layer(a: &Args) -> bool {
+    a.choice("geom") == "point" || a.choice("layer2") == "point"
+}
+
+/// `ggplot2::geom_point(...)`, jittered when asked (a fixed seed, so the
+/// same dialog gives the same picture each time).
+fn point_layer(a: &Args) -> String {
+    if a.flag("jitter") {
+        "ggplot2::geom_point(position = ggplot2::position_jitter(seed = 1))".to_string()
+    } else {
+        "ggplot2::geom_point()".to_string()
+    }
+}
+
+/// The colour and fill scales for the palette chosen, for each of the two
+/// that a variable is mapped to.
+fn palette_scales(a: &Args) -> Vec<String> {
+    let palette = a.choice("palette");
+    let mut out = Vec::new();
+    for aes in ["colour", "fill"] {
+        if a.var(aes).is_none() {
+            continue;
+        }
+        let continuous = kind_of(a, aes) == Some(VarKind::Number);
+        out.push(match palette {
+            "viridis" => format!(
+                "ggplot2::scale_{aes}_viridis_{}()",
+                if continuous { "c" } else { "d" }
+            ),
+            "set1" => format!("ggplot2::scale_{aes}_brewer(palette = \"Set1\")"),
+            "dark2" => format!("ggplot2::scale_{aes}_brewer(palette = \"Dark2\")"),
+            "grey" => format!("ggplot2::scale_{aes}_grey()"),
+            _ => continue,
+        });
+    }
     out
 }
 
@@ -857,7 +1042,12 @@ fn builder_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
     pieces.push(match a.choice("geom") {
         "line" => "ggplot2::geom_line()".to_string(),
         "bar" => "ggplot2::geom_bar()".to_string(),
-        "column" => "ggplot2::geom_col()".to_string(),
+        "column" => match a.choice("stat") {
+            s @ ("mean" | "median" | "sum" | "min" | "max") => {
+                format!("ggplot2::geom_bar(stat = \"summary\", fun = {s})")
+            }
+            _ => "ggplot2::geom_col()".to_string(),
+        },
         "histogram" => {
             let bins = a.values.text("bins").trim();
             format!(
@@ -868,13 +1058,22 @@ fn builder_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
         "density" => "ggplot2::geom_density()".to_string(),
         "box" => "ggplot2::geom_boxplot()".to_string(),
         "smooth" => smooth_layer(a),
-        _ => "ggplot2::geom_point()".to_string(),
+        _ => point_layer(a),
     });
     match a.choice("layer2") {
         "smooth" => pieces.push(smooth_layer(a)),
-        "point" => pieces.push("ggplot2::geom_point()".to_string()),
+        "point" => pieces.push(point_layer(a)),
         "line" => pieces.push("ggplot2::geom_line()".to_string()),
         _ => {}
+    }
+    pieces.extend(palette_scales(a));
+    for (id, axis) in [("xscale", "x"), ("yscale", "y")] {
+        if let s @ ("log10" | "sqrt") = a.choice(id) {
+            pieces.push(format!("ggplot2::scale_{axis}_{s}()"));
+        }
+    }
+    if a.flag("flip") {
+        pieces.push("ggplot2::coord_flip()".to_string());
     }
     match a.choice("facet") {
         "wrap" => pieces.push(format!(
@@ -907,6 +1106,12 @@ fn builder_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
             _ => "grey",
         }
     ));
+    // last, so a theme(...) typed here changes the theme chosen above (a complete
+    // theme added after it would replace it), and a layer is drawn over the rest
+    let extra = a.values.text("extra").trim();
+    if !extra.is_empty() {
+        pieces.push(qualified_extra(extra));
+    }
     format!("print({})", pieces.join(" +\n  "))
 }
 
@@ -963,11 +1168,61 @@ pub const PLOT_BUILDER: Spec = Spec {
             hint: "Optional. Left empty, a histogram uses 30.",
         },
         Widget::Choice {
+            id: "stat",
+            label: "Height of a column",
+            options: STATS,
+            default: "none",
+            hint: "Only for Columns: draw a statistic of the vertical variable for each \
+                   horizontal value instead of stacking the values.",
+        },
+        Widget::Choice {
             id: "layer2",
             label: "Second layer",
             options: LAYER2,
             default: "none",
             hint: "Drawn over the first, with the same variables.",
+        },
+        Widget::Check {
+            id: "jitter",
+            label: "Jitter the points",
+            default: false,
+            hint: "Spreads overlapping points a little (the same way every time). Applies to \
+                   Points, as the plot or as the second layer.",
+        },
+        Widget::Text {
+            id: "extra",
+            label: "Another layer or setting (R)",
+            default: TextDefault::Empty,
+            rule: TextRule::Any,
+            hint: "Optional ggplot2, added last and as it is, for example geom_hline(yintercept = 0) or \
+                   theme(legend.position = \"top\"). Write other functions with ggplot2:: first.",
+        },
+        Widget::Choice {
+            id: "palette",
+            label: "Colour palette",
+            options: PALETTES,
+            default: "none",
+            hint: "For the variable chosen under Colour by or Fill by.",
+        },
+        Widget::Choice {
+            id: "xscale",
+            label: "Horizontal scale",
+            options: AXIS_SCALES,
+            default: "none",
+            hint: "",
+        },
+        Widget::Choice {
+            id: "yscale",
+            label: "Vertical scale",
+            options: AXIS_SCALES,
+            default: "none",
+            hint: "",
+        },
+        Widget::Check {
+            id: "flip",
+            label: "Swap the axes (horizontal bars and boxes)",
+            default: false,
+            hint: "",
         },
         Widget::Choice {
             id: "facet",
@@ -1331,6 +1586,192 @@ mod tests {
         assert!(
             loess.contains("method = \"loess\", se = TRUE") && loess.contains("theme_grey()"),
             "{loess}"
+        );
+    }
+
+    #[test]
+    fn plot_builder_extras_write_their_pieces_and_leave_the_rest_alone() {
+        let base = [("x", "age"), ("y", "blood pressure")];
+        let plain = code(&PLOT_BUILDER, &base, &["band"]);
+        // every extra is at its "none" by default
+        assert!(
+            !plain.contains("jitter")
+                && !plain.contains("scale_")
+                && !plain.contains("coord_")
+                && !plain.contains("summary"),
+            "{plain}"
+        );
+        let with = |extra: &[(&str, &str)], flags: &[&str]| {
+            let mut set = base.to_vec();
+            set.extend_from_slice(extra);
+            code(&PLOT_BUILDER, &set, flags)
+        };
+        assert_eq!(
+            with(&[], &["jitter"]),
+            plain.replace(
+                "geom_point()",
+                "geom_point(position = ggplot2::position_jitter(seed = 1))"
+            )
+        );
+        let layered = with(
+            &[
+                ("layer2", "point"),
+                ("extra", "geom_hline(yintercept = 120)"),
+                ("xscale", "log10"),
+                ("yscale", "sqrt"),
+            ],
+            &["jitter", "flip"],
+        );
+        let lines: Vec<&str> = layered.lines().collect();
+        // layers, scales, the flip, the theme, and the free-text piece last
+        assert!(
+            lines
+                .get(1)
+                .is_some_and(|l| l.contains("geom_point(position"))
+                && lines
+                    .get(2)
+                    .is_some_and(|l| l.contains("geom_point(position"))
+                && lines.get(3).is_some_and(|l| l.contains("scale_x_log10()"))
+                && lines.get(4).is_some_and(|l| l.contains("scale_y_sqrt()"))
+                && lines.get(5).is_some_and(|l| l.contains("coord_flip()"))
+                && lines.get(6).is_some_and(|l| l.contains("theme_grey()"))
+                && lines
+                    .get(7)
+                    .is_some_and(|l| l.contains("ggplot2::geom_hline(yintercept = 120)")),
+            "{layered}"
+        );
+        // a free-text piece that already names its package is left as typed
+        let named = with(&[("extra", "ggplot2::xlim(0, 5)")], &[]);
+        assert!(named.ends_with("  ggplot2::xlim(0, 5))"), "{named}");
+        assert!(!named.contains("ggplot2::ggplot2::"), "{named}");
+        assert_eq!(
+            qualified_extra("  theme(legend.position = \"top\") "),
+            "ggplot2::theme(legend.position = \"top\")"
+        );
+        assert_eq!(qualified_extra("my_layer()"), "my_layer()");
+        assert_eq!(qualified_extra("geom_point"), "geom_point");
+        // palettes: one scale for each mapped aesthetic, discrete or continuous by kind
+        let viridis = code(
+            &PLOT_BUILDER,
+            &[
+                ("x", "age"),
+                ("y", "blood pressure"),
+                ("colour", "arm"),
+                ("fill", "age"),
+                ("palette", "viridis"),
+            ],
+            &[],
+        );
+        assert!(
+            viridis.contains("ggplot2::scale_colour_viridis_d() +")
+                && viridis.contains("ggplot2::scale_fill_viridis_c() +"),
+            "{viridis}"
+        );
+        let brewer = code(
+            &PLOT_BUILDER,
+            &[
+                ("x", "age"),
+                ("y", "blood pressure"),
+                ("colour", "arm"),
+                ("palette", "set1"),
+            ],
+            &[],
+        );
+        assert!(
+            brewer.contains("ggplot2::scale_colour_brewer(palette = \"Set1\") +")
+                && !brewer.contains("scale_fill"),
+            "{brewer}"
+        );
+        // the height of a column
+        let mean = code(
+            &PLOT_BUILDER,
+            &[
+                ("geom", "column"),
+                ("x", "arm"),
+                ("y", "age"),
+                ("stat", "mean"),
+            ],
+            &[],
+        );
+        assert!(
+            mean.contains("ggplot2::geom_bar(stat = \"summary\", fun = mean) +")
+                && !mean.contains("geom_col"),
+            "{mean}"
+        );
+    }
+
+    #[test]
+    fn plot_builder_extras_are_checked() {
+        let pb = |set: &[(&str, &str)], flags: &[&str]| match make(&PLOT_BUILDER, set, &[], flags) {
+            Ok(_) => "no problem".to_string(),
+            Err(p) => p
+                .iter()
+                .map(|p| p.message.clone())
+                .collect::<Vec<_>>()
+                .join(" "),
+        };
+        let base = |extra: &[(&'static str, &'static str)]| {
+            let mut set = vec![("x", "age"), ("y", "blood pressure")];
+            set.extend_from_slice(extra);
+            set
+        };
+        assert!(pb(&base(&[("stat", "mean")]), &[]).contains("needs the Columns kind"));
+        assert_eq!(
+            pb(
+                &[
+                    ("geom", "column"),
+                    ("x", "arm"),
+                    ("y", "age"),
+                    ("stat", "max")
+                ],
+                &[]
+            ),
+            "no problem"
+        );
+        assert!(pb(&base(&[]), &["jitter"]).starts_with("no problem"));
+        assert!(
+            pb(&[("geom", "line"), ("x", "age"), ("y", "age")], &["jitter"])
+                .contains("Jitter moves points")
+        );
+        assert!(pb(
+            &[
+                ("geom", "line"),
+                ("x", "age"),
+                ("y", "age"),
+                ("layer2", "point")
+            ],
+            &["jitter"]
+        )
+        .starts_with("no problem"));
+        assert!(pb(&base(&[("extra", "geom_hline(yintercept = 1")]), &[]).contains("never closed"));
+        assert!(pb(&base(&[("extra", "geom_hline() # no")]), &[]).contains("comment"));
+        assert!(
+            pb(&base(&[("extra", "geom_hline(yintercept = 1)")]), &[]).starts_with("no problem")
+        );
+        assert!(pb(&base(&[("palette", "viridis")]), &[]).contains("pick one for Colour by"));
+        assert!(
+            pb(&base(&[("palette", "set1"), ("colour", "age")]), &[]).contains("category variable")
+        );
+        assert!(
+            pb(&base(&[("palette", "viridis"), ("colour", "age")]), &[]).starts_with("no problem")
+        );
+        assert!(pb(&base(&[("palette", "grey"), ("colour", "arm")]), &[]).starts_with("no problem"));
+        assert!(pb(
+            &[
+                ("geom", "box"),
+                ("x", "arm"),
+                ("y", "age"),
+                ("xscale", "log10")
+            ],
+            &[]
+        )
+        .contains("needs a number on the horizontal axis"));
+        assert!(
+            pb(&base(&[("xscale", "log10"), ("yscale", "sqrt")]), &[]).starts_with("no problem")
+        );
+        // counted bars have no vertical variable, so its scale is for the counts
+        assert!(
+            pb(&[("geom", "bar"), ("x", "arm"), ("yscale", "sqrt")], &[]).starts_with("no problem")
         );
     }
 
