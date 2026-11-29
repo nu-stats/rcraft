@@ -1348,7 +1348,8 @@ pub const PLOT_BUILDER: Spec = Spec {
             label: "Colour palette",
             options: PALETTES,
             default: "none",
-            hint: "For the variable chosen under Colour by or Fill by.",
+            hint: "For the variable chosen under Colour by or Fill by. A Brewer palette for \
+                   categories holds 8 to 12 colours; with more categories, use Viridis.",
         },
         Widget::Choice {
             id: "xscale",
