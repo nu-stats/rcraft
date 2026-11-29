@@ -349,9 +349,16 @@ local({
 
   emit("READY", R.version.string, Sys.getpid())
   done <- FALSE
-  while (!done) {
-    tryCatch(
-      suspendInterrupts({
+  # Interrupts stay suspended for the whole loop, between requests as well as
+  # within one, and are allowed only inside run_one() (around the stale-interrupt
+  # drop and around the user's code). A SIGINT that lands just as a run ends is
+  # then held until the next run's drop. Were they allowed again between two
+  # requests, R would raise it at its next periodic check, which can fall where
+  # no handler is set yet, and the interrupt would unwind to the top level of
+  # this script and end R.
+  suspendInterrupts({
+    while (!done) {
+      tryCatch({
         header <- readLines(con, n = 1L, warn = FALSE)
         if (length(header) == 0L) {
           done <- TRUE # the parent closed the pipe
@@ -363,9 +370,10 @@ local({
             run_one(parts[[2L]], as.integer(parts[[3L]]))
           }
         }
-      }),
+      },
       interrupt = function(i) NULL
-    )
-  }
+      )
+    }
+  })
   quit(save = "no", status = 0L)
 })
