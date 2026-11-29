@@ -274,6 +274,7 @@ pub const ENTRIES: &[Entry] = &[
     verified("Line plot", Area::Graphs),
     verified("Scatter plot matrix", Area::Graphs),
     verified("Heatmap", Area::Graphs),
+    verified("Plot builder", Area::Graphs),
     verified("Export plot", Area::Graphs),
     verified("Model table", Area::Reports),
     verified("Export table", Area::Reports),

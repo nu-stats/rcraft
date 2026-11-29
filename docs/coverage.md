@@ -6,7 +6,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 
 | Entries | Verified | Partial | Planned |
 |---:|---:|---:|---:|
-| 156 | 156 | 0 | 0 |
+| 157 | 157 | 0 | 0 |
 
 ## File
 
@@ -157,6 +157,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 | Line plot | verified |
 | Scatter plot matrix | verified |
 | Heatmap | verified |
+| Plot builder | verified |
 | Export plot | verified |
 
 ## Reports

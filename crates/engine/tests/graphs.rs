@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rcraft_catalog::graphs::{
-    BAR_CHART, BOX_PLOT, DENSITY, HEATMAP, HISTOGRAM, LINE_PLOT, QQ_PLOT, SCATTER, SCATTER_MATRIX,
+    BAR_CHART, BOX_PLOT, DENSITY, HEATMAP, HISTOGRAM, LINE_PLOT, PLOT_BUILDER, QQ_PLOT, SCATTER,
+    SCATTER_MATRIX,
 };
 use rcraft_engine::{Engine, Item, Outcome, Source};
 use rcraft_rcodegen::dialog::{ColumnInfo, Context, Spec, Style, VarKind, Widget};
@@ -292,8 +293,8 @@ fn missing_values_do_not_stop_a_plot() {
     assert_eq!(plots.len(), 1);
 }
 
-/// Base R's graphics only.
-const PACKAGES: &[&str] = &[];
+/// Base R graphics, and ggplot2 for the Plot builder.
+const PACKAGES: &[&str] = &["ggplot2"];
 
 /// Runs R that stops unless `exprs` holds.
 fn holds(e: &mut Engine, exprs: &str) {
@@ -528,6 +529,324 @@ fn what_each_graph_draws_is_what_the_data_give() {
             &[(
                 "colours",
                 "same(as.vector(img[[3]]), codes(as.vector(t(m[n:1, ])), lim))",
+            )],
+        ),
+    );
+}
+
+/// What the Plot builder's plot object holds, read back from R: `geom(i)` the
+/// layer's geom, `mapped` its aesthetics, `labs` its labels, `b` what
+/// ggplot_build() made of it (its panels and each layer's data).
+const BUILDER_READS: &str = "same <- function(a, b, tol = 1e-8) length(a) == length(b) && \
+     isTRUE(all.equal(as.numeric(a), as.numeric(b), tolerance = tol)); \
+     b <- ggplot2::ggplot_build(pb); geom <- function(i) class(pb$layers[[i]]$geom)[1]; \
+     mapped <- vapply(pb$mapping, function(q) rlang::as_label(q), ''); \
+     labs <- tryCatch(getExportedValue('ggplot2', 'get_labs')(pb), error = function(e) pb$labels); \
+     lay <- function(i) b$data[[i]]; \
+     theme_is <- function(f) isTRUE(all.equal(pb$theme, f()))";
+
+/// Fills the Plot builder with these values, runs what it writes as the
+/// menu does (exactly one real picture, no error), then runs it again to keep
+/// the plot object as `pb`.
+fn build(e: &mut Engine, set: &[(&str, &str)], flags: &[&str]) {
+    let ctx = builder_context();
+    let mut values = PLOT_BUILDER.defaults(&ctx);
+    for (id, text) in set {
+        values.set_text(id, *text);
+    }
+    for w in PLOT_BUILDER.widgets {
+        if let Widget::Check { id, .. } = w {
+            values.set_flag(id, flags.contains(id));
+        }
+    }
+    let code = PLOT_BUILDER.generate(&ctx, &values, Style::Base);
+    assert!(code.is_ok(), "{set:?}: {code:?}");
+    let code = code.unwrap_or_default();
+    let (outcome, plots, text) = run(e, Source::Menu(PLOT_BUILDER.menu.into()), &code);
+    assert_eq!(outcome, Outcome::Ok, "{code}\n{text}");
+    assert!(!text.contains("error:"), "{code}\n{text}");
+    assert_eq!(plots.len(), 1, "{code}\n{plots:?}\n{text}");
+    assert!(plots.first().is_some_and(|p| is_png(p)), "{plots:?}");
+    let (kept, _, text) = run(e, Source::Typed, &pinned::keep_value(&code, "pb"));
+    assert_eq!(kept, Outcome::Ok, "{code}\n{text}");
+}
+
+fn builder_context() -> Context {
+    let mut ctx = context();
+    ctx.columns.push(ColumnInfo {
+        name: "h".into(),
+        kind: VarKind::Factor,
+    });
+    ctx
+}
+
+/// Graphs > Plot builder: the ggplot2 it writes draws one picture, and the
+/// plot read back from R has the layers, aesthetics, panels, theme, labels and
+/// numbers the dialog asked for, the numbers against values worked out in
+/// plain R (a line fitted by lm() and loess() in each panel, the quartiles of
+/// each box, the bars' counts and the histogram's, a density of the same
+/// kernel).
+#[test]
+fn plot_builder_draws_what_it_writes() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    let (has, _, _) = run(
+        &mut e,
+        Source::Typed,
+        "stopifnot(requireNamespace('ggplot2', quietly = TRUE), requireNamespace('rlang', quietly = TRUE))",
+    );
+    if has != Outcome::Ok {
+        eprintln!("skipped: the R package ggplot2 is needed");
+        return;
+    }
+    let (made, _, _) = run(&mut e, Source::Typed, MAKE);
+    assert_eq!(made, Outcome::Ok);
+    let (made, _, _) = run(
+        &mut e,
+        Source::Typed,
+        "d$h <- factor(rep(c('p', 'q'), each = 6)); 0",
+    );
+    assert_eq!(made, Outcome::Ok);
+    let reads = |checks: &str, list: &[(&str, &str)]| {
+        pinned::all_of(&format!("{BUILDER_READS}; {checks}"), list)
+    };
+
+    // points with a straight-line smooth over them, a panel for each h
+    build(
+        &mut e,
+        &[
+            ("x", "x"),
+            ("y", "z"),
+            ("layer2", "smooth"),
+            ("facet", "wrap"),
+            ("facet_a", "h"),
+            ("theme", "minimal"),
+            ("title", "Z by x"),
+            ("ylab", "z score"),
+        ],
+        &["band"],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "lv <- levels(d$h)",
+            &[
+                (
+                    "layers",
+                    "length(pb$layers) == 2 && geom(1) == 'GeomPoint' && geom(2) == 'GeomSmooth'",
+                ),
+                (
+                    "aesthetics",
+                    "identical(names(mapped), c('x', 'y')) && identical(unname(mapped), c('x', 'z'))",
+                ),
+                (
+                    "panels",
+                    "inherits(pb$facet, 'FacetWrap') && nrow(b$layout$layout) == 2",
+                ),
+                (
+                    "points",
+                    "all(vapply(1:2, function(k) same(sort(lay(1)$y[lay(1)$PANEL == k]), \
+                       sort(d$z[d$h == lv[k]])), TRUE))",
+                ),
+                (
+                    "fits",
+                    "all(vapply(1:2, function(k) { m <- lay(2)[lay(2)$PANEL == k, ]; \
+                       same(m$y, predict(lm(z ~ x, d[d$h == lv[k], ]), data.frame(x = m$x))) && \
+                       all(m$ymin <= m$y & m$y <= m$ymax) }, TRUE))",
+                ),
+                ("theme", "theme_is(ggplot2::theme_minimal)"),
+                (
+                    "labels",
+                    "identical(labs$title, 'Z by x') && identical(labs$y, 'z score')",
+                ),
+            ],
+        ),
+    );
+
+    // a histogram of five bars: the counts are the rows in (left, right]
+    build(
+        &mut e,
+        &[
+            ("geom", "histogram"),
+            ("x", "y"),
+            ("bins", "5"),
+            ("theme", "classic"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "h <- lay(1); n <- vapply(seq_len(nrow(h)), function(i) \
+               sum(d$y > h$xmin[i] & d$y <= h$xmax[i]) + (i == 1) * sum(d$y == h$xmin[1]), 0)",
+            &[
+                (
+                    "layer",
+                    "length(pb$layers) == 1 && geom(1) == 'GeomBar' && \
+                     class(pb$layers[[1]]$stat)[1] == 'StatBin'",
+                ),
+                (
+                    "aesthetics",
+                    "identical(unname(mapped), 'y') && identical(names(mapped), 'x')",
+                ),
+                (
+                    "bars",
+                    "nrow(h) == 5 && same(h$count, n) && sum(h$count) == nrow(d)",
+                ),
+                (
+                    "nopanels",
+                    "inherits(pb$facet, 'FacetNull') && nrow(b$layout$layout) == 1",
+                ),
+                ("theme", "theme_is(ggplot2::theme_classic)"),
+            ],
+        ),
+    );
+
+    // bars count the rows of each value, and a missing value is its own bar
+    build(&mut e, &[("geom", "bar"), ("x", "t"), ("theme", "bw")], &[]);
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[
+                (
+                    "layer",
+                    "geom(1) == 'GeomBar' && class(pb$layers[[1]]$stat)[1] == 'StatCount'",
+                ),
+                ("counts", "same(lay(1)$count, c(6, 5, 1))"),
+                ("theme", "theme_is(ggplot2::theme_bw)"),
+            ],
+        ),
+    );
+
+    // one box a group, filled by the group
+    build(
+        &mut e,
+        &[("geom", "box"), ("x", "g"), ("y", "y"), ("fill", "g")],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "q <- function(p) as.vector(tapply(d$y, d$g, quantile, p))",
+            &[
+                ("layer", "geom(1) == 'GeomBoxplot'"),
+                (
+                    "aesthetics",
+                    "identical(sort(names(mapped)), c('fill', 'x', 'y')) && mapped[['fill']] == 'g'",
+                ),
+                (
+                    "boxes",
+                    "nrow(lay(1)) == 3 && same(lay(1)$lower, q(0.25)) && \
+                     same(lay(1)$middle, q(0.5)) && same(lay(1)$upper, q(0.75))",
+                ),
+            ],
+        ),
+    );
+
+    // a line in a grid of g by h: one panel for each pair
+    build(
+        &mut e,
+        &[
+            ("geom", "line"),
+            ("x", "x"),
+            ("y", "z"),
+            ("facet", "grid"),
+            ("facet_a", "g"),
+            ("facet_b", "h"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[
+                ("layer", "geom(1) == 'GeomLine'"),
+                (
+                    "panels",
+                    "inherits(pb$facet, 'FacetGrid') && nrow(b$layout$layout) == 6 && \
+                     identical(sort(unique(b$layout$layout$ROW)), 1:3) && \
+                     identical(sort(unique(b$layout$layout$COL)), 1:2)",
+                ),
+                (
+                    "rows",
+                    "nrow(lay(1)) == 12 && all(table(lay(1)$PANEL) == 2)",
+                ),
+            ],
+        ),
+    );
+
+    // a loess smooth alone, without its band
+    build(
+        &mut e,
+        &[
+            ("geom", "smooth"),
+            ("x", "x"),
+            ("y", "z"),
+            ("method", "loess"),
+        ],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[
+                ("layer", "length(pb$layers) == 1 && geom(1) == 'GeomSmooth'"),
+                ("noband", "!('ymin' %in% names(lay(1)))"),
+                (
+                    "curve",
+                    "same(lay(1)$y, predict(loess(z ~ x, d), data.frame(x = lay(1)$x)))",
+                ),
+            ],
+        ),
+    );
+
+    // columns stack what they are given, for each x
+    build(&mut e, &[("geom", "column"), ("x", "g"), ("y", "z")], &[]);
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[
+                ("layer", "geom(1) == 'GeomCol'"),
+                (
+                    "heights",
+                    "same(vapply(split(lay(1)$ymax, lay(1)$x), max, 0), tapply(d$z, d$g, sum))",
+                ),
+                ("theme", "theme_is(ggplot2::theme_grey)"),
+            ],
+        ),
+    );
+
+    // a density the way stats::density draws it, then one curve a colour
+    build(&mut e, &[("geom", "density"), ("x", "z")], &[]);
+    holds(
+        &mut e,
+        &reads(
+            "f <- stats::density(d$z, n = 512, from = min(d$z), to = max(d$z))",
+            &[
+                ("layer", "geom(1) == 'GeomDensity'"),
+                (
+                    "curve",
+                    "same(lay(1)$y, f$y, 1e-6) && same(lay(1)$x, f$x, 1e-6)",
+                ),
+            ],
+        ),
+    );
+    build(
+        &mut e,
+        &[("geom", "density"), ("x", "z"), ("colour", "g")],
+        &[],
+    );
+    holds(
+        &mut e,
+        &reads(
+            "",
+            &[(
+                "curves",
+                "length(unique(lay(1)$group)) == 3 && mapped[['colour']] == 'g'",
             )],
         ),
     );

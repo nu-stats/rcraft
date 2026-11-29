@@ -601,6 +601,418 @@ fn heatmap_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
     }
 }
 
+// ---- Plot builder (ggplot2) ----
+
+const GEOMS: &[Opt] = &[
+    Opt {
+        value: "point",
+        label: "Points",
+    },
+    Opt {
+        value: "line",
+        label: "Line",
+    },
+    Opt {
+        value: "bar",
+        label: "Bars (count the rows)",
+    },
+    Opt {
+        value: "column",
+        label: "Columns (bar height from a variable)",
+    },
+    Opt {
+        value: "histogram",
+        label: "Histogram",
+    },
+    Opt {
+        value: "density",
+        label: "Density",
+    },
+    Opt {
+        value: "box",
+        label: "Box plot",
+    },
+    Opt {
+        value: "smooth",
+        label: "Smooth (a fitted line or curve)",
+    },
+];
+
+const SMOOTHS: &[Opt] = &[
+    Opt {
+        value: "lm",
+        label: "Straight line (lm)",
+    },
+    Opt {
+        value: "loess",
+        label: "Local curve (loess)",
+    },
+];
+
+const LAYER2: &[Opt] = &[
+    Opt {
+        value: "none",
+        label: "None",
+    },
+    Opt {
+        value: "smooth",
+        label: "A smooth over the first layer (method above)",
+    },
+    Opt {
+        value: "point",
+        label: "Points",
+    },
+    Opt {
+        value: "line",
+        label: "Line",
+    },
+];
+
+const FACETS: &[Opt] = &[
+    Opt {
+        value: "none",
+        label: "None",
+    },
+    Opt {
+        value: "wrap",
+        label: "Wrap by one variable",
+    },
+    Opt {
+        value: "grid",
+        label: "Grid of two variables",
+    },
+];
+
+const THEMES: &[Opt] = &[
+    Opt {
+        value: "grey",
+        label: "Grey (ggplot2's default)",
+    },
+    Opt {
+        value: "minimal",
+        label: "Minimal",
+    },
+    Opt {
+        value: "classic",
+        label: "Classic",
+    },
+    Opt {
+        value: "bw",
+        label: "Black and white",
+    },
+];
+
+/// A column of any kind, optional.
+const fn any_var(id: &'static str, label: &'static str, hint: &'static str) -> Widget {
+    Widget::Variable {
+        id,
+        label,
+        kinds: &[],
+        required: false,
+        hint,
+    }
+}
+
+const fn label_text(id: &'static str, label: &'static str) -> Widget {
+    Widget::Text {
+        id,
+        label,
+        default: TextDefault::Empty,
+        rule: TextRule::Any,
+        hint: "Optional. If left empty, ggplot2 names the variable.",
+    }
+}
+
+/// The kind of the column chosen for `id`, when one is.
+fn kind_of(a: &Args, id: &str) -> Option<VarKind> {
+    let name = a.var_text(id);
+    a.ctx
+        .columns
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.kind)
+}
+
+fn builder_check(a: &Args) -> Vec<Problem> {
+    let mut out = Vec::new();
+    let geom = a.choice("geom");
+    let (has_x, has_y) = (!a.var_text("x").is_empty(), !a.var_text("y").is_empty());
+    let numeric = |id: &str| kind_of(a, id) == Some(VarKind::Number);
+    let categories = |id: &str| {
+        kind_of(a, id)
+            .is_some_and(|k| matches!(k, VarKind::Factor | VarKind::Text | VarKind::Logical))
+    };
+    match geom {
+        "bar" | "histogram" | "density" => {
+            if !has_x {
+                out.push(Problem::new("x", "Choose the horizontal variable."));
+            }
+            if has_y {
+                out.push(Problem::new(
+                    "y",
+                    "This plot counts the rows itself: leave the vertical variable empty.",
+                ));
+            }
+            if geom != "bar" && has_x && !numeric("x") {
+                out.push(Problem::new("x", "This plot needs a number variable."));
+            }
+        }
+        "box" => {
+            if !has_y {
+                out.push(Problem::new("y", "Choose the vertical variable."));
+            } else if !numeric("y") {
+                out.push(Problem::new("y", "A box plot needs a number variable."));
+            }
+            if has_x && !categories("x") {
+                out.push(Problem::new(
+                    "x",
+                    "Boxes are drawn one per group: choose a factor, text or yes/no variable, or none.",
+                ));
+            }
+        }
+        _ => {
+            if !has_x {
+                out.push(Problem::new("x", "Choose the horizontal variable."));
+            }
+            if !has_y {
+                out.push(Problem::new("y", "Choose the vertical variable."));
+            } else if geom != "point" && !numeric("y") {
+                out.push(Problem::new("y", "This plot needs a number variable."));
+            }
+            if geom == "smooth" && has_x && !numeric("x") {
+                out.push(Problem::new("x", "A smooth needs a number variable."));
+            }
+        }
+    }
+    if a.choice("layer2") != "none" {
+        if !(has_x && has_y) {
+            out.push(Problem::new(
+                "layer2",
+                "A second layer needs both axes: choose a horizontal and a vertical variable.",
+            ));
+        } else if a.choice("layer2") == "smooth" && !(numeric("x") && numeric("y")) {
+            out.push(Problem::new(
+                "layer2",
+                "A smooth needs number variables on both axes.",
+            ));
+        }
+    }
+    match a.choice("facet") {
+        "wrap" if a.var_text("facet_a").is_empty() => {
+            out.push(Problem::new("facet_a", "Choose the variable to wrap by."));
+        }
+        "grid" => {
+            if a.var_text("facet_a").is_empty() {
+                out.push(Problem::new("facet_a", "Choose the variable for the rows."));
+            }
+            if a.var_text("facet_b").is_empty() {
+                out.push(Problem::new(
+                    "facet_b",
+                    "Choose the variable for the columns.",
+                ));
+            } else if a.var_text("facet_a") == a.var_text("facet_b") {
+                out.push(Problem::new(
+                    "facet_b",
+                    "Choose a different variable for the columns.",
+                ));
+            }
+        }
+        _ => {}
+    }
+    let bins = a.values.text("bins").trim();
+    if !(bins.is_empty() || bins.parse::<u32>().is_ok_and(|n| (1..=1000).contains(&n))) {
+        out.push(Problem::new(
+            "bins",
+            "Type a whole number of bars from 1 to 1000, or leave it empty.",
+        ));
+    }
+    out
+}
+
+/// `ggplot2::geom_smooth(...)` for the chosen method.
+fn smooth_layer(a: &Args) -> String {
+    let method = if a.choice("method") == "loess" {
+        "loess"
+    } else {
+        "lm"
+    };
+    format!(
+        "ggplot2::geom_smooth(formula = y ~ x, method = \"{method}\", se = {})",
+        if a.flag("band") { "TRUE" } else { "FALSE" }
+    )
+}
+
+fn builder_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
+    let mut aes = Vec::new();
+    for id in ["x", "y", "colour", "fill", "group"] {
+        if let Some(v) = a.var(id) {
+            aes.push(format!("{id} = {v}"));
+        }
+    }
+    let mut pieces = vec![format!(
+        "ggplot2::ggplot(data = {}, mapping = ggplot2::aes({}))",
+        a.data(),
+        aes.join(", ")
+    )];
+    pieces.push(match a.choice("geom") {
+        "line" => "ggplot2::geom_line()".to_string(),
+        "bar" => "ggplot2::geom_bar()".to_string(),
+        "column" => "ggplot2::geom_col()".to_string(),
+        "histogram" => {
+            let bins = a.values.text("bins").trim();
+            format!(
+                "ggplot2::geom_histogram(bins = {})",
+                if bins.is_empty() { "30" } else { bins }
+            )
+        }
+        "density" => "ggplot2::geom_density()".to_string(),
+        "box" => "ggplot2::geom_boxplot()".to_string(),
+        "smooth" => smooth_layer(a),
+        _ => "ggplot2::geom_point()".to_string(),
+    });
+    match a.choice("layer2") {
+        "smooth" => pieces.push(smooth_layer(a)),
+        "point" => pieces.push("ggplot2::geom_point()".to_string()),
+        "line" => pieces.push("ggplot2::geom_line()".to_string()),
+        _ => {}
+    }
+    match a.choice("facet") {
+        "wrap" => pieces.push(format!(
+            "ggplot2::facet_wrap(ggplot2::vars({}))",
+            a.var("facet_a").unwrap_or_default()
+        )),
+        "grid" => pieces.push(format!(
+            "ggplot2::facet_grid(rows = ggplot2::vars({}), cols = ggplot2::vars({}))",
+            a.var("facet_a").unwrap_or_default(),
+            a.var("facet_b").unwrap_or_default()
+        )),
+        _ => {}
+    }
+    let mut labels = Vec::new();
+    for (arg, id) in [("title", "title"), ("x", "xlab"), ("y", "ylab")] {
+        let text = a.values.text(id).trim();
+        if !text.is_empty() {
+            labels.push(format!("{arg} = {}", r_string(text)));
+        }
+    }
+    if !labels.is_empty() {
+        pieces.push(format!("ggplot2::labs({})", labels.join(", ")));
+    }
+    pieces.push(format!(
+        "ggplot2::theme_{}()",
+        match a.choice("theme") {
+            "minimal" => "minimal",
+            "classic" => "classic",
+            "bw" => "bw",
+            _ => "grey",
+        }
+    ));
+    format!("print({})", pieces.join(" +\n  "))
+}
+
+pub const PLOT_BUILDER: Spec = Spec {
+    entry: "Plot builder",
+    menu: "Graphs > Plot builder",
+    about: "Build a ggplot2 picture piece by piece: a kind of plot, the variables behind its \
+            position, colour and grouping, panels, a theme and labels, and an optional second \
+            layer. The code it writes is ggplot2 you can keep and change.",
+    widgets: &[
+        Widget::Choice {
+            id: "geom",
+            label: "Kind of plot",
+            options: GEOMS,
+            default: "point",
+            hint: "Bars, histograms and densities count the rows and take only a horizontal \
+                   variable; box plots take only a vertical one, with an optional group.",
+        },
+        any_var("x", "Horizontal axis (x)", ""),
+        any_var("y", "Vertical axis (y)", ""),
+        any_var(
+            "colour",
+            "Colour by",
+            "Optional: the outline or point colour.",
+        ),
+        any_var(
+            "fill",
+            "Fill by",
+            "Optional: the inside of bars, boxes, densities and bands (points and lines ignore it).",
+        ),
+        any_var(
+            "group",
+            "Group by",
+            "Optional: one line or box per group without a colour.",
+        ),
+        Widget::Choice {
+            id: "method",
+            label: "Smooth method",
+            options: SMOOTHS,
+            default: "lm",
+            hint: "For a smooth plot or a smooth second layer.",
+        },
+        Widget::Check {
+            id: "band",
+            label: "Show the confidence band of a smooth",
+            default: true,
+            hint: "",
+        },
+        Widget::Text {
+            id: "bins",
+            label: "Number of bars (histogram)",
+            default: TextDefault::Empty,
+            rule: TextRule::Any,
+            hint: "Optional. Left empty, a histogram uses 30.",
+        },
+        Widget::Choice {
+            id: "layer2",
+            label: "Second layer",
+            options: LAYER2,
+            default: "none",
+            hint: "Drawn over the first, with the same variables.",
+        },
+        Widget::Choice {
+            id: "facet",
+            label: "Panels",
+            options: FACETS,
+            default: "none",
+            hint: "",
+        },
+        Widget::Variable {
+            id: "facet_a",
+            label: "Panels by (rows of a grid)",
+            kinds: GROUPS,
+            required: false,
+            hint: "A factor, text or yes/no variable.",
+        },
+        Widget::Variable {
+            id: "facet_b",
+            label: "Columns of a grid",
+            kinds: GROUPS,
+            required: false,
+            hint: "Only for a grid.",
+        },
+        Widget::Choice {
+            id: "theme",
+            label: "Theme",
+            options: THEMES,
+            default: "grey",
+            hint: "",
+        },
+        Widget::Text {
+            id: "title",
+            label: "Title",
+            default: TextDefault::Empty,
+            rule: TextRule::Any,
+            hint: "Optional.",
+        },
+        label_text("xlab", "Horizontal axis label"),
+        label_text("ylab", "Vertical axis label"),
+    ],
+    needs: &["ggplot2"],
+    styles: BASE,
+    check: builder_check,
+    code: builder_code,
+};
+
 /// The Graphs menu's dialogs, in menu order.
 pub const SPECS: &[&Spec] = &[
     &HISTOGRAM,
@@ -612,6 +1024,7 @@ pub const SPECS: &[&Spec] = &[
     &LINE_PLOT,
     &SCATTER_MATRIX,
     &HEATMAP,
+    &PLOT_BUILDER,
 ];
 
 #[cfg(test)]
@@ -855,6 +1268,118 @@ mod tests {
     }
 
     #[test]
+    fn plot_builder_writes_each_piece_on_its_own_line() {
+        let all = code(
+            &PLOT_BUILDER,
+            &[
+                ("x", "age"),
+                ("y", "blood pressure"),
+                ("colour", "arm"),
+                ("layer2", "smooth"),
+                ("facet", "wrap"),
+                ("facet_a", "smoker"),
+                ("theme", "minimal"),
+                ("title", "Pressure \"by\" age"),
+                ("ylab", "mmHg"),
+            ],
+            &["band"],
+        );
+        assert_eq!(
+            all,
+            "print(ggplot2::ggplot(data = `my data`, mapping = ggplot2::aes(x = age, \
+             y = `blood pressure`, colour = arm)) +\n  \
+             ggplot2::geom_point() +\n  \
+             ggplot2::geom_smooth(formula = y ~ x, method = \"lm\", se = TRUE) +\n  \
+             ggplot2::facet_wrap(ggplot2::vars(smoker)) +\n  \
+             ggplot2::labs(title = \"Pressure \\\"by\\\" age\", y = \"mmHg\") +\n  \
+             ggplot2::theme_minimal())"
+        );
+        let grid = code(
+            &PLOT_BUILDER,
+            &[
+                ("geom", "histogram"),
+                ("x", "age"),
+                ("fill", "arm"),
+                ("bins", "12"),
+                ("facet", "grid"),
+                ("facet_a", "arm"),
+                ("facet_b", "smoker"),
+                ("theme", "bw"),
+            ],
+            &[],
+        );
+        assert!(
+            grid.contains("ggplot2::aes(x = age, fill = arm)")
+                && grid.contains("ggplot2::geom_histogram(bins = 12)")
+                && grid.contains(
+                    "facet_grid(rows = ggplot2::vars(arm), cols = ggplot2::vars(smoker))"
+                )
+                && grid.ends_with("ggplot2::theme_bw())"),
+            "{grid}"
+        );
+        assert!(!grid.contains("labs("), "{grid}");
+        let loess = code(
+            &PLOT_BUILDER,
+            &[
+                ("geom", "smooth"),
+                ("x", "age"),
+                ("y", "blood pressure"),
+                ("method", "loess"),
+            ],
+            &[],
+        );
+        assert!(
+            loess.contains("method = \"loess\", se = TRUE") && loess.contains("theme_grey()"),
+            "{loess}"
+        );
+    }
+
+    #[test]
+    fn plot_builder_asks_for_the_variables_its_plot_needs() {
+        let pb = |set: &[(&str, &str)]| message(&PLOT_BUILDER, set);
+        assert!(pb(&[("x", "age")]).contains("Choose the vertical variable"));
+        assert!(pb(&[("y", "age")]).contains("Choose the horizontal variable"));
+        assert!(pb(&[("x", "age"), ("y", "blood pressure")]).starts_with("no problem"));
+        let histogram = |extra: &[(&str, &str)]| {
+            let mut set = vec![("geom", "histogram")];
+            set.extend_from_slice(extra);
+            pb(&set)
+        };
+        assert!(histogram(&[]).contains("Choose the horizontal variable"));
+        assert!(
+            histogram(&[("x", "age"), ("y", "age")]).contains("leave the vertical variable empty")
+        );
+        assert!(histogram(&[("x", "arm")]).contains("needs a number variable"));
+        assert!(histogram(&[("x", "age"), ("bins", "0")]).contains("whole number"));
+        assert!(histogram(&[("x", "age"), ("bins", "20")]).starts_with("no problem"));
+        assert!(pb(&[("geom", "box"), ("x", "arm")]).contains("Choose the vertical variable"));
+        assert!(pb(&[("geom", "box"), ("y", "age"), ("x", "age")]).contains("one per group"));
+        assert!(pb(&[("geom", "box"), ("y", "age"), ("x", "arm")]).starts_with("no problem"));
+        assert!(pb(&[("geom", "bar"), ("x", "smoker")]).starts_with("no problem"));
+        assert!(pb(&[("geom", "line"), ("x", "born"), ("y", "smoker")]).contains("needs a number"));
+        assert!(
+            pb(&[("geom", "histogram"), ("x", "age"), ("layer2", "point")])
+                .contains("needs both axes")
+        );
+        assert!(
+            pb(&[("x", "age"), ("y", "arm"), ("layer2", "smooth")]).contains("number variables")
+        );
+        assert!(pb(&[("x", "age"), ("y", "age"), ("facet", "wrap")]).contains("wrap by"));
+        let grid = |a: &'static str, b: &'static str| {
+            pb(&[
+                ("x", "age"),
+                ("y", "age"),
+                ("facet", "grid"),
+                ("facet_a", a),
+                ("facet_b", b),
+            ])
+        };
+        assert!(grid("arm", "").contains("for the columns"));
+        assert!(grid("arm", "arm").contains("different variable"));
+        assert!(grid("arm", "smoker").starts_with("no problem"));
+    }
+
+    #[test]
     fn every_graph_dialog_is_a_catalog_entry_in_the_graphs_menu() {
         for spec in SPECS {
             assert!(
@@ -865,7 +1390,8 @@ mod tests {
                 spec.entry
             );
             assert!(spec.menu.starts_with("Graphs > "));
-            assert_eq!(spec.menu.split(" > ").count(), 3, "{}", spec.menu);
+            let depth = spec.menu.split(" > ").count();
+            assert!((2..=3).contains(&depth), "{}", spec.menu);
             let mut ids: Vec<&str> = spec.widgets.iter().map(|w| w.id()).collect();
             ids.sort_unstable();
             let n = ids.len();
