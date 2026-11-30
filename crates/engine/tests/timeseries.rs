@@ -886,6 +886,32 @@ fn unit_root_tests_are_dfuller_and_pperron() {
             "test",
         );
         assert_eq!(table(&text, "test"), expected, "{y} {model} {lags}\n{text}");
+        // the 1%, 5% and 10% critical values: Fuller's table interpolated
+        // linearly by the observations (dfuller's r(cv_1), r(cv_5), r(cv_10),
+        // printed to 6 decimals), not the nearest row of the table
+        let stata_cv: Option<[f64; 3]> = match (*model, *n) {
+            ("trend", "147") => Some([-4.024333, -3.443733, -3.143733]),
+            ("none", "148") => Some([-2.5936, -1.95, -1.613200]),
+            ("drift", "149") => Some([-3.493667, -2.886733, -2.576733]),
+            ("trend", "146") => Some([-4.024667, -3.443867, -3.143867]),
+            ("drift", "145") => Some([-3.495, -2.887, -2.577]),
+            ("drift", "147") => Some([-3.494333, -2.886867, -2.576867]),
+            _ => None,
+        };
+        if let Some(want) = stata_cv {
+            let shown = table(&text, "1pct");
+            let got: Vec<f64> = shown
+                .get(1)
+                .map(|l| l.split(' ').filter_map(|v| v.parse().ok()).collect())
+                .unwrap_or_default();
+            assert_eq!(got.len(), 3, "{y} {model} {lags}\n{text}");
+            for (g, w) in got.iter().zip(want) {
+                assert!(
+                    (g - w).abs() < 1e-6,
+                    "{y} {model} {lags}: {g} against {w}\n{text}"
+                );
+            }
+        }
         // the statistic by hand: the t of the last level in the regression of
         // the change on it, the lagged changes and the deterministic terms
         let (constant, trend) = match *model {

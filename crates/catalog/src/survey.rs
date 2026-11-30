@@ -166,6 +166,16 @@ const JKSTRATA: Widget = Widget::Text {
            the replicates less the strata.",
 };
 
+const JKMEAN: Widget = Widget::Check {
+    id: "jkmean",
+    label: "Centre each stratum's replicates on its own mean (clear for Stata's mse)",
+    default: true,
+    hint: "With JKn weights or the jackknife built from the design: Stata's svy jackknife \
+           centres each stratum's replicates on that stratum's mean (ticked); with its mse \
+           option it centres them on the estimate from the whole sample (clear). The other \
+           methods, and the quantiles, are not affected.",
+};
+
 const METHOD: Widget = Widget::Choice {
     id: "method",
     label: "Standard errors from",
@@ -173,9 +183,11 @@ const METHOD: Widget = Widget::Choice {
     default: "taylor",
     hint: "Replicate weights replace the strata, clusters and corrections: choose their columns \
            below. The bootstrap's variance divides by the number of replicates, as Stata's \
-           bsrweight does, and its intervals use the normal distribution. JKn weights and the \
-           jackknife built from the design are centred on the full-sample estimate (Stata's \
-           svy jackknife, mse). BRR built from the design uses survey's Hadamard matrix, \
+           bsrweight does, and its intervals use the normal distribution. With JKn weights and \
+           the jackknife built from the design, each stratum's replicates are centred on its \
+           own mean, as Stata's svy jackknife does (the saved design itself keeps the \
+           full-sample centring of svy jackknife, mse, so survey:: calls on it differ in the \
+           5th digit; the Rao-Scott test keeps it too). BRR built from the design uses survey's Hadamard matrix, \
            so it equals Stata's svy brr given that matrix in hadamard().",
 };
 
@@ -222,6 +234,61 @@ const SAVE_DESIGN: Widget = Widget::Text {
 /// from the strata and clusters).
 fn is_replicate(a: &Args) -> bool {
     a.choice("method") != "taylor"
+}
+
+/// Whether a stratified jackknife (JKn weights, or built from the design) has
+/// its variance centred on each stratum's mean of the replicates, as Stata's
+/// `svy jackknife` does without `mse`. survey centres on the mean of all the
+/// replicates, or (`mse = TRUE`, which the design keeps) on the full-sample
+/// estimate, so the dialogs recompute the variance from the replicates.
+fn stratum_centred(a: &Args) -> bool {
+    matches!(a.choice("method"), "JKn" | "JKndesign") && a.flag("jkmean")
+}
+
+/// R helpers for [`stratum_centred`]: `jk_var` is the variance of a matrix of
+/// replicate estimates (columns are the statistics) centred on each stratum's
+/// mean, times the design's scale and multipliers; `jk_apply` puts it into
+/// the estimate of a dialog (`design$jkstratum` names each replicate's
+/// stratum).
+const JK_HELPERS: &str = "jk_var <- function(reps, strata) {\n  \
+     sc <- attr(reps, \"scale\"); rs <- attr(reps, \"rscales\"); m <- as.matrix(reps)\n  \
+     cen <- m - vapply(seq_len(ncol(m)), function(j) stats::ave(m[, j], strata), numeric(nrow(m)))\n  \
+     sc * crossprod(cen * sqrt(rs))\n}\n\
+     jk_apply <- function(est, strata) {\n  \
+     if (inherits(est, \"svyby\")) {\n    \
+     se <- sqrt(diag(jk_var(attr(est, \"replicates\"), strata))); k <- length(se) / nrow(est)\n    \
+     est[ncol(est) - k + seq_len(k)] <- matrix(se, nrow(est), byrow = TRUE)\n  \
+     } else if (inherits(est, \"svyratio\")) {\n    \
+     est$var[] <- jk_var(est$replicates, strata)\n  \
+     } else {\n    \
+     attr(est[[1]], \"var\")[] <- jk_var(est$replicates, strata)\n  }\n  est\n}\n";
+
+/// The helpers, when [`stratum_centred`], to go before the estimates.
+fn jk_helpers(a: &Args) -> &'static str {
+    if stratum_centred(a) {
+        JK_HELPERS
+    } else {
+        ""
+    }
+}
+
+/// `, return.replicates = TRUE` when [`stratum_centred`] needs the replicates.
+fn keep_replicates(a: &Args) -> &'static str {
+    if stratum_centred(a) {
+        ", return.replicates = TRUE"
+    } else {
+        ""
+    }
+}
+
+/// The line that puts the stratum-centred variance into the estimate `est`.
+fn jk_est_line(a: &Args) -> String {
+    let design = a.name("design");
+    if stratum_centred(a) {
+        format!("\n  est <- jk_apply(est, {design}$jkstratum)")
+    } else {
+        String::new()
+    }
 }
 
 /// Whether the replicates are built from the strata and clusters
@@ -374,6 +441,28 @@ fn design_line(a: &Args, analysed: &[&str]) -> String {
     } else {
         format!("{design} <- {}", svydesign_call(a, &data))
     };
+    if stratum_centred(a) {
+        // the stratum of each replicate: typed for weights given, and for the
+        // jackknife built from the design the stratum of the rows its
+        // replicate leaves out
+        let strata = if from_design(a) {
+            format!(
+                "local({{\n  st <- as.character({}$strata[, 1])\n  \
+                 w <- weights({design}, \"analysis\"); live <- weights({design}, \"sampling\") > 0\n  \
+                 vapply(seq_len(ncol(w)), function(j) st[which(w[, j] == 0 & live)[1]], \"\")\n}})",
+                svydesign_call(a, &data)
+            )
+        } else {
+            let typed = jk_strata(a).unwrap_or_default();
+            if typed.is_empty() {
+                format!("rep(\"1\", {})", a.vars("repweights").len())
+            } else {
+                let items: Vec<String> = typed.iter().map(|s| r_string(s)).collect();
+                format!("c({})", items.join(", "))
+            }
+        };
+        line.push_str(&format!("\n{design}$jkstratum <- {strata}"));
+    }
     let cond = a.expr("subpop");
     if !cond.is_empty() {
         line.push_str(&format!("\n{design} <- base::subset({design}, {cond})"));
@@ -616,6 +705,7 @@ pub const SURVEY_MEANS: Spec = Spec {
         FAY,
         JKMULT,
         JKSTRATA,
+        JKMEAN,
         SUBPOP,
         CONFIDENCE,
         SAVE_DESIGN,
@@ -627,21 +717,26 @@ pub const SURVEY_MEANS: Spec = Spec {
         let design = a.name("design");
         let stat = a.choice("stat");
         let vars = formula_of(a, "x");
+        let keep = keep_replicates(a);
         let estimate = match a.var("by") {
             Some(by) => {
-                format!("survey::svyby({vars}, ~{by}, {design}, survey::{stat}, na.rm = TRUE)")
+                format!(
+                    "survey::svyby({vars}, ~{by}, {design}, survey::{stat}, na.rm = TRUE{keep})"
+                )
             }
-            None => format!("survey::{stat}({vars}, {design}, na.rm = TRUE)"),
+            None => format!("survey::{stat}({vars}, {design}, na.rm = TRUE{keep})"),
         };
         let mut analysed = a.vars("x");
         if !a.var_text("by").is_empty() {
             analysed.push(a.var_text("by"));
         }
         format!(
-            "{}\nprint(local({{\n  est <- {estimate}\n  \
+            "{}\n{}print(local({{\n  est <- {estimate}{}\n  \
              cbind(est = stats::coef(est), se = survey::SE(est), \
              stats::confint(est, level = {}, df = {}))\n}}))",
             design_line(a, &analysed),
+            jk_helpers(a),
+            jk_est_line(a),
             a.choice("conf"),
             degf_text(a)
         )
@@ -700,6 +795,7 @@ pub const SURVEY_TABLES: Spec = Spec {
         FAY,
         JKMULT,
         JKSTRATA,
+        JKMEAN,
         SUBPOP,
         CONFIDENCE,
         SAVE_DESIGN,
@@ -715,10 +811,13 @@ pub const SURVEY_TABLES: Spec = Spec {
             analysed.push(a.var_text("col"));
         }
         let mut code = format!(
-            "{}\nprint(local({{\n  est <- survey::svymean(~factor({row}), {design}, na.rm = TRUE)\n  \
+            "{}\n{}print(local({{\n  est <- survey::svymean(~factor({row}), {design}, na.rm = TRUE{}){}\n  \
              cbind(proportion = stats::coef(est), se = survey::SE(est), \
              stats::confint(est, level = {}, df = {}))\n}}))",
             design_line(a, &analysed),
+            jk_helpers(a),
+            keep_replicates(a),
+            jk_est_line(a),
             a.choice("conf"),
             degf_text(a)
         );
@@ -805,6 +904,7 @@ pub const SURVEY_RATIOS: Spec = Spec {
         FAY,
         JKMULT,
         JKSTRATA,
+        JKMEAN,
         SUBPOP,
         CONFIDENCE,
         SAVE_DESIGN,
@@ -816,12 +916,13 @@ pub const SURVEY_RATIOS: Spec = Spec {
         let design = a.name("design");
         let num = formula_of(a, "num");
         let den = a.var("den").unwrap_or_default();
+        let keep = keep_replicates(a);
         let estimate = match a.var("by") {
             Some(by) => format!(
                 "survey::svyby({num}, ~{by}, {design}, survey::svyratio, denominator = ~{den}, \
-                 na.rm = TRUE)"
+                 na.rm = TRUE{keep})"
             ),
-            None => format!("survey::svyratio({num}, ~{den}, {design}, na.rm = TRUE)"),
+            None => format!("survey::svyratio({num}, ~{den}, {design}, na.rm = TRUE{keep})"),
         };
         let mut analysed = a.vars("num");
         analysed.push(a.var_text("den"));
@@ -829,10 +930,12 @@ pub const SURVEY_RATIOS: Spec = Spec {
             analysed.push(a.var_text("by"));
         }
         format!(
-            "{}\nprint(local({{\n  est <- {estimate}\n  \
+            "{}\n{}print(local({{\n  est <- {estimate}{}\n  \
              cbind(ratio = stats::coef(est), se = survey::SE(est), \
              stats::confint(est, level = {}, df = {}))\n}}))",
             design_line(a, &analysed),
+            jk_helpers(a),
+            jk_est_line(a),
             a.choice("conf"),
             degf_text(a)
         )
@@ -1061,6 +1164,7 @@ pub const SURVEY_REGRESSION: Spec = Spec {
         FAY,
         JKMULT,
         JKSTRATA,
+        JKMEAN,
         SUBPOP,
         CONFIDENCE,
         SAVE_DESIGN,
@@ -1097,10 +1201,23 @@ pub const SURVEY_REGRESSION: Spec = Spec {
         };
         let mut analysed = a.vars("x");
         analysed.push(a.var_text("y"));
+        // the stratum-centred jackknife variance replaces the model's
+        // covariance, which the standard errors, tests and intervals all use
+        let (keep, recentre) = if stratum_centred(a) {
+            (
+                ", return.replicates = TRUE",
+                format!(
+                    "\n{model}$cov.unscaled[] <- jk_var({model}$replicates, {design}$jkstratum)"
+                ),
+            )
+        } else {
+            ("", String::new())
+        };
         let mut code = format!(
-            "{}\n{model} <- survey::svyglm({} ~ {rhs}, design = {design}, family = stats::{family}(){control})\n\
+            "{}\n{}{model} <- survey::svyglm({} ~ {rhs}, design = {design}, family = stats::{family}(){control}{keep}){recentre}\n\
              print(summary({model}, df.resid = {}))",
             design_line(a, &analysed),
+            jk_helpers(a),
             a.var("y").unwrap_or_default(),
             degf_text(a),
         );

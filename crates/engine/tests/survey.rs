@@ -1615,3 +1615,215 @@ fn stratified_jackknife_brr_from_the_design_and_a_lone_correction_match_stata() 
     );
     assert!(text.contains("north") && text.contains("west"), "{text}");
 }
+
+/// The standard errors in a dialog's printed table (`cbind(est, se, lower,
+/// upper)`; a grouped table has one `se` column for each statistic).
+fn printed_se(text: &str) -> Vec<f64> {
+    text.lines()
+        .flat_map(|l| {
+            let mut words = l.split_whitespace();
+            words.next();
+            let nums: Vec<f64> = words.filter_map(|w| w.parse().ok()).collect();
+            if nums.len() >= 4 {
+                nums.get(1..nums.len() - 2).unwrap_or_default().to_vec()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn stratified_jackknife_centres_on_stratum_means_as_statas_default() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    if !versions(&mut e) {
+        return;
+    }
+    // Stata 19: svyset psu [pw=wt], strata(stratum) vce(jackknife); svy
+    // jackknife, saving(, double): ... Its default centres each stratum's
+    // replicates on that stratum's mean; the standard errors it gave are set
+    // against the dialog's printed table (7 digits)
+    let design = [("weights", "wt"), ("psu", "psu"), ("strata", "stratum")];
+    let check = |e: &mut Engine,
+                 spec: &Spec,
+                 set: &[(&str, &str)],
+                 lists: &[(&str, &[&str])],
+                 want: &[f64]| {
+        let (outcome, text) = dialog(e, spec, set, lists, &["jkmean"]);
+        assert_eq!(outcome, Outcome::Ok, "{text}");
+        // the printed table repeats a grouped standard error in each column
+        let mut got = printed_se(&text);
+        let mut want = want.to_vec();
+        got.sort_by(f64::total_cmp);
+        got.dedup();
+        want.sort_by(f64::total_cmp);
+        assert_eq!(got.len(), want.len(), "{text}");
+        for (g, w) in got.iter().zip(&want) {
+            assert!(((g - w) / w).abs() < 5e-7, "{g} against {w}\n{text}");
+        }
+    };
+    let mut set = design.to_vec();
+    set.push(("method", "JKndesign"));
+    // svy: mean hours income (the rows with an income only)
+    check(
+        &mut e,
+        &SURVEY_MEANS,
+        &set,
+        &[("x", &["hours", "income"])],
+        &[0.942040945378299, 5.802930412718366],
+    );
+    // svy: total hours
+    let mut total = set.clone();
+    total.push(("stat", "svytotal"));
+    check(
+        &mut e,
+        &SURVEY_MEANS,
+        &total,
+        &[("x", &["hours"])],
+        &[3603.840479127791],
+    );
+    // mean hours income, over(region)
+    let mut over = set.clone();
+    over.push(("by", "region"));
+    check(
+        &mut e,
+        &SURVEY_MEANS,
+        &over,
+        &[("x", &["hours", "income"])],
+        &[
+            1.192322368712268,
+            0.939296374015182,
+            0.935490106720728,
+            7.315418272768869,
+            6.036308220661378,
+            5.88888479610858,
+        ],
+    );
+    // proportion region
+    let mut share = set.clone();
+    share.push(("row", "region"));
+    check(
+        &mut e,
+        &SURVEY_TABLES,
+        &share,
+        &[],
+        &[0.031032097015382, 0.031679068782823, 0.031442540113681],
+    );
+    // ratio hours / income, and for each region
+    let mut ratio = set.clone();
+    ratio.push(("den", "income"));
+    check(
+        &mut e,
+        &SURVEY_RATIOS,
+        &ratio,
+        &[("num", &["hours"])],
+        &[0.001178610097718],
+    );
+    ratio.push(("by", "region"));
+    check(
+        &mut e,
+        &SURVEY_RATIOS,
+        &ratio,
+        &[("num", &["hours"])],
+        &[0.001541372596180, 0.001139080872767, 0.001178191959697],
+    );
+    // regress hours smokes
+    let mut reg = set.clone();
+    reg.push(("y", "hours"));
+    let (outcome, text) = dialog(
+        &mut e,
+        &SURVEY_REGRESSION,
+        &reg,
+        &[("x", &["smokes"])],
+        &["jkmean"],
+    );
+    assert_eq!(outcome, Outcome::Ok, "{text}");
+    holds_more(
+        &mut e,
+        &[
+            same("survey::SE(model)[['smokes']]", "1.080375513094865"),
+            same("survey::SE(model)[['(Intercept)']]", "1.267346429244210"),
+        ]
+        .join(", "),
+    );
+    assert!(text.contains("1.0804") && text.contains("1.2673"), "{text}");
+    // logit smokes hours: each replicate's logit is iterated to its own
+    // tolerance in Stata and in R, so the jackknife agrees to 1e-7 here
+    let mut logit = set.clone();
+    logit.extend([("y", "smokes"), ("family", "quasibinomial")]);
+    let (outcome, text) = dialog(
+        &mut e,
+        &SURVEY_REGRESSION,
+        &logit,
+        &[("x", &["hours"])],
+        &["jkmean"],
+    );
+    assert_eq!(outcome, Outcome::Ok, "{text}");
+    holds_more(
+        &mut e,
+        "abs(survey::SE(model)[['hours']] / .054599933334743 - 1) < 1e-7, \
+         abs(survey::SE(model)[['(Intercept)']] / 1.748620868493355 - 1) < 1e-7",
+    );
+
+    // JKn weights as columns, the strata of the replicates typed, Stata's
+    // default multiplier (R - 1) / R: svyset [pw=wt], jkrweight(jk1-jk12,
+    // stratum(1 1 1 1 2 2 2 2 3 3 3 3)) vce(jackknife)
+    let make_jk = format!(
+        "{MAKE}; local({{ key <- paste(d$stratum, d$psu); ks <- unique(key); \
+           for (j in seq_along(ks)) {{ h <- d$stratum[key == ks[j]][1]; \
+             d[[paste0('jk', j)]] <<- ifelse(key == ks[j], 0, ifelse(d$stratum == h, d$wt * 4 / 3, d$wt)) }} }})"
+    );
+    let mut ctx = context();
+    ctx.columns.extend((1..=12).map(|j| ColumnInfo {
+        name: format!("jk{j}"),
+        kind: VarKind::Number,
+    }));
+    let jk: Vec<String> = (1..=12).map(|j| format!("jk{j}")).collect();
+    let jk: Vec<&str> = jk.iter().map(String::as_str).collect();
+    let weights = [
+        ("weights", "wt"),
+        ("method", "JKn"),
+        ("jkstrata", "1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3"),
+    ];
+    let (outcome, text) = dialog_on(
+        &mut e,
+        &make_jk,
+        &ctx,
+        &SURVEY_MEANS,
+        &weights,
+        &[("x", &["hours", "income"]), ("repweights", &jk)],
+        &["jkmean"],
+    );
+    assert_eq!(outcome, Outcome::Ok, "{text}");
+    let got = printed_se(&text);
+    assert_eq!(got.len(), 2, "{text}");
+    for (g, w) in got.iter().zip([1.041465450990495, 6.415380954509586]) {
+        assert!(((g - w) / w).abs() < 5e-7, "{g} against {w}\n{text}");
+    }
+    // regress hours smokes: the default, and Stata's mse with the box cleared
+    let typed = [&weights[..], &[("y", "hours")]].concat();
+    for (flags, smokes, constant) in [
+        (&["jkmean"][..], "1.194400069874455", "1.401104195066576"),
+        (&[][..], "1.194476259850863", "1.401216460361241"),
+    ] {
+        let (outcome, text) = dialog_on(
+            &mut e,
+            &make_jk,
+            &ctx,
+            &SURVEY_REGRESSION,
+            &typed,
+            &[("x", &["smokes"]), ("repweights", &jk)],
+            flags,
+        );
+        assert_eq!(outcome, Outcome::Ok, "{text}");
+        holds_more(
+            &mut e,
+            &[
+                same("survey::SE(model)[['smokes']]", smokes),
+                same("survey::SE(model)[['(Intercept)']]", constant),
+            ]
+            .join(", "),
+        );
+    }
+}

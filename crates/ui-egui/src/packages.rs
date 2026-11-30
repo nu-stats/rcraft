@@ -70,6 +70,12 @@ pub struct PackageCheck {
     /// An install was started from here; look again when R is free.
     installing: bool,
     seen_busy: bool,
+    /// The newest command R had been given when the install was asked for: a
+    /// later one that has ended is the install, even when it ended before a
+    /// frame saw R busy (a quick failure).
+    after: u64,
+    /// The newest command, as of the last look while no install was running.
+    last_command: u64,
     /// An install from here has ended (the check says whether it worked).
     tried: bool,
     /// RCraft's own library for the session's R version (where installs go).
@@ -86,15 +92,20 @@ impl PackageCheck {
     /// open, with the packages its present choices need (none for base R).
     pub fn service(&mut self, engine: &mut Engine, needed: &[&'static str]) {
         self.library = engine.library();
+        let newest = engine.history().entries().last();
+        let (newest_id, newest_done) = newest.map_or((0, false), |h| (h.id, h.outcome.is_some()));
         if self.installing {
             if engine.is_busy() {
                 self.seen_busy = true;
-            } else if self.seen_busy {
+            } else if self.seen_busy || (newest_id > self.after && newest_done) {
                 self.installing = false;
                 self.seen_busy = false;
                 self.tried = true;
                 self.check = Check::NotAsked;
             }
+        }
+        if !self.installing {
+            self.last_command = newest_id;
         }
         if self.needed != needed {
             self.needed = needed.to_vec();
@@ -130,6 +141,7 @@ impl PackageCheck {
     fn begin_install(&mut self) {
         self.installing = true;
         self.seen_busy = false;
+        self.after = self.last_command;
         self.tried = false;
     }
 
