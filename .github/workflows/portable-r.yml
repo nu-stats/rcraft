@@ -1,0 +1,42 @@
+name: portable-r
+
+# P1.2: downloads the pinned portable R (ENVIRONMENT), checks its SHA-256,
+# installs it into a throw-away folder and starts it, on each system. It
+# fetches 65 to 105 MB per system, so it runs by hand, or on a pull request
+# that changes the pins or the download code. Not a required check.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ENVIRONMENT
+      - crates/rhost/src/portable.rs
+      - crates/rhost/tests/portable.rs
+      - .github/workflows/portable-r.yml
+
+jobs:
+  live:
+    name: portable R on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest is Apple silicon; macos-15-intel is the x86_64 build;
+        # ubuntu-24.04 and ubuntu-latest (26.04) are two Posit builds
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Posit's builds use the system's BLAS and LAPACK (a user without them
+      # is told which packages to install); the runners lack them.
+      - name: System libraries Posit's R needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libblas3 liblapack3 libgfortran5 libgomp1
+      - name: Download, check, install and start the pinned R
+        shell: bash
+        env:
+          RCRAFT_LIVE_DOWNLOAD: "1"
+          CARGO_TERM_COLOR: never
+        run: cargo test -p rcraft-rhost --test portable -- --nocapture
