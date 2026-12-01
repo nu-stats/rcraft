@@ -191,6 +191,14 @@ fn walk_names(e: &Expr, out: &mut Vec<String>, scalars: &BTreeSet<String>) {
         }
         // r(mean), e(N), c(pi), s(...): what is inside is not a variable
         Expr::Call(f, _) if matches!(f.as_str(), "r" | "e" | "c" | "s") => {}
+        // frval(link, var [, default]): var is a variable of the linked frame
+        Expr::Call(f, args) if f == "frval" => {
+            for (i, a) in args.iter().enumerate() {
+                if i != 1 {
+                    walk_names(a, out, scalars);
+                }
+            }
+        }
         Expr::Call(_, args) => {
             for a in args {
                 walk_names(a, out, scalars);
@@ -353,6 +361,12 @@ mod tests {
         assert_eq!(exp("_b[x] > 0 & e(N) > c(pi)"), Vec::<String>::new());
         // text the reader cannot take is left to the line's own error
         assert_eq!(exp("(x y)"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_variable_of_frval_is_the_linked_frames() {
+        assert_eq!(exp("frval(le, v, -5) + w"), ["le", "w"]);
+        assert_eq!(exp("frval(le, v, d)"), ["le", "d"]);
     }
 
     #[test]

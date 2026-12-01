@@ -381,13 +381,36 @@ impl Session {
         // what a command in another frame could do to the frames themselves
         if matches!(
             c.name.as_str(),
-            "frame" | "frames" | "cwf" | "pwf" | "clear" | "preserve" | "restore" | "capture"
+            "clear" | "preserve" | "restore" | "capture"
         ) {
             self.rows_unknown();
             return Err(no(format!(
                 "{} in a frame prefix is not translated yet",
                 c.name
             )));
+        }
+        // a frame command runs as usual with the prefix's frame in use (read off
+        // Stata 19: dir, pwf, create, drop, rename, copy, put, reset); what is not
+        // followed is one that could take away the frame to change back to
+        if matches!(c.name.as_str(), "frame" | "frames" | "cwf" | "pwf") {
+            let mut words = c.parts.main.split_whitespace();
+            let sub = words.next().unwrap_or("");
+            let rest: Vec<&str> = words.collect();
+            let here = self.current_frame();
+            let mentions = |w: &&str| *w == here || *w == name;
+            let risky = match (c.name.as_str(), sub) {
+                ("frame", "drop" | "rename") => rest.iter().any(|w| *w == here),
+                ("frame", "copy") => rest.get(1).is_some_and(mentions),
+                ("frames", "reset") => here != "default",
+                _ => false,
+            };
+            if risky {
+                self.rows_unknown();
+                return Err(no(format!(
+                    "{} {sub} naming the frame to change back to, in a frame prefix, is not translated yet",
+                    c.name
+                )));
+            }
         }
         let mut inner = c.clone();
         inner

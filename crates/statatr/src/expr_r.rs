@@ -384,6 +384,21 @@ const NEEDS_AN_ARGUMENT: &[&str] = &[
 /// The name a random draw goes by in an expression's R until it is placed.
 const DRAW: &str = ".stata_draw";
 
+/// How many random draws an expression takes (each `runiform()` or `uniform()`
+/// a draw; the others are refused before this is asked).
+fn count_draws(e: &Expr) -> usize {
+    match e {
+        Expr::Call(name, args) => {
+            usize::from(matches!(name.as_str(), "runiform" | "uniform"))
+                + args.iter().map(count_draws).sum::<usize>()
+        }
+        Expr::Unary(_, a) => count_draws(a),
+        Expr::Binary(_, a, b) => count_draws(a) + count_draws(b),
+        Expr::Subscript(_, i) => count_draws(i),
+        _ => 0,
+    }
+}
+
 /// What the expression's `n`-th random draw is written as until the whole
 /// expression is read (then a name, or a column of the draws).
 fn draw_token(n: usize) -> String {
@@ -836,19 +851,46 @@ impl Translator<'_> {
         Ok((code, Kind::Logical))
     }
 
-    /// A function call. Two random draws among the arguments of one function are
-    /// refused: Stata 19 reads a function's arguments from the last to the first
-    /// (`max(runiform(), 5*runiform())` gives the second its first draw), and only
-    /// `max` and `cond` were observed.
+    /// A function call. Stata 19 reads a function's arguments from the last to the
+    /// first (`max(runiform(), 5*runiform())` gives the second its first draw);
+    /// observed for max, min, mod, atan2, round and cond, which are translated
+    /// with two or more draws among their arguments: the draws of the last
+    /// argument are numbered first, as a block, the others after it in turn.
     fn call(&mut self, name: &str, args: &[Expr]) -> Result<(String, Kind), Untranslated> {
         let before = self.draws;
-        let r = self.call_inner(name, args)?;
-        if args.len() > 1 && self.draws > before + 1 {
+        let (code, kind) = self.call_inner(name, args)?;
+        if args.len() < 2 || self.draws <= before + 1 {
+            return Ok((code, kind));
+        }
+        if !matches!(name, "max" | "min" | "mod" | "atan2" | "round" | "cond") {
             return Err(no(format!(
-                "{name}() with two random draws among its arguments is not translated: Stata reads a function's arguments from the last to the first"
+                "{name}() with two random draws among its arguments is not translated: Stata reads a function's arguments from the last to the first (observed for max, min, mod, atan2, round and cond)"
             )));
         }
-        Ok(r)
+        let counts: Vec<usize> = args.iter().map(count_draws).collect();
+        if counts.iter().sum::<usize>() != self.draws - before {
+            return Err(no(format!(
+                "{name}() with random draws not all in its arguments is not translated"
+            )));
+        }
+        // the block of each argument moves: the last argument takes the first numbers
+        let mut remap: Vec<(usize, usize)> = Vec::new();
+        let mut old = before;
+        for (i, c) in counts.iter().enumerate() {
+            let after: usize = counts.iter().skip(i + 1).sum();
+            for k in 1..=*c {
+                remap.push((old + k, before + after + k));
+            }
+            old += c;
+        }
+        let mut code = code;
+        for (o, _) in &remap {
+            code = code.replace(&draw_token(*o), &format!("{DRAW}_tmp_{o}_"));
+        }
+        for (o, n) in &remap {
+            code = code.replace(&format!("{DRAW}_tmp_{o}_"), &draw_token(*n));
+        }
+        Ok((code, kind))
     }
 
     fn call_inner(&mut self, name: &str, args: &[Expr]) -> Result<(String, Kind), Untranslated> {

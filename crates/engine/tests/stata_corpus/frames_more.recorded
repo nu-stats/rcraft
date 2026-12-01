@@ -23,3 +23,16 @@
 @ cwf_back default
 @ frame_after_reset default
 @ cities_gone 111
+@ pb_in 1
+@ pb_cwf 1
+@ pb_change 1
+@ pd_made 0
+@ pc_dropped 111
+@ pd_gone 111
+@ pe_there 0
+@ pf_n 3
+@ pg_n 2
+@ ph_n 2
+@ drop_in_use 119
+@ reset_frame 1
+@ reset_gone 111

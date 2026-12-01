@@ -146,6 +146,12 @@ stata_rng_out <- function(x) {
 }
 stata_runiform <- function(rows, a = 0, b = 1) {
   sel <- stata_rng_rows(rows)
+  iv <- attr(rows, "iv")
+  if (!is.null(iv)) {
+    out <- rep(NA_real_, length(sel))
+    out[sel] <- iv[sel, 1]
+    return(out)
+  }
   n <- length(sel)
   a <- rep_len(as.numeric(a), n)
   b <- rep_len(as.numeric(b), n)
@@ -156,10 +162,37 @@ stata_runiform <- function(rows, a = 0, b = 1) {
 }
 stata_runiform_k <- function(rows, k) {
   sel <- stata_rng_rows(rows)
+  iv <- attr(rows, "iv")
+  if (!is.null(iv)) return(iv[, seq_len(k), drop = FALSE])
   out <- matrix(NA_real_, length(sel), k)
   m <- sum(sel)
   if (m > 0) out[sel, ] <- matrix(stata_rng_u(stata_rng_words(m * k)), nrow = m, ncol = k, byrow = TRUE)
   out
+}
+stata_runiform_if <- function(n, thr, op, k) {
+  # `if runiform() <op> thr` with a draw in the value too: a row draws its condition,
+  # and when it is selected then its k value draws, in turn (read off Stata 19); the
+  # words not used go back to the generator. A missing thr is larger than any draw.
+  thr <- rep_len(as.numeric(thr), n)
+  thr[is.na(thr)] <- Inf
+  p <- stata_rng_pool(n * (1L + k))
+  u <- p$u
+  sel <- logical(n)
+  iv <- matrix(NA_real_, n, k)
+  pos <- 0L
+  for (i in seq_len(n)) {
+    pos <- pos + 1L
+    d <- u[pos]
+    s <- switch(op, lt = d < thr[i], le = d <= thr[i], gt = d > thr[i], d >= thr[i])
+    sel[i] <- s
+    if (s) {
+      iv[i, ] <- u[pos + seq_len(k)]
+      pos <- pos + k
+    }
+  }
+  stata_rng_done(p, pos)
+  attr(sel, "iv") <- iv
+  sel
 }
 stata_rnormal <- function(rows, m = 0, s = 1) {
   sel <- stata_rng_rows(rows)
@@ -1242,6 +1275,70 @@ const DRAWING_COMMANDS: &[&str] = &[
     "xporegress",
 ];
 
+/// An expression that is one comparison with `<`, `<=`, `>` or `>=` at its top
+/// level, as its two sides and the operator (`lt`, `le`, `gt`, `ge`); `None` for
+/// anything else (`&`, `|`, `==`, `!`, two comparisons, quotes).
+fn split_comparison(text: &str) -> Option<(&str, &'static str, &str)> {
+    let mut depth = 0usize;
+    let mut found: Option<(usize, usize, &'static str)> = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.checked_sub(1)?,
+            '"' | '`' | '\'' => return None,
+            '&' | '|' | '=' | '!' | '~' if depth == 0 => return None,
+            '<' | '>' if depth == 0 => {
+                if found.is_some() {
+                    return None;
+                }
+                let eq = chars.peek().is_some_and(|(_, n)| *n == '=');
+                if eq {
+                    chars.next();
+                }
+                found = Some((
+                    i,
+                    i + 1 + usize::from(eq),
+                    match (ch, eq) {
+                        ('<', false) => "lt",
+                        ('<', true) => "le",
+                        ('>', false) => "gt",
+                        _ => "ge",
+                    },
+                ));
+            }
+            _ => {}
+        }
+    }
+    let (a, b, op) = found?;
+    Some((text.get(..a)?, op, text.get(b..)?))
+}
+
+/// How many draws an expression takes when every random function in it is a
+/// plain `runiform()` or `uniform()`; `None` when another one is there.
+fn only_plain_draws(e: &Expr) -> Option<usize> {
+    match e {
+        Expr::Call(name, args) => {
+            let me = if matches!(name.as_str(), "runiform" | "uniform") {
+                if !args.is_empty() {
+                    return None;
+                }
+                1
+            } else if RANDOM_FUNCTIONS.contains(&name.as_str()) {
+                return None;
+            } else {
+                0
+            };
+            args.iter()
+                .try_fold(me, |n, a| Some(n + only_plain_draws(a)?))
+        }
+        Expr::Unary(_, a) => only_plain_draws(a),
+        Expr::Binary(_, a, b) => Some(only_plain_draws(a)? + only_plain_draws(b)?),
+        Expr::Subscript(_, i) => only_plain_draws(i),
+        _ => Some(0),
+    }
+}
+
 /// Whether a line Stata runs, which was not translated, may have drawn from
 /// the generator: then the draws after it are not Stata's until the next
 /// `set seed`.
@@ -1344,10 +1441,7 @@ impl Session {
             out,
         )?;
         if draws > 0 && cond.as_ref().is_some_and(|(_, d)| *d > 0) {
-            return Err(no(
-                "random draws in both the value and the if: Stata takes them in turn for each \
-                 row; not translated yet",
-            ));
+            return self.draws_in_value_and_if(c, exp, out);
         }
         // where the value draws, the condition picks the same rows; so it
         // does where the condition is one value, which dplyr::if_else would
@@ -1364,6 +1458,79 @@ impl Session {
             cond.map(|(c, _)| c)
         };
         Ok((cond, value, kind))
+    }
+
+    /// A draw in the value and in the `if` of `generate` or `replace`: a row draws
+    /// its condition first and, only when it is selected, then its value (read off
+    /// Stata 19: `plan/stata/random-numbers.md`). Translated for a condition of the
+    /// form `runiform() < x` (also <=, >, >=, the draw on either side, x with no
+    /// draw) and a value of plain `runiform()`s; the draws are made in one pass.
+    fn draws_in_value_and_if(
+        &self,
+        c: &Command,
+        exp: &str,
+        out: &mut Out,
+    ) -> Result<(Option<String>, String, Kind), Untranslated> {
+        let not_yet = |why: &str| {
+            no(format!(
+                "random draws in both the value and the if: {why}; translated only for generate and replace with a condition `runiform() < x` (or <=, >, >=) and a value of plain runiform() calls"
+            ))
+        };
+        if !matches!(c.name.as_str(), "generate" | "replace" | "gen" | "g") {
+            return Err(not_yet("not for this command"));
+        }
+        if c.parts.in_range.is_some()
+            || c.prefixes.iter().any(|p| {
+                matches!(
+                    p,
+                    crate::reader::Prefix::By { .. } | crate::reader::Prefix::Replication
+                )
+            })
+        {
+            return Err(not_yet("not with in or by"));
+        }
+        let Some(cond_text) = c.parts.if_exp.as_deref() else {
+            return Err(not_yet("no if"));
+        };
+        let Some((left, op, right)) = split_comparison(cond_text) else {
+            return Err(not_yet("the condition is not one comparison"));
+        };
+        let plain = |t: &str| {
+            matches!(
+                t.split_whitespace().collect::<String>().as_str(),
+                "runiform()" | "uniform()"
+            )
+        };
+        // `x > runiform()` is `runiform() < x`
+        let (thr, op) = match (plain(left), plain(right)) {
+            (true, false) => (right, op),
+            (false, true) => (
+                left,
+                match op {
+                    "lt" => "gt",
+                    "le" => "ge",
+                    "gt" => "lt",
+                    _ => "le",
+                },
+            ),
+            _ => return Err(not_yet("the condition is not a draw compared with a value")),
+        };
+        let Some(Some(k)) = crate::lang::expr::parse(exp)
+            .ok()
+            .map(|e| only_plain_draws(&e))
+        else {
+            return Err(not_yet("the value has draws that are not plain runiform()"));
+        };
+        let d = self.data()?;
+        let thr_code = self.expr(thr.trim(), Use::Value, out)?;
+        let (value, kind, draws) = self.drawing(exp.trim(), Use::Value, ".stata_iv", out)?;
+        if draws != k {
+            return Err(not_yet("the value's draws are not all plain"));
+        }
+        out.line(format!(
+            ".stata_iv <- stata_runiform_if(nrow({d}), with({d}, {thr_code}), \"{op}\", {k}L)"
+        ));
+        Ok((Some(".stata_iv".to_string()), value, kind))
     }
 
     /// `version #`: before 14, Stata draws from its older generator, KISS32

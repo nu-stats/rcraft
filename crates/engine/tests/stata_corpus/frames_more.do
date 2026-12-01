@@ -1,5 +1,5 @@
 * RCraft's Stata corpus (P2C.12ao): made-up data; Stata 19's results are in frames_more.recorded
-* (frame create with variables, frame name: command and frame name { }, frame copy (replace), rename and put, cwf, frames reset, c(frame); frame dir runs and prints)
+* (a frame command in a frame prefix; frame create with variables, frame name: command and frame name { }, frame copy (replace), rename and put, cwf, frames reset, c(frame); frame dir runs and prints)
 * tolerance: 1e-9
 version 19
 clear
@@ -59,3 +59,43 @@ display "@ frame_after_reset " c(frame)
 capture frame change cities
 display "@ cities_gone " _rc
 frame dir
+* frame commands in a frame prefix run as usual, with that frame in use
+clear all
+set obs 3
+generate id = _n
+frame create pb
+frame create pc
+frame pb: set obs 2
+frame pb: generate y = _n
+frame pb: display "@ pb_in " (c(frame) == "pb")
+frame pb: pwf
+frame pb: frame dir
+frame pb: cwf pc
+display "@ pb_cwf " (c(frame) == "default")
+frame pb: frame change pc
+display "@ pb_change " (c(frame) == "default")
+frame pb: frame create pd
+capture frame change pd
+display "@ pd_made " _rc
+cwf default
+frame pb: frame drop pc
+capture frame change pc
+display "@ pc_dropped " _rc
+frame pb: frame rename pd pe
+capture frame change pd
+display "@ pd_gone " _rc
+capture frame change pe
+display "@ pe_there " _rc
+cwf default
+frame pb: frame copy default pf
+frame pf: display "@ pf_n " _N
+frame pb: frame put y, into(pg)
+frame pg: display "@ pg_n " _N
+frame pb: frame copy pg ph
+frame ph: display "@ ph_n " _N
+capture frame pb: frame drop pb
+display "@ drop_in_use " _rc
+frame pb: frames reset
+display "@ reset_frame " (c(frame) == "default")
+capture frame change pb
+display "@ reset_gone " _rc

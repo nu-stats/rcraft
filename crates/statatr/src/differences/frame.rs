@@ -19,14 +19,18 @@ Guide {
              format with them, text empty where unmatched, with Stata's note on missing \
              values) and frval() looks a value up through it. Stata checks at each use that the \
              linked frame still looks as it did; RCraft follows the do-file instead, so a \
-             frget or frval() after a line that may have changed the linked frame is refused.",
+             frget or frval() after a line that may have changed the linked frame is refused \
+             until frlink rebuild remakes the link. frget _all or a pattern copies every \
+             matching variable but the keys, and stops before copying any when one exists \
+             (r(110)). An unknown frlink subcommand is r(197), a missing frame() r(198). \
+             Frame commands inside a frame prefix run with that frame in use.",
         ),
         p(
             "Not yet",
-            "frlink and frget under capture, frlink 1:m, frlink rebuild and describe, frget \
-             of _all, of a variable with value labels, with both prefix() and suffix(), \
-             frame commands inside a frame prefix, and frame dir after a line that changed a \
-             frame's data in a way RCraft does not follow are refused.",
+            "frlink and frget under capture, frlink 1:m and describe, frlink rebuild with \
+             options or of a link made in another do-file, frget of a variable with value \
+             labels, with both prefix() and suffix(), and frame dir after a line that changed \
+             a frame's data in a way RCraft does not follow are refused.",
         ),
     ],
 }
