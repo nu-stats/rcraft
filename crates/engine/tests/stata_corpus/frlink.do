@@ -158,3 +158,59 @@ display "@ empty_n " r(N)
 frames reset
 describe, short
 display "@ reset_k " r(k)
+* errors that touch nothing, abbreviated options, frget _all and patterns, rebuild
+clear
+set obs 4
+generate k = _n
+frame create e
+frame e {
+    set obs 3
+    generate k = 4 - _n
+    generate v = 10 * k
+    generate w = k^2
+    generate str3 s = "s" + string(k)
+    generate vv = 1
+}
+capture frlink 1:m k, frame(e)
+display "@ e_1m " _rc
+capture frlink m:m k, frame(e)
+display "@ e_mm " _rc
+capture frlink m:1 k
+display "@ e_noframe " _rc
+capture frlink m:1 k, frame(nosuch)
+display "@ e_nosuch " _rc
+frlink m:1 k, fr(e) gen(le)
+forvalues i = 1/4 {
+    display "@ le`i' " %24.17g cond(missing(le[`i']), -1, le[`i'])
+}
+frget *, from(le) prefix(p_)
+frget v*, from(le) prefix(q_)
+frget _all, from(le) suffix(_a)
+forvalues i = 1/4 {
+    display "@ p_v`i' " %24.17g cond(missing(p_v[`i']), -1, p_v[`i'])
+    display "@ p_w`i' " %24.17g cond(missing(p_w[`i']), -1, p_w[`i'])
+    display "@ p_s`i' " strlen(p_s[`i'])
+    display "@ q_vv`i' " %24.17g cond(missing(q_vv[`i']), -1, q_vv[`i'])
+    display "@ w_a`i' " %24.17g cond(missing(w_a[`i']), -1, w_a[`i'])
+}
+describe, short
+display "@ n_after_all " r(k)
+frame e: replace k = k + 10 in 1
+frlink rebuild le
+forvalues i = 1/4 {
+    display "@ rb`i' " %24.17g cond(missing(le[`i']), -1, le[`i'])
+}
+frget v, from(le) prefix(r_)
+forvalues i = 1/4 {
+    display "@ r_v`i' " %24.17g cond(missing(r_v[`i']), -1, r_v[`i'])
+}
+frame e: drop in 1
+quietly frlink rebuild le
+frget w, from(le) prefix(r_)
+forvalues i = 1/4 {
+    display "@ r_w`i' " %24.17g cond(missing(r_w[`i']), -1, r_w[`i'])
+}
+generate double fv = frval(le, v, -5)
+forvalues i = 1/4 {
+    display "@ fv`i' " %24.17g fv[`i']
+}

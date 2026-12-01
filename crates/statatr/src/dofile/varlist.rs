@@ -291,6 +291,42 @@ fn expression_names(exp: &str) -> Vec<(usize, usize)> {
                     // the date ones (td(01jan2020)), others hold expressions
                     Some(b'(') => {
                         let name = exp.get(start..i).unwrap_or("");
+                        // frval(link, var, default): the link is this frame's variable,
+                        // the second argument a name in the linked frame, as written
+                        if name == "frval" {
+                            if let Some(open) =
+                                exp.get(i..).and_then(|s| s.find('(')).map(|k| i + k)
+                            {
+                                let mut depth = 0;
+                                let mut commas = Vec::new();
+                                let mut close = exp.len();
+                                for (k, ch) in exp.char_indices().skip_while(|(k, _)| *k < open) {
+                                    match ch {
+                                        '(' => depth += 1,
+                                        ')' => {
+                                            depth -= 1;
+                                            if depth == 0 {
+                                                close = k;
+                                                break;
+                                            }
+                                        }
+                                        ',' if depth == 1 => commas.push(k),
+                                        _ => {}
+                                    }
+                                }
+                                if let Some(&c1) = commas.first() {
+                                    let first = exp.get(open + 1..c1).unwrap_or("");
+                                    let lead = first.len() - first.trim_start().len();
+                                    let word = first.trim();
+                                    if !word.is_empty() {
+                                        found.push((open + 1 + lead, open + 1 + lead + word.len()));
+                                    }
+                                    // on from the end of the second argument
+                                    i = commas.get(1).copied().unwrap_or(close);
+                                    continue;
+                                }
+                            }
+                        }
                         if matches!(
                             name,
                             "td" | "tc"

@@ -33,7 +33,10 @@ Written 2026-11-19. Beside `which-frames.md` (create, change, drop, pwf). Code: 
 
 - A command in another frame is translated as a change to that frame, the command, a change back (the same R state moves
   as for `frame change`), so `capture` around it works and the frame is always back where it was.
-- Refused in a frame prefix: `frame`, `frames`, `cwf`, `pwf`, `clear`, `preserve` and `restore`. Refused: `frame copy`
+- Frame commands in a frame prefix (`frame dir`, `pwf`, `create`, `drop`, `rename`, `copy`, `put`, `frames reset`) run as
+  usual with the prefix's frame in use (Stata 19, corpus `frames_more`, 2026-11-30). Refused in a frame prefix: `clear`,
+  `preserve` and `restore`, and a frame command that could take away the frame to change back to (`frame drop` or
+  `rename` of it, `frame copy` onto it or the prefix's frame, `frames reset` from a frame other than default). Refused: `frame copy`
   or `frames reset` while a `preserve` is pending, a variable list with wildcards in `frame put`, renaming `default`,
   `frame create` with types other than byte, int, long, float, double and str#.
 - `frlink`, `frget` and `frval()` followed the same day (`frlink.md`); not done: `frame dir` after a line whose effect on the unsaved mark is not followed.

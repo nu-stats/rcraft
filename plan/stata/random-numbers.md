@@ -65,11 +65,15 @@ What (a) costs:
 ## Refused, with the reason
 
 - Two random draws in one expression other than plain `runiform()` or `uniform()` (`runiform() + rnormal()`,
-  `runiform(0, 1) + runiform()`), or in both the value and the `if`, or two among the arguments of one function
-  (`max(runiform(), 5 * runiform())`: Stata reads a function's arguments from the last to the first; `max` and
-  `cond` were seen, not the others). The `if` and the value of one `generate` take their draws per row, the
-  condition first and the value only for a row it selects (`gen w = 1000*runiform() if runiform() < .8`), which
-  needs a row-by-row loop, so it stays refused.
+  `runiform(0, 1) + runiform()`). Two among the arguments of one function are translated for `max`, `min`, `mod`,
+  `atan2`, `round` and `cond` (2026-11-30, corpus `runiform_turns`): Stata reads a function's arguments from the
+  last to the first, so the last argument's draws come first, as a block, then the others in turn
+  (`max(runiform(), 5 * runiform())` gives the second its first draw); other functions with two draws among their
+  arguments stay refused (not observed).
+- A draw in both the value and the `if`: each row draws its condition first and its value only when the condition
+  selects it (`gen w = 1000*runiform() if runiform() < .8`). Translated for `generate` and `replace` with a
+  condition `runiform() < x` (or `<=`, `>`, `>=`) and a value of plain `runiform()` calls (corpus `runiform_turns`);
+  any other mix stays refused.
 - A draw in an `if` together with `in` (not observed).
 - Draws anywhere else (`summarize if runiform() < .5`, `egen`, the models' `if`).
 - The other random functions (`runiformint()`, `rbinomial()`, `rpoisson()`, `rt()`, `rbeta()`, ...).

@@ -45,7 +45,14 @@ Stata 19 SE with made-up data.
   on other keys (the sort changes). The frame holding the link may change its rows (`sort`, `drop if`) but not be rebuilt
   (`use`, `merge`, `append`, `reshape`, `collapse`, `clear`, `rename` ...) or lose the variable. A `frget` or `frval()` on a
   link not kept is refused (not translated), where Stata stops with r(459) or r(5) only if the values changed: refuse-rather-than-differ.
-- Refused: `frlink` and `frget` under `capture` or another prefix (see the tied-row sort above); `1:m`, `frlink rebuild`,
-  `frlink describe`; a frame in use as its own linked frame; extended missing values in the keys; keys of different kinds;
-  `frget` of `_all` or a pattern, of a variable with value labels (or from a frame that holds label sets), with both
-  `prefix()` and `suffix()`, with `newvar = var` and a prefix; `frval()` with other than names for its first two arguments.
+- Built 2026-11-30 (corpus `frlink`, 161 results): `frlink rebuild linkvar` makes the link again as it was made (the
+  variable replaced where it stands, Stata's echo of the command), and makes `frget` and `frval()` good again after a
+  line that may have changed the linked frame; `frget _all` and a pattern copy every matching variable but the match
+  variables (each named in a note, not copied), and stop before copying any when one exists (r(110)); an unknown
+  subcommand (`1:m`, `m:m`) is r(197), a missing `frame()` r(198); abbreviated options.
+- Refused: `frlink` and `frget` under `capture` or another prefix (see the tied-row sort above); `frlink describe` (its
+  text carries the time the link was made); `frlink rebuild` with options, under a prefix, of a link not made in this
+  do-file or made with `generate()` before `frame()`; a frame in use as its own linked frame; extended missing values in
+  the keys; keys of different kinds; `frget` of a variable with value labels (or from a frame that holds label sets),
+  with both `prefix()` and `suffix()`, with `newvar = var` and a prefix; `frval()` with other than names for its first
+  two arguments.

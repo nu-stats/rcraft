@@ -1782,6 +1782,7 @@ fn helper_code(name: &str) -> &'static str {
         "stata_frame_dir" => frames::FRAME_DIR_HELPER,
         "stata_frlink" => framelink::FRLINK_HELPER,
         "stata_frget_col" => framelink::FRGET_HELPER,
+        "stata_frget_names" => framelink::FRGET_NAMES_HELPER,
         "stata_frval" => framelink::FRVAL_HELPER,
         "stata_ereturn" => returned::ERETURN_HELPER,
         "stata_eclass" => eclass::ECLASS_HELPER,
@@ -6382,11 +6383,11 @@ stata_chars_write(\"results.dta\", study_hours)"
                 "second random draw",
             ),
             (
-                "set obs 2\ngenerate x = runiform() if runiform() < .5",
+                "set obs 2\ngenerate x = rnormal() if runiform() < .5",
                 "both the value and the if",
             ),
             (
-                "set obs 2\ngenerate x = max(runiform(), 5 * runiform())",
+                "set obs 2\ngenerate x = inrange(runiform(), 0, runiform())",
                 "from the last to the first",
             ),
             (

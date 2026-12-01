@@ -50,8 +50,10 @@ Guide {
              rbinomial(), rnbinomial() and \
              rhypergeometric() past the ranges whose method is known (they stop with the \
              reason), simulate and permute, two draws in one expression other than plain \
-             runiform()s (several of those are Stata's, a row at a time) and version 13 or \
-             earlier are refused.",
+             runiform()s (several of those are Stata's, a row at a time, also among the \
+             arguments of max, min, mod, atan2, round and cond, read from the last to the \
+             first, and in both the value and a runiform() < x condition of generate and \
+             replace) and version 13 or earlier are refused.",
         ),
         p(
             "Distribution functions",
