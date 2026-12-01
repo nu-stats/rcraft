@@ -127,6 +127,7 @@ mod sdtest;
 mod sktest;
 mod snapshot;
 mod spatial;
+mod spost;
 mod sspace;
 mod st;
 mod stats;
@@ -934,6 +935,11 @@ const HARMLESS: &[&str] = &[
 
 const LEAVE_DATA_ALONE: &[&str] = &[
     "distinct",
+    "listcoef",
+    "fitstat",
+    "mtable",
+    "mchange",
+    "mgen",
     "svyset",
     "svydescribe",
     "xtunitroot",
@@ -1667,6 +1673,8 @@ fn helper_code(name: &str) -> &'static str {
         "stata_ml_cns" => ml::ML_CNS_HELPER,
         "stata_nbreg_vcov" => ml::NBREG_VCOV_HELPER,
         "stata_ml_header" => ml::ML_HEADER_HELPER,
+        "stata_spost" => spost::SPOST_HELPER,
+        "stata_spost_more" => spost::SPOST_MORE_HELPER,
         "stata_multinom_b" => ml::MULTINOM_B_HELPER,
         "stata_probit_newton" => ml::PROBIT_NEWTON_HELPER,
         "stata_perfect" => ml::PERFECT_HELPER,
@@ -3443,6 +3451,11 @@ impl Session {
             "icc" => self.icc(c, &opts, out),
             "mhodds" => self.mhodds(c, &opts, out),
             "lroc" => self.lroc(c, &opts, out),
+            "listcoef" => self.listcoef(c, &opts, out),
+            "fitstat" => self.fitstat(c, &opts, out),
+            "mtable" => self.mtable(c, &opts, out),
+            "mchange" => self.mchange(c, &opts, out),
+            "mgen" => self.mgen(c, &opts, out),
             "tetrachoric" => self.tetrachoric(c, &opts, out),
             "sdtesti" => self.sdtesti(c, &opts, out),
             "anovaplot" => self.anovaplot(c, &opts, out),
