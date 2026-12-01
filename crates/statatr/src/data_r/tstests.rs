@@ -82,7 +82,7 @@ stata_tst_crit <- function(tab, n) {
       return(tab[i, ] + w * (tab[i + 1, ] - tab[i, ]))
     }
   }
-  tab[5, ]
+  tab[6, ]
 }
 # MacKinnon's (1994) approximate p-value of the tau statistic (one series)
 stata_tst_mackinnon <- function(tau, det) {
