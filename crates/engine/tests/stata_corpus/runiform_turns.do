@@ -152,5 +152,6 @@ replace big = runiform() if runiform() < .3
 count if !missing(big)
 display "@ big_n " r(N)
 summarize big
-display "@ big_sum " %24.17g r(sum)
+* the sum to 12 digits: R on macOS sums without extended precision, so its last bit can differ
+display "@ big_sum " %20.12g r(sum)
 display "@ next_big " %24.17g runiform()
