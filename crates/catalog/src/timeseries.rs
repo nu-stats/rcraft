@@ -669,6 +669,36 @@ const MACKINNON: &str = "  mackinnon <- function(tau, trend) {\n    \
      stats::pnorm(if (tau <= if (trend) -2.89 else -1.61) sum(small * tau^(0:2)) else \
      sum(large * tau^(0:3)))\n  }\n";
 
+/// Fuller's (1976) critical values at 1%, 5% and 10% for 25, 50, 100, 250 and
+/// 500 observations and beyond (the rows of a table, by the deterministic
+/// terms), as R text. `dfuller` interpolates them linearly by the observations
+/// used, and takes the first row up to 25 and the last row above 500.
+fn critical(model: &str, lags: &str) -> String {
+    let table = match model {
+        "none" => {
+            "-2.66, -1.95, -1.60, -2.62, -1.95, -1.61, -2.60, -1.95, -1.61, \
+             -2.58, -1.95, -1.62, -2.58, -1.95, -1.62, -2.58, -1.95, -1.62"
+        }
+        "trend" => {
+            "-4.38, -3.60, -3.24, -4.15, -3.50, -3.18, -4.04, -3.45, -3.15, \
+             -3.99, -3.43, -3.13, -3.98, -3.42, -3.13, -3.96, -3.41, -3.12"
+        }
+        _ => {
+            "-3.75, -3.00, -2.63, -3.58, -2.93, -2.60, -3.51, -2.89, -2.58, \
+             -3.46, -2.88, -2.57, -3.44, -2.87, -2.57, -3.43, -2.86, -2.57"
+        }
+    };
+    format!(
+        "(function(n) {{\n    \
+         tab <- matrix(c({table}), 6, 3, byrow = TRUE, \
+         dimnames = list(NULL, c(\"1pct\", \"5pct\", \"10pct\")))\n    \
+         if (n > 500) return(tab[6, ])\n    \
+         stats::setNames(sapply(1:3, function(j) stats::approx(c(25, 50, 100, 250, 500), \
+         tab[1:5, j], xout = max(n, 25))$y), colnames(tab))\n  \
+         }})(length(y) - {lags} - 1)"
+    )
+}
+
 const UNBROKEN: &str = "  stopifnot(\"the series has missing values; it needs to be unbroken\" = \
                         !anyNA(y))\n";
 
@@ -748,9 +778,11 @@ pub const UNIT_ROOT: Spec = Spec {
                  cat(\"Augmented Dickey-Fuller test\\n\")\n  \
                  print(data.frame(test = \"Z(t)\", statistic = tau, p.value = {}, lags = {k}, \
                  observations = length(y) - {k} - 1))\n  \
-                 cat(\"\\nCritical values of Z(t) (urca's, from Dickey and Fuller's tables)\\n\")\n  \
-                 print(u@cval[1, ])\n  cat({})\n}})",
+                 cat(\"\\nCritical values of Z(t) (Fuller's table, interpolated by the \
+                 observations, as Stata's)\\n\")\n  \
+                 print({})\n  cat({})\n}})",
                 p("tau"),
+                critical(model, k),
                 r_string(&format!("\n{note}\n"))
             )
         } else {
