@@ -15,7 +15,8 @@
 //!   A distribution with no build is told so and pointed to its own R.
 //!
 //! The SHA-256 is checked before anything runs; a mismatch deletes the file
-//! and says so. The installed R lives in `<app data>/R/<version>`, where
+//! and says so. The installed R lives in [`portable_root`]`/<version>` (`<app
+//! data>/R`; on macOS `~/Library/RCraft/R`, which has no space), where
 //! [`crate::find_installs`] looks. R stays a separate program run as a child
 //! process (AGENTS.md section 1); nothing of it is linked into RCraft.
 //!
@@ -327,8 +328,18 @@ pub fn offer() -> Result<Offer, PortableError> {
 }
 
 /// The folder that holds portable R versions (it may not exist yet).
+///
+/// On macOS that is `~/Library/RCraft/R`, not inside `Application Support`:
+/// R's start-up script and the makefiles that build packages from source
+/// do not allow a space in R's home.
 pub fn portable_root(env: &Env) -> Option<PathBuf> {
-    app_data_dir(env).map(|d| d.join(PORTABLE_FOLDER))
+    match env.platform.unwrap_or_else(Platform::current) {
+        Platform::MacOs => env
+            .home
+            .as_ref()
+            .map(|h| h.join("Library").join("RCraft").join(PORTABLE_FOLDER)),
+        _ => app_data_dir(env).map(|d| d.join(PORTABLE_FOLDER)),
+    }
 }
 
 /// The R home a portable install's `Rscript` needs as `RHOME`, read from the
@@ -537,7 +548,7 @@ pub fn install(pin: &Pin, file: &Path, env: &Env) -> Result<PathBuf, PortableErr
     match platform {
         Platform::Windows => install_windows(file, &dest)?,
         Platform::MacOs => install_macos(file, &dest)?,
-        Platform::Linux => install_linux(file, &dest)?,
+        Platform::Linux => install_linux(file, &dest, &pin.target)?,
     }
     if rscript.is_file() {
         Ok(rscript)
@@ -697,7 +708,7 @@ fn install_macos(file: &Path, dest: &Path) -> Result<(), PortableError> {
 
 /// `tar -xzf` into a work folder, then the R prefix (the folder holding
 /// `bin/Rscript` and `lib/R`) is moved to `dest`.
-fn install_linux(file: &Path, dest: &Path) -> Result<(), PortableError> {
+fn install_linux(file: &Path, dest: &Path, target: &Target) -> Result<(), PortableError> {
     let work = work_dir(dest, "unpack")?;
     let mut command = Command::new("tar");
     command.arg("-xzf").arg(file).arg("-C").arg(&work);
@@ -710,6 +721,16 @@ fn install_linux(file: &Path, dest: &Path) -> Result<(), PortableError> {
             .map_err(|e| PortableError::Io(format!("{}: {e}", dest.display())))?;
         let home = dest.join("lib").join("R");
         relocate(&home, dest)?;
+        let missing = missing_libraries(&home);
+        if !missing.is_empty() {
+            let distro = match target {
+                Target::Linux(d) => d.as_str(),
+                _ => "",
+            };
+            return Err(PortableError::Install(missing_libraries_message(
+                &missing, distro,
+            )));
+        }
         write_marker(dest, "lib/R")
     });
     let _ = std::fs::remove_dir_all(&work);
@@ -787,10 +808,122 @@ pub fn relocate_text(text: &str, old_home: &str, new_home: &str, new_prefix: &st
         fixed.push_str(rest);
         out = fixed;
     }
-    match old_home.strip_suffix("/lib/R") {
+    let out = match old_home.strip_suffix("/lib/R") {
         Some(old_prefix) if !old_prefix.is_empty() => out.replace(old_prefix, new_prefix),
         _ => out.replace(old_home, new_home),
+    };
+    if new_home.contains(char::is_whitespace) || new_prefix.contains(char::is_whitespace) {
+        quote_assignments(&out, &[new_home, new_prefix])
+    } else {
+        out
     }
+}
+
+/// Puts double quotes around plain `NAME=value` (and `export NAME=value`)
+/// values that hold one of `paths`, so a folder name with a space survives.
+fn quote_assignments(text: &str, paths: &[&str]) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let ending = line.get(body.len()..).unwrap_or("");
+        let indent_len = body.len() - body.trim_start().len();
+        let (indent, rest) = body.split_at(indent_len);
+        let (export, rest) = match rest.strip_prefix("export ") {
+            Some(r) => ("export ", r),
+            None => ("", rest),
+        };
+        let quoted = rest.split_once('=').and_then(|(name, value)| {
+            let is_name = !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !name.starts_with(|c: char| c.is_ascii_digit());
+            let plain = !value.contains(['"', '\'', ';', '`', '\\', '#']);
+            (is_name && plain && paths.iter().any(|p| value.contains(p)))
+                .then(|| format!("{indent}{export}{name}=\"{}\"{ending}", value.trim_end()))
+        });
+        out.push_str(quoted.as_deref().unwrap_or(line));
+    }
+    out
+}
+
+/// The shared libraries R's own program and core modules need that this
+/// computer lacks (`ldd` says "not found"), with R's own `lib` folder on
+/// the search path as R's start-up script sets it. Empty when all are
+/// there, or when `ldd` cannot be run.
+fn missing_libraries(home: &Path) -> Vec<String> {
+    let lib = home.join("lib");
+    let mut files = vec![home.join("bin").join("exec").join("R")];
+    if let Ok(entries) = std::fs::read_dir(&lib) {
+        let mut libs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "so"))
+            .collect();
+        libs.sort();
+        files.extend(libs);
+    }
+    for module in ["lapack.so", "internet.so"] {
+        files.push(home.join("modules").join(module));
+    }
+    let mut missing = Vec::new();
+    for file in files.iter().filter(|f| f.is_file()) {
+        let Ok(output) = Command::new("ldd")
+            .arg(file)
+            .env("LD_LIBRARY_PATH", &lib)
+            .stdin(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        missing.extend(not_found(&String::from_utf8_lossy(&output.stdout)));
+    }
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
+/// The library names `ldd` printed as "=> not found".
+pub fn not_found(ldd: &str) -> Vec<String> {
+    ldd.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.trim().split_once("=>")?;
+            (rest.trim() == "not found").then(|| name.trim().to_string())
+        })
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// The Debian or Ubuntu package that holds a library, by Debian's naming
+/// rule (`libblas.so.3` is in `libblas3`, `libpcre2-8.so.0` in
+/// `libpcre2-8-0`); ICU's libraries are all in `libicu<N>`.
+pub fn debian_package(soname: &str) -> Option<String> {
+    let (name, version) = soname.split_once(".so.")?;
+    let version = version.split('.').next().filter(|v| !v.is_empty())?;
+    let name = name.to_ascii_lowercase();
+    if name.starts_with("libicu") {
+        return Some(format!("libicu{version}"));
+    }
+    let dash = if name.ends_with(|c: char| c.is_ascii_digit()) {
+        "-"
+    } else {
+        ""
+    };
+    Some(format!("{name}{dash}{version}"))
+}
+
+/// What to tell someone whose system lacks libraries R needs.
+pub fn missing_libraries_message(missing: &[String], distro: &str) -> String {
+    let list = missing.join(", ");
+    let how = if distro.starts_with("ubuntu") || distro.starts_with("debian") {
+        let packages: Vec<String> = missing.iter().filter_map(|m| debian_package(m)).collect();
+        format!("sudo apt install {}", packages.join(" "))
+    } else {
+        let wanted: Vec<String> = missing.iter().map(|m| format!("'{m}()(64bit)'")).collect();
+        format!("sudo dnf install {}", wanted.join(" "))
+    };
+    format!(
+        "R needs system libraries this computer does not have: {list}. Install them \
+         (for example: {how}), then try again. Nothing was left installed."
+    )
 }
 
 #[cfg(test)]
@@ -1039,6 +1172,67 @@ mod tests {
         );
         assert_eq!(built_home("R_HOME_DIR=\nfoo"), None);
         assert_eq!(built_home("R_HOME_DIR=relative"), None);
+
+        // a folder with a space: plain assignments are quoted, the rest kept
+        let spaced = "/Users/a b/R/4.4.3";
+        let moved = relocate_text(mac, &home, spaced, spaced);
+        assert!(
+            moved.contains("R_HOME_DIR=\"/Users/a b/R/4.4.3\"\n"),
+            "{moved}"
+        );
+        assert!(
+            moved.contains("R_SHARE_DIR=\"/Users/a b/R/4.4.3/share\"\n"),
+            "{moved}"
+        );
+        assert!(moved.contains("Y=/Library/Frameworks/R.framework/Versions/\n"));
+        let moved = relocate_text(linux, "/opt/R/4.4.3/lib/R", "/h/a b/lib/R", "/h/a b");
+        assert!(
+            moved.contains("export R_DOC_DIR=\"/h/a b/lib/R/doc\"\n"),
+            "{moved}"
+        );
+        assert!(moved.contains("if test \"${R_HOME_DIR}\" = \"/h/a b/lib/R\"; then\n"));
+    }
+
+    #[test]
+    fn macos_keeps_portable_r_out_of_application_support() {
+        let env = Env {
+            platform: Some(Platform::MacOs),
+            home: Some(PathBuf::from("/Users/a")),
+            ..Env::default()
+        };
+        let root = portable_root(&env).unwrap_or_default();
+        assert_eq!(root, PathBuf::from("/Users/a/Library/RCraft/R"));
+        assert!(!root.to_string_lossy().contains(' '));
+    }
+
+    #[test]
+    fn missing_system_libraries_are_named_with_how_to_get_them() {
+        let ldd = "\tlinux-vdso.so.1 (0x00007ffd)\n\tlibblas.so.3 => not found\n\
+                   \tlibR.so => /x/lib/libR.so (0x1)\n\tlibpcre2-8.so.0 => not found\n";
+        let missing = not_found(ldd);
+        assert_eq!(missing, ["libblas.so.3", "libpcre2-8.so.0"]);
+        assert_eq!(debian_package("libblas.so.3").as_deref(), Some("libblas3"));
+        assert_eq!(
+            debian_package("libpcre2-8.so.0").as_deref(),
+            Some("libpcre2-8-0")
+        );
+        assert_eq!(debian_package("libX11.so.6").as_deref(), Some("libx11-6"));
+        assert_eq!(
+            debian_package("libicuuc.so.74").as_deref(),
+            Some("libicu74")
+        );
+        assert_eq!(debian_package("libR.so"), None);
+        let say = missing_libraries_message(&missing, "ubuntu-2404");
+        assert!(say.contains("libblas.so.3, libpcre2-8.so.0"), "{say}");
+        assert!(
+            say.contains("sudo apt install libblas3 libpcre2-8-0"),
+            "{say}"
+        );
+        let say = missing_libraries_message(&missing, "rhel-9");
+        assert!(
+            say.contains("sudo dnf install 'libblas.so.3()(64bit)'"),
+            "{say}"
+        );
     }
 
     #[test]

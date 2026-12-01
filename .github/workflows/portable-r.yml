@@ -27,6 +27,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Posit's builds use the system's BLAS and LAPACK (a user without them
+      # is told which packages to install); the runners lack them.
+      - name: System libraries Posit's R needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libblas3 liblapack3 libgfortran5 libgomp1
       - name: Download, check, install and start the pinned R
         shell: bash
         env:
