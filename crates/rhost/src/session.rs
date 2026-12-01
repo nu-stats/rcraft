@@ -288,6 +288,10 @@ impl Session {
         if let Some(dir) = &config.working_dir {
             command.current_dir(dir);
         }
+        if let Some(home) = crate::portable::r_home_for(&config.install.rscript) {
+            // RHOME tells Rscript where R is; R_HOME keeps another R's from being used
+            command.env("RHOME", &home).env("R_HOME", &home);
+        }
         if !config.install.path_prepend.is_empty() {
             let existing = std::env::var_os("PATH").unwrap_or_default();
             let parts = config

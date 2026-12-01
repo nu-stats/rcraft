@@ -30,6 +30,7 @@ use crate::import_dialog::{DialogAction, ImportDialog};
 use crate::look::{self, Accent, Palette};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
 use crate::plugins_window::{PluginsOut, PluginsWindow};
+use crate::portable_offer::PortableOffer;
 use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
 use crate::project;
 use crate::script_file::ScriptFile;
@@ -386,6 +387,8 @@ pub struct App {
     prefs: Prefs,
     prefs_window: PrefsWindow,
     help_window: HelpWindow,
+    /// The first-run offer of a portable R, shown when no R is found (P1.2).
+    portable: PortableOffer,
     /// What Tab could complete the `rc` line to, when it was more than one word.
     completions: Vec<String>,
     /// A completion asked of R and not yet answered (an answer is used only
@@ -506,6 +509,7 @@ impl App {
             prefs_window: PrefsWindow::default(),
             prefs: prefs.clone(),
             help_window: HelpWindow::default(),
+            portable: PortableOffer::default(),
             completions: Vec::new(),
             tab_pending: None,
             offers: InstallOffers::default(),
@@ -803,6 +807,10 @@ impl App {
             if engine.is_working() || engine.refresh_waiting() {
                 ctx.request_repaint_after(Duration::from_millis(33));
             }
+        }
+        if self.portable.poll(ctx) {
+            // the portable R is in place: find it and start it
+            self.engine = EngineState::Starting(start_engine(self.start_folder.clone()));
         }
         self.poll_parked(ctx);
         self.follow_datasets();
@@ -3112,6 +3120,10 @@ Click to choose another folder"
                 }
                 EngineState::Failed(why) => {
                     ui.label(RichText::new(why).color(pal.error));
+                    if why.starts_with(NO_R_FOUND) {
+                        self.portable.show(ui, pal);
+                        return;
+                    }
                     ui.label(
                         RichText::new(format!(
                             "RCraft needs R {MIN_VERSION} or later. Install R, then restart RCraft."
@@ -3970,6 +3982,9 @@ struct TabAsk {
     close: String,
 }
 
+/// How a failed start says that no R was found, so the window offers one.
+const NO_R_FOUND: &str = "No R found.";
+
 /// Finds R and starts the engine on another thread, so the window opens at
 /// once and shows "Starting R…" meanwhile.
 fn start_engine(folder: Option<std::path::PathBuf>) -> Receiver<Result<Engine, String>> {
@@ -3979,7 +3994,7 @@ fn start_engine(folder: Option<std::path::PathBuf>) -> Receiver<Result<Engine, S
             let install = find_installs(&Env::from_process())
                 .into_iter()
                 .find(|i| i.is_supported())
-                .ok_or_else(|| format!("No R found. RCraft needs R {MIN_VERSION} or later."))?;
+                .ok_or_else(|| format!("{NO_R_FOUND} RCraft needs R {MIN_VERSION} or later."))?;
             let mut config = SessionConfig::new(install);
             config.working_dir = folder;
             Engine::start(config).map_err(|e| e.to_string())
@@ -4001,7 +4016,7 @@ impl App {
                     && self.stata.after.is_none()
                     && self.stata.held.is_empty()
             }
-            EngineState::Failed(_) => true,
+            EngineState::Failed(_) => !self.portable.is_busy(),
             EngineState::Starting(_) => false,
         }
     }

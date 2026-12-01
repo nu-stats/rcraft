@@ -2547,6 +2547,8 @@ version = "0.0.1"
 dependencies = [
  "rcraft-core",
  "rcraft-rproto",
+ "sha2",
+ "ureq",
 ]
 
 [[package]]

@@ -3,7 +3,8 @@
 //! Looks in `R_HOME`, on `PATH` and in the standard places for each system
 //! (including the folders `rig` uses), asks each `Rscript` for its version
 //! with a short time limit, and returns the usable ones, newest first. Nothing
-//! is installed or downloaded here.
+//! is installed or downloaded here; RCraft's own portable R (P1.2,
+//! [`crate::portable`]) is found in its folder like any other.
 //!
 //! The search is a pure function of an [`Env`], so tests describe a made-up
 //! machine instead of reading the real one.
@@ -271,6 +272,14 @@ pub fn candidates(
         out.push(dir.join(name));
     }
 
+    // RCraft's own portable R (P1.2): one folder per version, each laid out
+    // as an R home with `bin` at its top on every system.
+    if let Some(portable) = crate::portable::portable_root(env) {
+        for version_dir in list_dirs(&portable).into_iter().take(MAX_DIR_ENTRIES) {
+            out.push(version_dir.join("bin").join(name));
+        }
+    }
+
     // Folders that hold one sub-folder per R version.
     let mut roots: Vec<PathBuf> = Vec::new();
     match platform {
@@ -358,6 +367,10 @@ pub fn probe(rscript: &Path) -> Result<RInstall, ProbeError> {
         .map(|root| conda_path_prepend(Platform::current(), &root))
         .unwrap_or_default();
     let mut command = Command::new(rscript);
+    if let Some(home) = crate::portable::r_home_for(rscript) {
+        // RHOME tells Rscript where R is; R_HOME keeps another R's from being used
+        command.env("RHOME", &home).env("R_HOME", &home);
+    }
     if !path_prepend.is_empty() {
         let existing = std::env::var_os("PATH").unwrap_or_default();
         let parts = path_prepend
