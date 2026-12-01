@@ -9,3 +9,18 @@ R_VERSION=4.4.3
 # 2025-02-28), so package versions do not move under the tests. The date is
 # confirmed by the CI run that installs readxl and haven from it.
 PACKAGE_SNAPSHOT=2025-03-15
+#
+# Portable R (P1.2): what RCraft offers to download when no R is found, one
+# line per system: the URL, its SHA-256 and its size in bytes. RCraft checks
+# the SHA-256 before anything runs. The files are CRAN's own installers and
+# Posit's prebuilt R for each Linux distribution (cdn.posit.co), all for the
+# R_VERSION above; checksums taken from a download on 2026-11-30.
+PORTABLE_R_WINDOWS=https://cloud.r-project.org/bin/windows/base/old/4.4.3/R-4.4.3-win.exe sha256:7eddfbab527aa3dc784ef165d9393ea85d3b93810e37fcf24b9c20087e2bbd29 88321384
+PORTABLE_R_MACOS_ARM64=https://cloud.r-project.org/bin/macosx/big-sur-arm64/base/R-4.4.3-arm64.pkg sha256:f768eb245c06b17740c6b6f1e0129b437584e73ce5f15a25d818698ebdc678f0 101482913
+PORTABLE_R_MACOS_X86_64=https://cloud.r-project.org/bin/macosx/big-sur-x86_64/base/R-4.4.3-x86_64.pkg sha256:d941c8f05f9c7a3de0add1724e9de8ed1638f9d344d7e94e8cfb7fbb3d31c088 104780818
+PORTABLE_R_LINUX_UBUNTU_2204=https://cdn.posit.co/r/ubuntu-2204/R-4.4.3-ubuntu-2204.tar.gz sha256:e4991f96e75731552df9ea925fe9c84299c81ee58e8e486986e5f4f06fdf357a 64497474
+PORTABLE_R_LINUX_UBUNTU_2404=https://cdn.posit.co/r/ubuntu-2404/R-4.4.3-ubuntu-2404.tar.gz sha256:f4be59bb7ef1b21521dacf8119634a88ace9a72a544b5bb66d5908bededc3e8f 64643111
+PORTABLE_R_LINUX_UBUNTU_2604=https://cdn.posit.co/r/ubuntu-2604/R-4.4.3-ubuntu-2604.tar.gz sha256:312dabfdeb41e1fbc02d97eabc4f35844f1584863556272d17049476f6a90b34 64828894
+PORTABLE_R_LINUX_DEBIAN_12=https://cdn.posit.co/r/debian-12/R-4.4.3-debian-12.tar.gz sha256:71b934f30ff028a5c48f73960857d2138d4ea39f971098fbb624da913abb0fc6 64320624
+PORTABLE_R_LINUX_DEBIAN_13=https://cdn.posit.co/r/debian-13/R-4.4.3-debian-13.tar.gz sha256:e2192a38670484c3333e18a540ab1645a4d0f0a5f5ba470d9d007ef7255040d4 64523536
+PORTABLE_R_LINUX_RHEL_9=https://cdn.posit.co/r/rhel-9/R-4.4.3-rhel-9.tar.gz sha256:82d5fbbfdf717b5f1667b76a1c5ae4098371a70f428ed847dec95f6e8347108f 67192019
