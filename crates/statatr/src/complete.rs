@@ -954,6 +954,7 @@ gettoken a b : s, {o}"
             // what predict can make depends on the model: hr after stcox, pr after
             // logit, outcome() after mlogit
             "predict" if name == "hr" => format!("stset t, failure(d)\nstcox x\npredict z, {o}"),
+            "listcoef" => format!("logit d x\nlistcoef, {o}"),
             "predict" if name == "pr" => format!("logit d x\npredict z, {o}"),
             "predict" if name == "outcome" => "mlogit o x\npredict z, outcome(1)".to_string(),
             "lincom" | "margins" | "predict" => {
