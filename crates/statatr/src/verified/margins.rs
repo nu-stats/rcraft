@@ -1,1 +1,1 @@
-&["cmclogit", "regress"]
+&["cmclogit", "margins_censored", "regress"]

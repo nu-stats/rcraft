@@ -183,48 +183,150 @@ stata_cx_vnames <- function(e) {
   }
   nm
 }
-# estat vce after the six: the lower triangle in equation blocks, r(V)
-stata_cx_estat_vce <- function(e, correlation = FALSE, format = NULL) {
+# estat vce after the six: the lower triangle in equation blocks (columns in chunks when wider than the line), or with
+# equation(), block or diag one table per equation (pair of equations); r(V)
+stata_cx_estat_vce <- function(e, correlation = FALSE, format = NULL, equation = NULL, block = FALSE, diag_only = FALSE) {
   V <- as.matrix(e$V)
   nm <- stata_cx_vnames(e)
   eq <- sub(":.*$", "", nm)
   short <- sub("^[^:]*:", "", nm)
-  if (any(grepl("[.#]", short[eq != "/"]))) stop("RCraft: estat vce with factor variables after ", e$cmd, " is not translated yet", call. = FALSE)
+  keep <- !grepl("^[0-9]+[bo]+\\.", short)
+  V <- V[keep, keep, drop = FALSE]
+  nm <- nm[keep]
+  eq <- eq[keep]
+  short <- short[keep]
+  if (any(grepl("#", short[eq != "/"]))) stop("RCraft: estat vce with factor-variable interactions after ", e$cmd, " is not translated yet", call. = FALSE)
   k <- length(nm)
   M <- if (correlation) { s <- sqrt(diag(V)); V / outer(s, s) } else V
   f <- if (!is.null(format)) format else if (correlation) "%8.4f" else "%10.0g"
   fw <- as.integer(sub("^%-?0?([0-9]+).*$", "\\1", f))
-  first <- c(TRUE, eq[-1] != eq[-k])
-  W <- ifelse(first, fw + 1L, fw + 2L)
-  grp <- cumsum(first)
-  G <- max(grp)
-  Wg <- vapply(seq_len(G), function(g) sum(W[grp == g]), 0)
-  geq <- eq[first]
-  ls <- if (exists("stata_linesize")) stata_linesize else 79
-  if (14 + sum(Wg + 1) + G > ls) stop("RCraft: estat vce wider than the line after ", e$cmd, " is not translated yet", call. = FALSE)
+  fac <- grepl("^[0-9]+[bo]*\\.", short) & eq != "/"
+  pre <- ifelse(fac, sub("^([0-9]+[bo]*\\.).*$", "\\1", short), "")
+  bas <- ifelse(fac, sub("^[0-9]+[bo]*\\.", "", short), short)
   paren <- grepl("(", short, fixed = TRUE)
   spec <- paren[k]
+  ls <- if (exists("stata_linesize")) stata_linesize else 79
   pad <- function(s, n) formatC(s, width = n)
   blank <- function(n) strrep(" ", n)
-  cat("\n", if (correlation) "Correlation" else "Covariance", " matrix of coefficients of ", e$cmd, " model\n\n", sep = "")
-  cat(blank(13), "|", paste(vapply(seq_len(G), function(g) formatC(paste0(" ", geq[g]), width = -(Wg[g] + if (g < G || spec) 1L else 0L)), ""), collapse = "|"), "\n", sep = "")
-  hcell <- function(j) if (j == k && spec) paste0(" ", pad(short[j], W[j])) else pad(stata_tab_abbrev(short[j], 12), W[j])
-  cat(pad("e(V)", 12), " |", paste(vapply(seq_len(G), function(g) paste0(paste(vapply(which(grp == g), hcell, ""), collapse = ""), if (g == G && spec) "" else " "), ""), collapse = "|"), "\n", sep = "")
-  dash <- paste0(strrep("-", 13), "+", paste(vapply(seq_len(G), function(g) strrep("-", Wg[g] + if (g < G) 1 else 0), ""), collapse = "+"), "\n")
-  for (g in seq_len(G)) {
-    cat(dash)
-    cat(formatC(geq[g], width = -13), "|", paste(vapply(seq_len(G), function(h) blank(Wg[h] + if (h < G) 1 else 0), ""), collapse = "|"), "\n", sep = "")
-    for (i in which(grp == g)) {
-      cells <- vapply(seq_len(k), function(j) if (j <= i) pad(stata_fmt(M[i, j], f, trim = TRUE), W[j]) else blank(W[j]), "")
-      lab <- if (paren[i]) paste0(pad(short[i], 13), "|") else paste0(pad(stata_tab_abbrev(short[i], 12), 12), " |")
-      cat(lab, paste(vapply(seq_len(G), function(h) paste0(paste(cells[grp == h], collapse = ""), " "), ""), collapse = "|"), "\n", sep = "")
+  eqname <- ifelse(eq == "/", paste0("/", short), eq)
+  alleqs <- unique(eqname)
+  # a column's width: the first of its equation block is one narrower
+  wid <- function(b) ifelse(c(TRUE, b[-1] != b[-length(b)]), fw + 1L, fw + 2L)
+  # the columns in chunks that fit the line: the rest at once when it fits, else as many as the line holds
+  chunks <- function(hl, off) {
+    out <- list()
+    i <- 1L
+    while (i <= k) {
+      rest <- i:k
+      if (hl(rest) <= ls) { out[[length(out) + 1L]] <- rest; break }
+      n <- max(1L, (ls - off) %/% (fw + 2L))
+      out[[length(out) + 1L]] <- i:min(i + n - 1L, k)
+      i <- i + n
+    }
+    out
+  }
+  # a block's cells in the column header: the name (a factor's base name under its level prefix)
+  hname <- function(j, W, sp) if (sp && j == k) paste0(" ", pad(short[j], W)) else if (fac[j]) pad(bas[j], W) else pad(stata_tab_abbrev(short[j], 12), W)
+  # the prefix line sits one column to the right of the name line, cut at the block's width
+  shift <- function(s) substr(paste0(" ", s), 1L, nchar(s))
+  cat("\n", if (correlation) "Correlation" else "Covariance", " matrix of coefficients of ", e$cmd, " model\n", sep = "")
+  if (is.null(equation) && !block && !diag_only) {
+    cat("\n")
+    hl <- function(cc) {
+      b <- eq[cc]
+      g <- cumsum(c(TRUE, b[-1] != b[-length(b)]))
+      14L + sum(wid(b)) + 2L * max(g) - 1L
+    }
+    ch <- chunks(hl, 15L)
+    for (ci in seq_along(ch)) {
+      cc <- ch[[ci]]
+      lastc <- ci == length(ch)
+      if (ci > 1L) cat("\n")
+      b <- eq[cc]
+      W <- wid(b)
+      grp <- cumsum(c(TRUE, b[-1] != b[-length(b)]))
+      G <- max(grp)
+      Wg <- vapply(seq_len(G), function(g) sum(W[grp == g]), 0)
+      geq <- b[c(TRUE, b[-1] != b[-length(b)])]
+      sp <- spec && lastc
+      more <- function(g) g < G || !lastc
+      cat(blank(13), "|", paste(vapply(seq_len(G), function(g) formatC(paste0(" ", geq[g]), width = -(Wg[g] + if (more(g) || sp) 1L else 0L)), ""), collapse = "|"), "\n", sep = "")
+      if (any(fac[cc])) {
+        cat(blank(13), "|", paste(vapply(seq_len(G), function(g) {
+          idx <- which(grp == g)
+          s <- paste0(paste(vapply(idx, function(q) pad(pre[cc[q]], W[q] + if (sp && cc[q] == k) 1L else 0L), ""), collapse = ""), if (sp && g == G) "" else " ")
+          shift(s)
+        }, ""), collapse = "|"), "\n", sep = "")
+      }
+      cat(pad("e(V)", 12), " |", paste(vapply(seq_len(G), function(g) paste0(paste(vapply(which(grp == g), function(q) hname(cc[q], W[q], sp), ""), collapse = ""), if (g == G && sp) "" else " "), ""), collapse = "|"), "\n", sep = "")
+      dash <- paste0(strrep("-", 13), "+", paste(vapply(seq_len(G), function(g) strrep("-", Wg[g] + if (more(g)) 1 else 0), ""), collapse = "+"), "\n")
+      rows <- cc[1]:k
+      for (g in unique(eq[rows])) {
+        cat(dash)
+        cat(formatC(g, width = -13), "|", paste(vapply(seq_len(G), function(h) blank(Wg[h] + if (more(h)) 1 else 0), ""), collapse = "|"), "\n", sep = "")
+        for (i in rows[eq[rows] == g]) {
+          cells <- vapply(seq_along(cc), function(q) if (cc[q] <= i) pad(stata_fmt(M[i, cc[q]], f, trim = TRUE), W[q]) else blank(W[q]), "")
+          lab <- if (paren[i]) paste0(pad(short[i], 13), "|") else paste0(pad(stata_tab_abbrev(short[i], 12), 12), " |")
+          cat(lab, paste(vapply(seq_len(G), function(h) paste0(paste(cells[grp == h], collapse = ""), " "), ""), collapse = "|"), "\n", sep = "")
+        }
+      }
+    }
+    dimnames(M) <- list(nm, nm)
+    return(invisible(list(V = M)))
+  }
+  eqs <- if (is.null(equation)) alleqs else unique(equation)
+  bad <- setdiff(eqs, alleqs)
+  if (length(bad)) stop("equation(s) not found; ", paste(bad, collapse = " "), " (Stata: r(198))", call. = FALSE)
+  for (a in seq_along(eqs)) for (bb in seq_len(a)) {
+    if (diag_only && a != bb) next
+    ri <- which(eqname == eqs[a])
+    ci <- which(eqname == eqs[bb])
+    what <- if (correlation) "orrelation" else "ovariance"
+    title <- if (diag_only) paste0("  c", what, " matrix of equation ", eqs[a], " ")
+             else if (a == bb) paste0("  ", if (correlation) "Correlations" else "Covariances", " of equation ", eqs[a])
+             else paste0("  ", if (correlation) "Correlations" else "Covariances", " of equation ", eqs[a], " (row) by equation ", eqs[bb], " (column)")
+    cat("\n", title, "\n\n", sep = "")
+    tri <- a == bb
+    nc <- length(ci)
+    hl <- function(cc) 18L + sum(wid(rep("x", length(cc)))) + 1L
+    sub <- list()
+    i <- 1L
+    while (i <= nc) {
+      if (hl(i:nc) <= ls) { sub[[length(sub) + 1L]] <- i:nc; break }
+      n <- max(1L, (ls - 19L) %/% (fw + 2L))
+      sub[[length(sub) + 1L]] <- i:min(i + n - 1L, nc)
+      i <- i + n
+    }
+    for (si in seq_along(sub)) {
+      cs <- sub[[si]]
+      lastc <- si == length(sub)
+      cc <- ci[cs]
+      if (si > 1L) cat("\n")
+      W <- wid(rep("x", length(cc)))
+      sp <- paren[cc[length(cc)]] && lastc
+      if (any(fac[cc])) {
+        s <- paste0(paste(vapply(seq_along(cc), function(q) pad(pre[cc[q]], W[q]), ""), collapse = ""), " ")
+        cat(blank(17), "|", shift(s), "\n", sep = "")
+      }
+      cat(blank(17), "|", paste(vapply(seq_along(cc), function(q) hname(cc[q], W[q], sp && q == length(cc)), ""), collapse = ""), if (sp) "" else " ", "\n", sep = "")
+      cat(blank(4), strrep("-", 13), "+", strrep("-", sum(W) + if (lastc) 0L else 1L), "\n", sep = "")
+      rr <- if (tri) seq_along(ri)[seq_along(ri) >= cs[1]] else seq_along(ri)
+      for (r in rr) {
+        i <- ri[r]
+        cells <- vapply(seq_along(cc), function(q) if (!tri || cs[q] <= r) pad(stata_fmt(M[i, cc[q]], f, trim = TRUE), W[q]) else blank(W[q]), "")
+        lab <- if (paren[i]) paste0(blank(4), pad(short[i], 13), "|") else paste0(blank(4), pad(stata_tab_abbrev(short[i], 12), 12), " |")
+        cat(lab, paste(cells, collapse = ""), " \n", sep = "")
+      }
     }
   }
-  dimnames(M) <- list(nm, nm)
-  invisible(list(V = M))
+  idx <- if (is.null(equation)) seq_len(k) else unlist(lapply(eqs, function(g) which(eqname == g)))
+  Mo <- M[idx, idx, drop = FALSE]
+  dimnames(Mo) <- list(nm[idx], nm[idx])
+  invisible(list(V = Mo))
 }
 # estat summarize after the six: mean, sd, min and max over e(sample) of the dependent variables and each
-# equation's regressors (or of the varlist), weights as Stata weights them, r(stats)
+# equation's regressors (or of the varlist), weights as Stata weights them, r(stats); a factor variable shows
+# its levels in a block (a one-level factor as its row, 1.z2)
 stata_cx_estat_summ <- function(e, d, vars = NULL, equation = FALSE, labels = FALSE, noheader = FALSE) {
   nm <- stata_cx_vnames(e)
   eqv <- sub(":.*$", "", nm)
@@ -232,23 +334,31 @@ stata_cx_estat_summ <- function(e, d, vars = NULL, equation = FALSE, labels = FA
   deps <- strsplit(e$depvar, " ", fixed = TRUE)[[1]]
   eqn <- unique(eqv[!startsWith(eqv, "/")])
   grp <- lapply(eqn, function(g) setdiff(unique(sh[eqv == g]), "_cons"))
+  grp <- lapply(grp, function(s) s[!grepl("^[0-9]+[bo]+\\.", s)])
   names(grp) <- eqn
   grp <- grp[lengths(grp) > 0]
-  if (any(grepl("[.#]", unlist(grp)))) stop("RCraft: estat summarize with factor variables after ", e$cmd, " is not translated yet", call. = FALSE)
+  if (any(grepl("#", unlist(grp)))) stop("RCraft: estat summarize with factor-variable interactions after ", e$cmd, " is not translated yet", call. = FALSE)
   if (!is.null(vars)) vars <- unique(vars)
   secs <- if (!is.null(vars)) list(vars) else if (equation) c(list(depvar = deps), grp) else list(unique(c(deps, unlist(grp))))
   shown <- unique(unlist(secs))
-  miss <- setdiff(shown, names(d))
+  # "2.g3" is the indicator g3 == 2
+  is_lev <- function(s) grepl("^[0-9]+[bo]*\\.", s)
+  base_of <- function(s) sub("^[0-9]+[bo]*\\.", "", s)
+  lev_of <- function(s) as.numeric(sub("^([0-9]+)[bo]*\\..*$", "\\1", s))
+  miss <- setdiff(base_of(shown), names(d))
   if (length(miss)) stop("variable ", miss[1], " not found (Stata: r(111))", call. = FALSE)
   x <- d[which(stata_esample), , drop = FALSE]
   num <- function(u) { u <- unclass(u); attributes(u) <- NULL; as.numeric(u) }
+  col <- function(s) {
+    u <- num(x[[base_of(s)]])
+    if (is_lev(s)) ifelse(is.na(u), NA_real_, as.numeric(u == lev_of(s))) else u
+  }
   wv <- if (is.null(e$wexp)) NULL else sub("^=\\s*", "", e$wexp)
   wt <- e$wtype
   w <- if (is.null(wv)) NULL else num(x[[wv]])
   cl <- e$clustvar
-  if (!is.null(cl) && identical(wt, "fweight")) stop("RCraft: estat summarize after a clustered fit with frequency weights is not translated yet", call. = FALSE)
   st <- function(v) {
-    u <- num(x[[v]])
+    u <- col(v)
     ok <- !is.na(u)
     uu <- u[ok]
     if (is.null(w)) return(c(mean(uu), stats::sd(uu), min(uu), max(uu)))
@@ -263,14 +373,14 @@ stata_cx_estat_summ <- function(e, d, vars = NULL, equation = FALSE, labels = FA
   nobs <- if (!is.null(e$N)) e$N else nrow(x)
   g <- function(v, wd) formatC(stata_fmt(v, "%9.0g", trim = TRUE), width = wd)
   g8 <- function(v, wd) formatC(stata_fmt(v, "%8.0g", trim = TRUE), width = wd)
-  nmiss <- vapply(shown, function(v) sum(is.na(num(x[[v]]))), 0)
+  nmiss <- vapply(shown, function(v) sum(is.na(col(v))), 0)
   cat("\n")
   if (labels) {
     if (!noheader) {
       if (is.null(cl)) {
-        cat("Estimation sample ", formatC(e$cmd, width = -34), "Number of obs = ", formatC(stata_tab_count(nobs), width = 10), "\n", sep = "")
+        cat("Estimation sample ", formatC(e$cmd, width = -34), "Number of obs = ", formatC(stata_tab_count(nobs), width = 10), "\n\n", sep = "")
       } else {
-        sz <- as.numeric(table(x[[cl]]))
+        sz <- if (identical(wt, "fweight")) as.numeric(tapply(w, x[[cl]], sum)) else as.numeric(table(x[[cl]]))
         ind <- strrep(" ", 45)
         cat("Estimation sample ", formatC(e$cmd, width = -27), sprintf("Number of obs        = %10s\n\n", stata_tab_count(nobs)), sep = "")
         cat(ind, sprintf("Number of clusters   = %10d\n", length(sz)), ind, sprintf("Obs per cluster: min = %10d\n", as.integer(min(sz))),
@@ -278,17 +388,20 @@ stata_cx_estat_summ <- function(e, d, vars = NULL, equation = FALSE, labels = FA
       }
     }
     line <- function(ch) cat(strrep("-", 13), ch, strrep("-", 64), "\n", sep = "")
-    row <- function(v, s, lab) cat(formatC(stata_tab_abbrev(v), width = 12), " |", g(s[1], 10), g(s[2], 11), g8(s[3], 9), g8(s[4], 9),
-                                   if (is.null(lab) || !nzchar(lab)) "" else paste0("   ", lab), "\n", sep = "")
+    vals <- function(s, lab) paste0(g(s[1], 10), g(s[2], 11), g8(s[3], 9), g8(s[4], 9), if (is.null(lab) || !nzchar(lab)) "" else paste0("   ", lab))
+    row <- function(v, s, lab) cat(formatC(stata_tab_abbrev(v), width = 12), " |", vals(s, lab), "\n", sep = "")
+    lrow <- function(l, s) cat(formatC(l, width = 11), "  |", vals(s, ""), "\n", sep = "")
+    bhead <- function(b) cat(formatC(stata_tab_abbrev(b), width = 12), " |", strrep(" ", 42), "\n", sep = "")
+    sepl <- function() cat(strrep(" ", 13), "|\n", sep = "")
     cat(strrep("-", 78), "\n", sep = "")
     cat("    Variable |      Mean   Std. dev.     Min      Max   Label\n")
-    lab <- function(v) { l <- attr(d[[v]], "label", exact = TRUE); if (is.null(l)) "" else l }
+    lab <- function(v) { l <- attr(d[[base_of(v)]], "label", exact = TRUE); if (is.null(l) || is_lev(v)) "" else l }
   } else {
     if (!noheader) {
       if (is.null(cl)) {
         cat("  Estimation sample ", formatC(e$cmd, width = -23), "Number of obs = ", formatC(stata_tab_count(nobs), width = 10), "\n\n", sep = "")
       } else {
-        sz <- as.numeric(table(x[[cl]]))
+        sz <- if (identical(wt, "fweight")) as.numeric(tapply(w, x[[cl]], sum)) else as.numeric(table(x[[cl]]))
         ind <- strrep(" ", 36)
         cat("  Estimation sample ", e$cmd, "\n", ind, sprintf("Number of obs        = %10s\n\n", stata_tab_count(nobs)), sep = "")
         cat(ind, sprintf("Number of clusters   = %10d\n", length(sz)), ind, sprintf("Obs per cluster: min = %10d\n", as.integer(min(sz))),
@@ -296,7 +409,11 @@ stata_cx_estat_summ <- function(e, d, vars = NULL, equation = FALSE, labels = FA
       }
     }
     line <- function(ch) cat("  ", strrep("-", 13), ch, strrep("-", 53), "\n", sep = "")
-    row <- function(v, s, lab) cat("  ", formatC(stata_tab_abbrev(v), width = 12), " |", g(s[1], 13), g(s[2], 14), g(s[3], 13), g(s[4], 13), "\n", sep = "")
+    vals <- function(s, lab) paste0(g(s[1], 13), g(s[2], 14), g(s[3], 13), g(s[4], 13))
+    row <- function(v, s, lab) cat("  ", formatC(stata_tab_abbrev(v), width = 12), " |", vals(s, lab), "\n", sep = "")
+    lrow <- function(l, s) cat("  ", formatC(l, width = 11), "  |", vals(s, ""), "\n", sep = "")
+    bhead <- function(b) cat("  ", formatC(stata_tab_abbrev(b), width = 12), " |\n", sep = "")
+    sepl <- function() cat(strrep(" ", 15), "|\n", sep = "")
     cat("  ", strrep("-", 67), "\n", sep = "")
     cat("      Variable |         Mean      Std. dev.         Min          Max\n")
     lab <- function(v) ""
@@ -305,15 +422,43 @@ stata_cx_estat_summ <- function(e, d, vars = NULL, equation = FALSE, labels = FA
   rn <- character(0)
   mat <- NULL
   add <- function(name, s) { rn <<- c(rn, name); mat <<- rbind(mat, s) }
+  # a section's names as rows: a factor with two or more levels in a block, else a row apiece
+  items <- function(nms) {
+    out <- list()
+    i <- 1L
+    while (i <= length(nms)) {
+      s <- nms[i]
+      if (is.null(vars) && is_lev(s)) {
+        j <- i
+        while (j < length(nms) && is_lev(nms[j + 1L]) && base_of(nms[j + 1L]) == base_of(s)) j <- j + 1L
+        if (j > i) { out[[length(out) + 1L]] <- list(block = TRUE, name = base_of(s), cols = nms[i:j]); i <- j + 1L; next }
+      }
+      out[[length(out) + 1L]] <- list(block = FALSE, name = s, cols = s)
+      i <- i + 1L
+    }
+    out
+  }
   for (si in seq_along(secs)) {
     if (length(secs) > 1) {
       if (si > 1) line("+")
       cat(if (labels) "" else "  ", formatC(names(secs)[si], width = -12), " |\n", sep = "")
     }
-    for (v in secs[[si]]) {
-      s <- st(v)
-      row(v, s, lab(v))
-      add(if (length(secs) > 1) paste0(names(secs)[si], ":", v) else v, s)
+    prev_block <- FALSE
+    for (it in items(secs[[si]])) {
+      if (if (labels) prev_block else (it$block || prev_block)) sepl()
+      if (it$block) {
+        bhead(it$name)
+        for (cn in it$cols) {
+          s <- st(cn)
+          lrow(as.character(lev_of(cn)), s)
+          add(if (length(secs) > 1) paste0(names(secs)[si], ":", cn) else cn, s)
+        }
+      } else {
+        s <- st(it$cols)
+        row(it$name, s, lab(it$cols))
+        add(if (length(secs) > 1) paste0(names(secs)[si], ":", it$cols) else it$cols, s)
+      }
+      prev_block <- it$block
     }
   }
   if (!is.null(stw)) {
@@ -323,7 +468,7 @@ stata_cx_estat_summ <- function(e, d, vars = NULL, equation = FALSE, labels = FA
   }
   if (labels) cat(strrep("-", 78), "\n", sep = "") else cat("  ", strrep("-", 67), "\n", sep = "")
   if (!is.null(cl)) cat(if (labels) "" else "  ", "Std. dev. not adjusted for clustering\n", sep = "")
-  for (v in shown[nmiss > 0]) cat("  ", v, " statistics based on ", sum(!is.na(num(x[[v]]))), " nonmissing observations\n", sep = "")
+  for (v in shown[nmiss > 0]) cat("  ", v, " statistics based on ", sum(!is.na(col(v))), " nonmissing observations\n", sep = "")
   dimnames(mat) <- list(rn, c("mean", "sd", "min", "max"))
   invisible(list(stats = mat))
 }

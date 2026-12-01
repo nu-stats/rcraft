@@ -13,6 +13,7 @@ pub(super) const TOBIT_HELPER: &str = include_str!("censored/tobit.R");
 pub(super) const TRUNC_HELPER: &str = include_str!("censored/trunc.R");
 pub(super) const BIN_HELPER: &str = include_str!("censored/bin.R");
 pub(super) const HECKMAN_HELPER: &str = include_str!("censored/heckman.R");
+pub(super) const CXM_HELPER: &str = include_str!("censored/margins.R");
 
 /// What every command of the batch reads from its line.
 struct Line {
@@ -1042,14 +1043,14 @@ impl Session {
                 stop(out, &format!("option {o} not allowed (Stata: r(198))"));
                 return Ok(());
             }
-            // whole numbers only: Stata shows a fractional n or df rounded, which is not reproduced
+            // a fractional n or df is used as given and shown rounded, as Stata does
             let whole = |name: &str, min: usize| -> Result<Option<f64>, Untranslated> {
                 match opts.arg(name, min) {
                     None => Ok(None),
                     Some(a) => match a.trim().parse::<f64>() {
-                        Ok(v) if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 => Ok(Some(v)),
+                        Ok(v) if v.is_finite() && v.abs() < 1e15 => Ok(Some(v)),
                         _ => Err(no(format!(
-                            "estat ic with {name}({}) after {cmd}: whole numbers are translated",
+                            "estat ic with {name}({}) after {cmd}: a number is translated",
                             a.trim()
                         ))),
                     },
@@ -1092,11 +1093,42 @@ impl Session {
                 stop(out, "varlist not allowed (Stata: r(101))");
                 return Ok(());
             }
-            if let Some(o) = opts.other(&[("correlation", 4), ("covariance", 3), ("format", 1)]) {
+            if let Some(o) = opts.other(&[
+                ("correlation", 4),
+                ("covariance", 3),
+                ("format", 1),
+                ("equation", 2),
+                ("block", 5),
+                ("diag", 4),
+            ]) {
                 return Err(no(format!(
                     "estat vce after {cmd} with the option {o} is not translated yet"
                 )));
             }
+            if opts.has("correlation", 4) && opts.has("covariance", 3) {
+                stop(
+                    out,
+                    "options correlation and covariance are exclusive (Stata: r(198))",
+                );
+                return Ok(());
+            }
+            if opts.has("block", 5) && opts.has("diag", 4) {
+                stop(
+                    out,
+                    "only one of options block or diag is allowed (Stata: r(198))",
+                );
+                return Ok(());
+            }
+            let eqs = match opts.arg("equation", 2) {
+                None => String::new(),
+                Some(a) => {
+                    let names: Vec<String> = a.split_whitespace().map(r_text).collect();
+                    if names.is_empty() {
+                        return Err(no("estat vce, equation() with no equation names"));
+                    }
+                    format!(", equation = c({})", names.join(", "))
+                }
+            };
             let fmt = match opts.arg("format", 1) {
                 None => String::new(),
                 Some(f) => {
@@ -1115,8 +1147,10 @@ impl Session {
             emit(
                 out,
                 format!(
-                    "stata_cx_estat_vce(stata_e, correlation = {}{fmt})",
-                    super::stats::r_logical(opts.has("correlation", 4))
+                    "stata_cx_estat_vce(stata_e, correlation = {}{fmt}{eqs}, block = {}, diag_only = {})",
+                    super::stats::r_logical(opts.has("correlation", 4)),
+                    super::stats::r_logical(opts.has("block", 5)),
+                    super::stats::r_logical(opts.has("diag", 4))
                 ),
             );
         } else {
@@ -1129,11 +1163,6 @@ impl Session {
             if let Some(v) = vars.iter().find(|v| !is_name(v)) {
                 return Err(no(format!(
                     "estat summarize {v}: only variable names written out are translated"
-                )));
-            }
-            if !vars.is_empty() && opts.has("equation", 2) {
-                return Err(no(format!(
-                    "estat summarize with a varlist and equation after {cmd} is not translated yet"
                 )));
             }
             let d = self.data()?;
@@ -1305,6 +1334,170 @@ impl Session {
         ));
         self.kinds.insert(w.to_string(), Kind::Number);
         self.storage.insert(w.to_string(), st);
+        Ok(())
+    }
+}
+
+impl Session {
+    /// `margins [if] [in] [, predict() dydx() at() atmeans level()]` after the batch's models: the model's
+    /// prediction averaged over the estimation sample, delta-method errors from its own variance, in Stata's layout.
+    pub(super) fn censored_margins(
+        &mut self,
+        c: &Command,
+        opts: &Opts,
+        out: &mut Out,
+        cmd: &str,
+    ) -> Result<(), Untranslated> {
+        if let Some(o) = opts.other(&[
+            ("dydx", 4),
+            ("at", 2),
+            ("atmeans", 5),
+            ("predict", 7),
+            ("level", 3),
+        ]) {
+            return Err(no(format!(
+                "margins after {cmd} with the option {o} is not translated yet"
+            )));
+        }
+        if !c.parts.main.trim().is_empty() {
+            return Err(no(format!(
+                "margins {} after {cmd}: a marginlist is not translated yet",
+                c.parts.main.trim()
+            )));
+        }
+        if self.changed_since_fit {
+            return Err(no(format!(
+                "margins after a command that may have changed the rows since {cmd} is not translated yet"
+            )));
+        }
+        let binary = matches!(cmd, "cloglog" | "hetprobit");
+        let known: &[&str] = match cmd {
+            "truncreg" => &["xb"],
+            "cloglog" => &["xb", "pr"],
+            "hetprobit" => &["xb", "pr", "sigma"],
+            "heckman" => &["xb", "xbsel", "psel", "mills", "ycond", "yexp"],
+            _ => &["xb", "pr", "e", "ystar"],
+        };
+        let ptext = opts
+            .arg("predict", 7)
+            .map(|p| p.trim().to_string())
+            .unwrap_or_default();
+        let (stat, lim) = match ptext.split_once('(') {
+            Some((s, rest)) => (
+                s.trim().to_string(),
+                Some(rest.strip_suffix(')').unwrap_or(rest).to_string()),
+            ),
+            None => (ptext.clone(), None),
+        };
+        let stat = if stat.is_empty() {
+            if binary { "pr" } else { "xb" }.to_string()
+        } else {
+            stat
+        };
+        if !known.contains(&stat.as_str()) {
+            return Err(no(format!(
+                "margins, predict({ptext}) after {cmd} is not translated yet"
+            )));
+        }
+        let limits = if !binary && matches!(stat.as_str(), "pr" | "e" | "ystar") {
+            let Some(l) = lim else {
+                return Err(no(format!("predict({stat}) needs two limits, {stat}(a,b)")));
+            };
+            let Some((lo, hi)) = l.split_once(',') else {
+                return Err(no(format!("{stat}(a,b) needs two limits")));
+            };
+            let one = |t: &str| -> Result<String, Untranslated> {
+                let t = t.trim();
+                if t == "." {
+                    Ok("NULL".into())
+                } else if let Ok(v) = t.parse::<f64>() {
+                    Ok(r_number(v))
+                } else {
+                    Err(no(format!(
+                        "margins, {stat}() with the limit {t} is not translated (a number or .)"
+                    )))
+                }
+            };
+            format!(", a = {}, b = {}", one(lo)?, one(hi)?)
+        } else {
+            String::new()
+        };
+        let mut ats = Vec::new();
+        for o in c.options.iter().filter(|o| o.is("at", 2)) {
+            ats.push(super::margins::at_set(&o.arg())?);
+        }
+        let at = format!("list({})", ats.join(", "));
+        let dydx = match opts.arg("dydx", 4) {
+            None => "character()".to_string(),
+            Some(l) => {
+                let l = l.trim();
+                if l == "*" || l == "_all" {
+                    "\"*\"".to_string()
+                } else {
+                    let mut vs = Vec::new();
+                    for w in l.split_whitespace() {
+                        let v = w.strip_prefix("c.").unwrap_or(w);
+                        if !is_name(v) {
+                            return Err(no(format!(
+                                "margins, dydx({l}) after {cmd}: only variable names are translated"
+                            )));
+                        }
+                        vs.push(r_text(v));
+                    }
+                    if vs.is_empty() {
+                        return Err(no("dydx() needs a variable"));
+                    }
+                    format!("c({})", vs.join(", "))
+                }
+            }
+        };
+        let lvl = super::model::level(opts)?;
+        let base = self.data()?;
+        let sel = match self.condition(c, out)? {
+            Some(cond) => {
+                out.package("dplyr");
+                format!(
+                    "dplyr::pull(dplyr::mutate({base}, stata_sel = {cond}), stata_sel) %in% TRUE"
+                )
+            }
+            None => "TRUE".to_string(),
+        };
+        for h in [
+            "stata_cx",
+            "stata_tobit",
+            "stata_bin",
+            "stata_heckman",
+            "stata_cxm",
+            "stata_fmt",
+            "stata_tables",
+            "stata_returned",
+            "stata_coefs",
+            "stata_margins",
+        ] {
+            self.helpers.insert(h);
+        }
+        let wexp = format!(
+            "if (is.null(stata_e$wexp)) NULL else stata_cx_num({base}[[sub(\"^=\\\\s*\", \"\", stata_e$wexp)]])"
+        );
+        let call = format!(
+            "stata_cx_margins(stata_e, {base}, which(stata_esample & ({sel})), w = {w}, what = {}{limits}, dydx = {dydx}, at = {at}, atmeans = {}, level = {}, expr = stata_cx_mexpr(stata_e, {}, {}), show = {})",
+            r_text(&stat),
+            super::stats::r_logical(opts.has("atmeans", 5)),
+            r_number(lvl * 100.0),
+            r_text(&stat),
+            r_text(&ptext),
+            super::stats::r_logical(!self.quiet(c)),
+            w = wexp,
+        );
+        out.line(format!("{call} -> stata_m"));
+        out.line(format!(
+            "stata_r <- list(N = stata_m$nobs, level = {}, cmd = \"margins\", est_cmd = stata_e$cmd, est_cmdline = stata_e$cmdline, b = local({{ mb <- stata_m$full_b; matrix(mb, 1, dimnames = list(\"r1\", stata_margins_names(names(mb)))) }}), V = local({{ mv <- stata_m$full_V; dimnames(mv) <- list(stata_margins_names(rownames(mv)), stata_margins_names(colnames(mv))); mv }}), table = stata_cx_mtable(stata_m))",
+            r_number(super::returned::percent(lvl))
+        ));
+        self.r_new = Some((super::returned::R_MARGINS, "margins".into()));
+        out.line("rm(stata_m)");
+        out.caveat("averaged over the estimation sample, Stata's e(sample)");
+        out.caveat("delta-method standard errors from the model's own variance, as Stata's");
         Ok(())
     }
 }

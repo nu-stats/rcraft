@@ -1,1 +1,1 @@
-&["estat_censored", "hetprobit"]
+&["estat_censored", "hetprobit", "margins_censored"]

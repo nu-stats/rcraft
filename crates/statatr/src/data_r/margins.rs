@@ -453,6 +453,10 @@ impl Session {
         {
             return self.cm_margins(c, opts, out);
         }
+        // after tobit, intreg, truncreg, cloglog, hetprobit and heckman: their own margins
+        if let Some(cmd) = self.censored_active() {
+            return self.censored_margins(c, opts, out, cmd);
+        }
         // with weights the margins are weighted means, as Stata's; the means of
         // atmeans and at() statistics would need weighting too, not done yet
         if self.weighted_fit
@@ -924,7 +928,7 @@ pub(super) fn factor_base(expr: &str) -> Option<String> {
 }
 
 /// One `at()`: `x=1 w=(1 2 3) z=(0(0.5)2)` as R's `list("x" = 1, ...)`.
-fn at_set(text: &str) -> Result<String, Untranslated> {
+pub(super) fn at_set(text: &str) -> Result<String, Untranslated> {
     let mut parts = Vec::new();
     let mut rest = text.trim();
     // `(mean) x w`: a statistic of the estimation sample for the names after it

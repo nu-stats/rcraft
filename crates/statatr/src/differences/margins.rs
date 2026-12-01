@@ -19,6 +19,17 @@ Guide {
             "After clogit",
             "predict(pu0) (the default: invlogit(xb), the fixed effect taken as zero); \n                 vce(unconditional) from the rows' scores of the exact likelihood, clustered as \n                 the model was. ar. compares each level with the one before, r. with the first, \n                 term by term, with Stata's chi2 tests. mcomp(bonferroni) adjusts the printed \n                 p-values and intervals, not e(b) and e(V); post keeps the base levels in e(b) \n                 as zeros.",
         ),
+        p(
+            "After tobit, intreg, truncreg, cloglog, hetprobit and heckman",
+            "The model's predict(), recomputed with each coefficient moved for the delta method: the default \
+             (xb, or pr after cloglog and hetprobit), xb, pr(a,b), e(a,b), ystar(a,b), sigma, xbsel, psel, mills, \
+             ycond and yexp as the model has them; dydx() of a variable (a five-point difference) or the discrete \
+             change of a factor from its base (the base level a zero in r(table), r(b) and r(V)), an effect that \
+             cannot move the prediction omitted, at() with numbers and statistics (weighted with weights), \
+             atmeans, if, level(), weights, robust and clustered variances, t after tobit's default prediction and \
+             z otherwise, in Stata's layout and with its r(table), r(b) and r(V). Not yet: a marginlist, over(), \
+             post, vce(unconditional), eyex(), dyex(), eydx(), atmeans after a factor variable, heckman twostep.",
+        ),
         LAYOUT_R,
     ],
 }
