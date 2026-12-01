@@ -1,7 +1,7 @@
 * RCraft's Stata corpus (P2C.12bc, SPost13): made-up data; Stata 19's results are in spost13_marg.recorded
 * commands: mtable mchange mgen
-* (SPost13 from its authors' site: mtable with at(), atmeans and ci, mchange (+1, +SD, marginal changes and p values), mgen with at() and stub(), after logit, ologit, mlogit and poisson; their r() tables and the variables mgen makes; mchange's table prints values below 1e-4 as 0, as p-values that small differ in their last digits by how the derivative is taken)
-* tolerance: 1e-7
+* (SPost13 from its authors' site: mtable with at(), atmeans and ci, mchange (+1, +SD, marginal changes and p values), mgen with at() and stub(), after logit, ologit, mlogit and poisson; their r() tables and the variables mgen makes; mchange's table prints values below 1e-4 as 0, as p-values that small differ in their last digits by how the derivative is taken; the tolerance is 1e-6, as mchange p-values near 1e-3 move by about 2e-7 between platforms)
+* tolerance: 1e-6
 version 19
 set linesize 255
 clear

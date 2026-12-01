@@ -5,7 +5,7 @@ site), installed in Stata 19 with the user's OK on 2026-11-22; its program files
 StatCraft's probe 158 (statcraft@b7d392e) runs all five commands. Observed on made-up data
 after `logit`, `ologit`, `mlogit` and `poisson`; the corpus files `spost13_fit.do` (listcoef,
 fitstat, 41 results) and `spost13_marg.do` (mtable, mchange, mgen, 115 results) keep the checks
-to 1e-7. The arithmetic follows the public methods in the add-on's documentation and Long and
+to 1e-7 and 1e-6 (mchange p-values near 1e-3 move by about 2e-7 between platforms). The arithmetic follows the public methods in the add-on's documentation and Long and
 Freese's book.
 
 **Rule**
