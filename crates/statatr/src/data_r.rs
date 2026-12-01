@@ -758,6 +758,12 @@ const MODELS: &[&str] = &[
     "anova",
     "xtreg",
     "ivregress",
+    "tobit",
+    "intreg",
+    "truncreg",
+    "cloglog",
+    "hetprobit",
+    "heckman",
 ];
 
 /// Commands that leave the values of existing variables and the set of rows
@@ -1011,6 +1017,8 @@ const LEAVE_DATA_ALONE: &[&str] = &[
     "graph",
     "summarize",
     "preserve",
+    "_rcraft_program_begin",
+    "_rcraft_program_end",
     "tabulate",
     "correlate",
     "tab1",
@@ -1616,6 +1624,7 @@ fn helper_code(name: &str) -> &'static str {
         "stata_trunc" => censored::TRUNC_HELPER,
         "stata_bin" => censored::BIN_HELPER,
         "stata_heckman" => censored::HECKMAN_HELPER,
+        "stata_cxm" => censored::CXM_HELPER,
         "stata_frac" => frac::FRAC_HELPER,
         "stata_betareg" => betareg::BETAREG_HELPER,
         "stata_boxcox" => boxcox::BOXCOX_HELPER,

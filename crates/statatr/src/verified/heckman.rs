@@ -1,1 +1,1 @@
-&["estat_censored", "heckman"]
+&["estat_censored", "heckman", "margins_censored"]

@@ -598,13 +598,14 @@ stata_est_stats <- function(names = NULL, n = NULL, df = NULL, dot = FALSE) {
   rownames(S) <- names(es)
   g <- function(v) if (is.na(v)) "." else stata_fmt(v, "%9.0g", trim = TRUE)
   gn <- function(v) if (is.na(v)) "." else stata_fmt(v, "%20.0fc", trim = TRUE)
+  gd <- function(v) if (is.na(v)) "." else sprintf("%.0f", v)
   rule <- paste0(strrep("-", 77), "\n")
   cat("\nAkaike's information criterion and Bayesian information criterion\n\n", rule,
       "       Model |          N   ll(null)  ll(model)      df        AIC        BIC\n",
       "-------------+", strrep("-", 63), "\n", sep = "")
   for (i in seq_len(nrow(S))) {
     cat(sprintf("%12s |%11s%11s%11s%8s%11s%11s", stata_tab_abbrev(rownames(S)[i], 12), gn(S[i, 1]), g(S[i, 2]), g(S[i, 3]),
-                g(S[i, 4]), g(S[i, 5]), g(S[i, 6])), "\n", sep = "")
+                gd(S[i, 4]), g(S[i, 5]), g(S[i, 6])), "\n", sep = "")
   }
   cat(rule, if (is.null(n)) "Note: BIC uses N = number of observations. See [R] IC note.\n", sep = "")
   invisible(list(S = S))

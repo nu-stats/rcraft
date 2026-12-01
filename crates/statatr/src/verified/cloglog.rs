@@ -1,1 +1,1 @@
-&["cloglog", "estat_censored"]
+&["cloglog", "estat_censored", "margins_censored"]

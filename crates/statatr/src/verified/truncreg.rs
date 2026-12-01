@@ -1,1 +1,1 @@
-&["estat_censored", "truncreg"]
+&["estat_censored", "margins_censored", "truncreg"]
