@@ -55,6 +55,17 @@ const ML_CNS: Point = p(
      offset(), iweights, a regressor omitted for collinearity, or poisson with noconstant is not \
      translated yet.",
 );
+const ML_FROM: Point = p(
+    "from(), trace and showstep",
+    "logit, probit, poisson, nbreg and ologit take from(matrix [, copy skip]), trace and showstep \
+     as Stata 19 does: the path starts at the matrix (read by its names, or in the model's order \
+     with copy; parameters it leaves out start at 0, skip ignores names no parameter has), with \
+     Stata's errors (r(111), r(503), r(1400)); nbreg with from() fits in one block with a Wald \
+     test. trace prints each iteration's parameter vector and showstep its gradient length, step \
+     and steps forward, in Stata's blocks. Not translated: with noconstant, an offset or \
+     exposure, constraints(), weights for poisson and nbreg, factor variables or interactions, \
+     oprobit and mlogit, a halved step, showtolerance, gradient and hessian.",
+);
 const ML_SE: Point = p(
     "Standard errors",
     "From the observed information (the Hessian), as Stata's. R's summary() uses the \
