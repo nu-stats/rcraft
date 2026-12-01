@@ -1,1 +1,1 @@
-&["tstests"]
+&["tstests", "tstests_large"]
