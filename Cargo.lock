@@ -2530,6 +2530,7 @@ dependencies = [
 name = "rcraft-report"
 version = "0.0.1"
 dependencies = [
+ "flate2",
  "rcraft-core",
 ]
 

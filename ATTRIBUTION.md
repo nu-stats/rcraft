@@ -8,6 +8,11 @@ redistribution. Prefer art drawn in code over image files.
 
 | File | Author | Source | Licence |
 |---|---|---|---|
+| `assets/fonts/noto/NotoSans-Regular.ttf` | The Noto Project Authors | github.com/notofonts/latin-greek-cyrillic, unmodified | SIL Open Font License 1.1 (`assets/fonts/noto/OFL.txt`) |
+| `assets/fonts/noto/NotoSans-Bold.ttf` | The Noto Project Authors | github.com/notofonts/latin-greek-cyrillic, unmodified | SIL Open Font License 1.1 |
+| `assets/fonts/noto/NotoSans-Italic.ttf` | The Noto Project Authors | github.com/notofonts/latin-greek-cyrillic, unmodified | SIL Open Font License 1.1 |
+| `assets/fonts/noto/NotoSansMono-Regular.ttf` | The Noto Project Authors | github.com/notofonts/latin-greek-cyrillic, unmodified | SIL Open Font License 1.1 |
+| `assets/fonts/noto/OFL.txt` | The Noto Project Authors | the licence that comes with the fonts | SIL Open Font License 1.1 |
 
 ## Rust libraries for compressed data files
 
@@ -26,3 +31,11 @@ The bzip2 decoder (`crates/rdata/src/unpack/bunzip.rs`) is ported from Husky
 Explorer's own JavaScript one (MIT OR Apache-2.0, the same project family).
 The test files in `crates/rdata/fixtures/unpack/` come from Husky Explorer's
 tests, made from made-up text with xz 5.8.3, zstd 1.5.7 and bzip2 1.0.8.
+
+## Fonts in the PDFs RCraft writes
+
+The PDF writer (`crates/report/src/pdf.rs`, P2A.10) compiles in the four
+Noto files above and embeds each one it uses, whole and unchanged, in every PDF
+it writes, as the Open Font License allows (the fonts may be bundled and
+embedded in documents; they are not sold on their own). The licence text is
+`assets/fonts/noto/OFL.txt`. The owner said yes to the download on 2026-12-01.
