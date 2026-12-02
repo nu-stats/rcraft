@@ -13,6 +13,7 @@ layer = 3
 
 [dependencies]
 rcraft-core.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [lints]
 workspace = true

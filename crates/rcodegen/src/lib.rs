@@ -7,6 +7,7 @@ pub mod files;
 pub mod help;
 pub mod help_docs;
 pub mod import;
+pub mod package_manual;
 pub mod packages;
 pub mod rc;
 pub mod sources;

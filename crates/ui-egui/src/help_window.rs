@@ -11,10 +11,14 @@
 //! ranks the manual's pages and R's help pages together. With no R, a search
 //! answers from the manual alone.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui::{self, RichText, TextStyle};
+use rcraft_engine::manual_pdf::{self, Written};
 use rcraft_engine::{Engine, QueryId};
+use rcraft_rcodegen::package_manual;
+
 use rcraft_rcodegen::dialog_help::DialogHelp;
 use rcraft_rcodegen::help::{
     page_code, page_of, parse_page, parse_search, search_code, HelpCommand, Page, PageAnswer,
@@ -99,6 +103,32 @@ pub struct HelpWindow {
     /// Whether the package shown is on CRAN, when the package list says (it may
     /// not be loaded).
     on_cran: Option<bool>,
+    /// A package's reference manual to save as a PDF, waiting for R.
+    pdf_queued: Option<(String, PathBuf)>,
+    /// The package's help R is reading for a PDF.
+    pdf_pending: Option<(QueryId, String, PathBuf)>,
+    /// What became of the last PDF saved.
+    pdf_note: Option<String>,
+}
+
+/// A manual to save as a PDF (P2A.10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavePdf {
+    /// The RCraft manual: made at once, R is not asked.
+    Manual,
+    /// A package's reference manual, from R's help for each of its topics.
+    Package(String),
+}
+
+/// Writes a PDF and says what happened.
+fn write_pdf(path: &Path, made: Result<Written, String>) -> String {
+    match made {
+        Ok(w) => match std::fs::write(path, &w.bytes) {
+            Ok(()) => format!("Saved {} ({} pages).", path.display(), w.pages),
+            Err(e) => format!("Could not save {}: {e}", path.display()),
+        },
+        Err(e) => format!("Could not make the PDF: {e}"),
+    }
 }
 
 impl HelpWindow {
@@ -202,6 +232,90 @@ impl HelpWindow {
     /// True while a request waits for R or R is answering it.
     pub fn is_busy(&self) -> bool {
         self.queued.is_some() || self.pending.is_some()
+    }
+
+    /// Asks where to save a manual as a PDF, then saves it there.
+    fn save_pdf(&mut self, what: SavePdf) {
+        let name = match &what {
+            SavePdf::Manual => manual_pdf::file_name(None),
+            SavePdf::Package(p) => manual_pdf::file_name(Some(p)),
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Save as PDF")
+            .set_file_name(name)
+            .add_filter("PDF", &["pdf"])
+            .save_file()
+        else {
+            return;
+        };
+        self.save_pdf_to(what, path);
+    }
+
+    /// Saves a manual as a PDF at `path`: the RCraft manual at once, a
+    /// package's once R has given its help text.
+    pub fn save_pdf_to(&mut self, what: SavePdf, path: PathBuf) {
+        match what {
+            SavePdf::Manual => {
+                self.pdf_note = Some(write_pdf(&path, manual_pdf::rcraft_manual()));
+            }
+            SavePdf::Package(package) => {
+                self.pdf_note = Some(format!("Reading every help page of {package} from R…"));
+                self.pdf_queued = Some((package, path));
+            }
+        }
+    }
+
+    /// What became of the last PDF saved, if one was (tests).
+    #[cfg(test)]
+    pub fn pdf_note(&self) -> Option<&str> {
+        self.pdf_note.as_deref()
+    }
+
+    /// True while a package's manual waits for R.
+    pub fn pdf_busy(&self) -> bool {
+        self.pdf_queued.is_some() || self.pdf_pending.is_some()
+    }
+
+    /// Takes R's answer for a package's manual and saves the PDF.
+    fn apply_pdf_answer(&mut self, package: &str, path: &Path, ok: bool, text: &str) {
+        self.pdf_note = Some(if !ok {
+            format!("R could not read the help of {package}: {}", text.trim())
+        } else {
+            match package_manual::parse(text) {
+                Some(package_manual::Answer::Found(m)) => {
+                    write_pdf(path, manual_pdf::package_manual(&m))
+                }
+                Some(package_manual::Answer::NotInstalled) => {
+                    format!("The package \"{package}\" is not installed here.")
+                }
+                None => "R's answer could not be read.".to_string(),
+            }
+        });
+    }
+
+    /// Sends a waiting manual to R, and saves one whose answer has come.
+    fn service_pdf(&mut self, engine: Option<&mut Engine>) {
+        let Some(engine) = engine else {
+            if let Some((package, _)) = self.pdf_queued.take() {
+                self.pdf_note = Some(format!(
+                    "R is not running, so the help of {package} cannot be read."
+                ));
+            }
+            return;
+        };
+        if let Some((id, package, path)) = self.pdf_pending.clone() {
+            if let Some(r) = engine.query_result(id) {
+                let (ok, text) = (r.ok, r.text.clone());
+                self.pdf_pending = None;
+                self.apply_pdf_answer(&package, &path, ok, &text);
+            }
+        }
+        if self.pdf_pending.is_none() {
+            if let Some((package, path)) = self.pdf_queued.take() {
+                let id = engine.query(&package_manual::code(&package));
+                self.pdf_pending = Some((id, package, path));
+            }
+        }
     }
 
     fn current(&self) -> Option<&Content> {
@@ -317,6 +431,12 @@ impl HelpWindow {
         pal: &Palette,
         engine: Option<&mut Engine>,
     ) -> Option<HelpOut> {
+        let mut engine = engine;
+        // a manual being saved finishes even when the window is closed
+        self.service_pdf(engine.as_deref_mut());
+        if self.pdf_busy() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         if !self.open {
             return None;
         }
@@ -328,6 +448,7 @@ impl HelpWindow {
         let mut next: Option<HelpCommand> = None;
         let mut guide: Option<&'static Guide> = None;
         let mut page: Option<&'static str> = None;
+        let mut save: Option<SavePdf> = None;
         let mut open = self.open;
         egui::Window::new("Help")
             .open(&mut open)
@@ -346,9 +467,22 @@ impl HelpWindow {
                 if self.pending.is_some() || self.queued.is_some() {
                     ui.label(RichText::new("Asking R…").color(pal.dim));
                 }
-                self.body(ui, pal, ctx, &mut next, &mut guide, &mut page, &mut out);
+                if let Some(note) = &self.pdf_note {
+                    ui.horizontal_wrapped(|ui| {
+                        if self.pdf_busy() {
+                            ui.spinner();
+                        }
+                        ui.label(RichText::new(note).small().color(pal.dim));
+                    });
+                }
+                self.body(
+                    ui, pal, ctx, &mut next, &mut guide, &mut page, &mut out, &mut save,
+                );
             });
         self.open = open;
+        if let Some(what) = save {
+            self.save_pdf(what);
+        }
         if let Some(page) = guide {
             self.push(Content::Stata(page));
         }
@@ -410,7 +544,9 @@ impl HelpWindow {
         guide: &mut Option<&'static Guide>,
         manual_page: &mut Option<&'static str>,
         out: &mut Option<HelpOut>,
+        save: &mut Option<SavePdf>,
     ) {
+        let busy = self.pdf_busy();
         match self.current() {
             None => {
                 ui.add_space(8.0);
@@ -507,8 +643,10 @@ impl HelpWindow {
             Some(Content::Page(page)) => self.page(ui, pal, ctx, page, next, out),
             Some(Content::Dialog(page)) => self.dialog_page(ui, pal, ctx, page, next),
             Some(Content::Stata(page)) => stata_page(ui, pal, page, guide),
-            Some(Content::Manual(slug)) => manual_view(ui, pal, slug, next, manual_page),
-            Some(Content::Package(doc)) => self.package_page(ui, pal, ctx, doc, next),
+            Some(Content::Manual(slug)) => manual_view(ui, pal, slug, next, manual_page, save),
+            Some(Content::Package(doc)) => {
+                self.package_page(ui, pal, ctx, doc, next, save, busy);
+            }
             Some(Content::NoPackage(package)) => {
                 ui.label(
                     RichText::new(format!("The package \"{package}\" is not installed here."))
@@ -567,6 +705,7 @@ impl HelpWindow {
     }
 
     /// A package's page: its description, vignettes, NEWS and help index.
+    #[allow(clippy::too_many_arguments)]
     fn package_page(
         &self,
         ui: &mut egui::Ui,
@@ -574,12 +713,26 @@ impl HelpWindow {
         ctx: &egui::Context,
         doc: &PackageDoc,
         next: &mut Option<HelpCommand>,
+        save: &mut Option<SavePdf>,
+        busy: bool,
     ) {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(&doc.package).strong().size(17.0));
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Save as PDF"))
+                        .on_hover_text(
+                            "Saves every help page of this package as one PDF, with contents, \
+                             an index, and the RCraft dialogs that use each function. \
+                             RCraft lays it out from the help installed here; nothing is downloaded.",
+                        )
+                        .on_disabled_hover_text("A PDF is being made")
+                        .clicked()
+                    {
+                        *save = Some(SavePdf::Package(doc.package.clone()));
+                    }
                     if ui
                         .add_enabled(
                             !doc.vignettes.is_empty(),
@@ -983,6 +1136,7 @@ fn manual_view(
     slug: &str,
     next: &mut Option<HelpCommand>,
     page: &mut Option<&'static str>,
+    save: &mut Option<SavePdf>,
 ) {
     let Some(shown) = manual::page(slug) else {
         ui.label("That page is not in the manual.");
@@ -992,12 +1146,23 @@ fn manual_view(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            if top {
-                if ui.link("◀ Contents").clicked() {
+            ui.horizontal(|ui| {
+                if top && ui.link("◀ Contents").clicked() {
                     *page = Some(manual::CONTENTS);
                 }
-                ui.add_space(4.0);
-            }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button("Save as PDF")
+                        .on_hover_text(
+                            "Saves the whole manual as one PDF, with contents, an index and its pictures",
+                        )
+                        .clicked()
+                    {
+                        *save = Some(SavePdf::Manual);
+                    }
+                });
+            });
+            ui.add_space(4.0);
             for block in manual::parse(shown.text) {
                 match block {
                     Block::Heading(level, spans) => {
@@ -1560,5 +1725,47 @@ mod tests {
         w.apply_answer(&page_request("c"), true, "@@NONE\n");
         assert_eq!(w.shown.len(), 2, "going somewhere new drops the old future");
         assert_eq!(w.at, 1);
+    }
+
+    #[test]
+    fn the_manual_and_a_package_save_as_pdf() {
+        let dir = std::env::temp_dir().join(format!("rcraft-help-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = HelpWindow::default();
+        let manual = dir.join("manual.pdf");
+        w.save_pdf_to(SavePdf::Manual, manual.clone());
+        assert!(
+            w.pdf_note().unwrap().starts_with("Saved "),
+            "{:?}",
+            w.pdf_note()
+        );
+        assert!(std::fs::read(&manual).unwrap().starts_with(b"%PDF-"));
+        // a package's manual waits for R; with none, it says so
+        let pkg = dir.join("madeup.pdf");
+        w.save_pdf_to(SavePdf::Package("madeup".into()), pkg.clone());
+        assert!(w.pdf_busy());
+        w.service_pdf(None);
+        assert!(!w.pdf_busy());
+        assert!(w.pdf_note().unwrap().contains("R is not running"));
+        // R's answer becomes the PDF
+        let answer = "@@PACKAGE\tmadeup\n@@VERSION\t1.0\n@@PTITLE\tMade-up\n\
+                      @@R\tR version 4.4.3\n@@TOPIC\tfitit\n@@TITLE\tFit it\n\
+                      @@TEXT\n|Fit it\n|\n|Usage:\n|\n|     fitit(x)\n@@END\n@@DONE\n";
+        w.apply_pdf_answer("madeup", &pkg, true, answer);
+        assert!(
+            w.pdf_note().unwrap().starts_with("Saved "),
+            "{:?}",
+            w.pdf_note()
+        );
+        assert!(rcraft_report_check(&std::fs::read(&pkg).unwrap()));
+        w.apply_pdf_answer("madeup", &pkg, true, "@@NONE\n@@DONE\n");
+        assert!(w.pdf_note().unwrap().contains("not installed"));
+        w.apply_pdf_answer("madeup", &pkg, false, "boom");
+        assert!(w.pdf_note().unwrap().contains("boom"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn rcraft_report_check(bytes: &[u8]) -> bool {
+        bytes.starts_with(b"%PDF-") && bytes.windows(9).any(|w| w == b"FontFile2")
     }
 }

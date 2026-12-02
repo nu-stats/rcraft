@@ -15,7 +15,7 @@ mod headless;
 mod help_window;
 mod import_dialog;
 pub mod look;
-mod manual;
+pub(crate) use rcraft_engine::manual;
 mod package_window;
 mod packages;
 mod plugins_window;

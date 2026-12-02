@@ -2,6 +2,8 @@
 
 pub mod engine;
 pub mod history;
+pub mod manual;
+pub mod manual_pdf;
 pub mod package_index;
 pub mod results;
 pub mod sources;

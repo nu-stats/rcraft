@@ -18,3 +18,8 @@ Parts of the `rcraft-statatr` crate (`crates/statatr/src/lang` and
 `crates/statatr/src/values`) are copied from StatCraft, another project of the
 same authors, which is licensed under the same two licences. The files and
 the commit they come from are listed at the top of `crates/statatr/src/lib.rs`.
+
+The PDFs RCraft writes embed the Noto Sans and Noto Sans Mono fonts
+(Copyright 2022 The Noto Project Authors), licensed under the SIL Open Font
+License, Version 1.1; the files and the licence text are in
+`assets/fonts/noto/` and listed in `ATTRIBUTION.md`.

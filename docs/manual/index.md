@@ -17,3 +17,7 @@ RCraft is a window for R. You click through menus, and RCraft writes the R code,
 Type a word in the box at the top of this window and press Search: the pages of this manual and R's own help pages are listed together, best fit first. With no R running, the manual alone is searched. In the Command window, `help rcraft` opens this page.
 
 The manual works with no network. R's own help for a function is one click away from any page that names it, for example [lm](help:lm).
+
+## A PDF to print
+
+**Save as PDF**, at the top of every page of this manual, saves the whole manual as one PDF, with contents, an index and the pictures. A package's page in this window (for example `help(package = "stats")`) has the same button: it saves that package's reference manual, made from the help installed here, with the RCraft dialogs that use each function. RCraft lays out both itself; nothing is downloaded.

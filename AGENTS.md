@@ -204,5 +204,8 @@ where it gets cleaned up:
 
 Every file under `assets/` needs a row in `ATTRIBUTION.md`
 (`cargo xtask assets`). Prefer icons and art drawn in code. No fonts in the
-repo: use system fonts. Example datasets must be public domain, CC0 or
-openly licensed for redistribution, with the source and licence recorded.
+repo: the window uses system fonts. The one exception is `assets/fonts/noto/`
+(Noto Sans and Noto Sans Mono, OFL 1.1), which the PDF writer embeds so a PDF
+looks the same everywhere (P2A.10, the owner's yes of 2026-12-01). Example
+datasets must be public domain, CC0 or openly licensed for redistribution,
+with the source and licence recorded.
