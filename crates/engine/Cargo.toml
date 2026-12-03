@@ -21,8 +21,7 @@ rcraft-rpkg.workspace = true
 rcraft-rgraph.workspace = true
 rcraft-report.workspace = true
 rcraft-catalog.workspace = true
-
-[dev-dependencies]
+# the differences guide, for the Stata mode volume of the manual
 rcraft-statatr.workspace = true
 
 [lints]

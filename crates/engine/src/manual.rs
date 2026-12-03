@@ -79,9 +79,15 @@ pub const PAGES: &[Page] = &[
     },
 ];
 
+/// Every page: the guides' pages under `docs/manual/`, then the volumes and
+/// their entries made from the code ([`crate::manual_ref`]).
+pub fn all_pages() -> impl Iterator<Item = &'static Page> {
+    PAGES.iter().chain(crate::manual_ref::pages())
+}
+
 /// The page with this name.
 pub fn page(slug: &str) -> Option<&'static Page> {
-    PAGES.iter().find(|p| p.slug == slug)
+    all_pages().find(|p| p.slug == slug)
 }
 
 /// A picture the pages can show: its file under `docs/manual/images/`.
@@ -391,8 +397,7 @@ pub fn search(query: &str) -> Vec<Hit> {
         return Vec::new();
     }
     let phrase = words.join(" ");
-    let mut scored: Vec<(u8, usize, usize, &'static Page)> = PAGES
-        .iter()
+    let mut scored: Vec<(u8, usize, usize, &'static Page)> = all_pages()
         .enumerate()
         .filter_map(|(order, p)| {
             let title = p.title.to_lowercase();
