@@ -93,10 +93,17 @@ fn page_link(spans: &[Span]) -> Option<String> {
 /// entry gives only its title, so the index is not a list of "Options".
 fn page_items(page: &Page, guide: bool, body: &mut Vec<Item>) {
     let contents_page = page.slug == manual::CONTENTS;
-    for block in manual::parse(page.text) {
+    let blocks = manual::parse(page.text);
+    for (k, block) in blocks.iter().cloned().enumerate() {
         let mut terms: Vec<String> = Vec::new();
         let mut bold: Vec<String> = Vec::new();
         match block {
+            // on the contents page, a heading over a list of pages has nothing
+            // under it once the list is left out
+            Block::Heading(level, _)
+                if contents_page
+                    && level > 1
+                    && matches!(blocks.get(k + 1), Some(Block::Item(..))) => {}
             Block::Heading(level, spans) => {
                 let text = if level == 1 && contents_page {
                     "About this manual".to_string()

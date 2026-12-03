@@ -63,21 +63,36 @@ pub const VOLUMES: &[Volume] = &[
     Volume {
         code: "GS",
         title: "Getting Started",
-        about: "Finding R, the window's panes, a first data file and a first model.",
-        holds: Holds::Guide(&["getting-started"]),
+        about: "What RCraft needs and the first start, the window, a first session \
+                step by step, reading your own data, and where to find help.",
+        holds: Holds::Guide(&[
+            "getting-started",
+            "gs-first-session",
+            "gs-your-data",
+            "gs-help",
+        ]),
     },
     Volume {
         code: "U",
         title: "User's Guide",
-        about: "How RCraft works: the menus, the Data tab, the Command window, \
-                packages, projects and reports, and what each menu holds.",
+        about: "How RCraft works: the menus and dialogs, data and labels, the Data \
+                tab, the Command window, Stata mode and do-files, packages, \
+                projects and reports, preferences, plugins, what RCraft sends, \
+                troubleshooting, and what each menu holds.",
         holds: Holds::Guide(&[
             "index",
             "menus",
+            "u-dialogs",
+            "u-variables",
             "data-and-properties",
             "command-window",
+            "u-stata-mode",
             "packages",
             "projects-and-reporting",
+            "u-preferences",
+            "u-plugins",
+            "u-privacy",
+            "u-troubleshooting",
             "data-dialogs",
             "statistics-dialogs",
             "graphs-dialogs",

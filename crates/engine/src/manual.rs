@@ -38,6 +38,21 @@ pub const PAGES: &[Page] = &[
         text: include_str!("../../../docs/manual/getting-started.md"),
     },
     Page {
+        slug: "gs-first-session",
+        title: "A first session",
+        text: include_str!("../../../docs/manual/gs-first-session.md"),
+    },
+    Page {
+        slug: "gs-your-data",
+        title: "Your own data",
+        text: include_str!("../../../docs/manual/gs-your-data.md"),
+    },
+    Page {
+        slug: "gs-help",
+        title: "Getting help",
+        text: include_str!("../../../docs/manual/gs-help.md"),
+    },
+    Page {
         slug: "menus",
         title: "The menus",
         text: include_str!("../../../docs/manual/menus.md"),
@@ -76,6 +91,41 @@ pub const PAGES: &[Page] = &[
         slug: "projects-and-reporting",
         title: "Projects and reporting",
         text: include_str!("../../../docs/manual/projects-and-reporting.md"),
+    },
+    Page {
+        slug: "u-dialogs",
+        title: "How a dialog works",
+        text: include_str!("../../../docs/manual/u-dialogs.md"),
+    },
+    Page {
+        slug: "u-variables",
+        title: "Variables, types and labels",
+        text: include_str!("../../../docs/manual/u-variables.md"),
+    },
+    Page {
+        slug: "u-stata-mode",
+        title: "Stata mode and do-files",
+        text: include_str!("../../../docs/manual/u-stata-mode.md"),
+    },
+    Page {
+        slug: "u-preferences",
+        title: "Preferences",
+        text: include_str!("../../../docs/manual/u-preferences.md"),
+    },
+    Page {
+        slug: "u-plugins",
+        title: "Plugins",
+        text: include_str!("../../../docs/manual/u-plugins.md"),
+    },
+    Page {
+        slug: "u-privacy",
+        title: "What RCraft sends",
+        text: include_str!("../../../docs/manual/u-privacy.md"),
+    },
+    Page {
+        slug: "u-troubleshooting",
+        title: "Troubleshooting",
+        text: include_str!("../../../docs/manual/u-troubleshooting.md"),
     },
 ];
 
@@ -118,6 +168,10 @@ pub const PICTURES: &[Picture] = &[
     picture!("data-tab.png"),
     picture!("command-window.png"),
     picture!("packages-installed.png"),
+    picture!("import-dialog.png"),
+    picture!("help-dialog.png"),
+    picture!("stata-mode.png"),
+    picture!("dofile-window.png"),
 ];
 
 /// The picture a page names (`images/window.png` or `window.png`).

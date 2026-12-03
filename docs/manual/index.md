@@ -2,15 +2,30 @@
 
 RCraft is a window for R. You click through menus, and RCraft writes the R code, runs it in your own copy of R and shows what came back. The manual comes in volumes, as Stata's do: two guides to read through, then reference volumes with an entry for every dialog and for every Stata command Stata mode runs.
 
-- [Getting started](getting-started): finding R, the panes, your first data file and your first model.
+## Getting Started
+
+- [Getting started](getting-started): what RCraft needs, the first start, and the parts of the window.
+- [A first session](gs-first-session): example data, a summary, a plot, a model and a saved project, step by step.
+- [Your own data](gs-your-data): reading your files, labels from Stata and SPSS, and writing data back out.
+- [Getting help](gs-help): the Help window, each dialog's page, R's help and this manual.
+
+## User's Guide
+
 - [The menus](menus): what each menu holds.
+- [How a dialog works](u-dialogs): the parts of every dialog, its checks, and what happens after Run.
+- [Variables, types and labels](u-variables): R's types, variable and value labels, and missing values.
+- [The Data tab and Properties](data-and-properties): looking at the rows, the Variables and Objects tabs, and Properties.
+- [The Command window](command-window): typing commands, history, Tab completion and help.
+- [Stata mode and do-files](u-stata-mode): typing Stata, running a do-file, and where R and Stata differ.
+- [Packages](packages): finding, installing and updating R packages, and keeping a list for a project.
+- [Projects and reporting](projects-and-reporting): saving your work, the session's report and exporting a table.
+- [Preferences](u-preferences): the settings kept between runs.
+- [Plugins](u-plugins): a menu entry for any R function, from a short text file.
+- [What RCraft sends](u-privacy): when the network is used, and what stays on your computer.
+- [Troubleshooting](u-troubleshooting): when R is not found, a command hangs or a package will not install.
 - [The Data menu](data-dialogs): changing variables and rows, combining and reshaping data frames.
 - [The Statistics menu](statistics-dialogs): summaries, tests and models, and what to do with a fitted model.
 - [The Graphs menu](graphs-dialogs): the plots, and the Graph tab that shows them.
-- [The Data tab and Properties](data-and-properties): looking at the rows, the Variables and Objects tabs, and Properties.
-- [The Command window](command-window): typing commands, history, Tab completion, Stata mode and help.
-- [Packages](packages): finding, installing and updating R packages, and keeping a list for a project.
-- [Projects and reporting](projects-and-reporting): saving your work, the session's report and exporting a table.
 
 ## Reference volumes
 
