@@ -62,9 +62,6 @@ const COMMAND_PANE_MIN_HEIGHT: f32 = 96.0;
 /// a few lines) when the panels above and below it are dragged tall or the window is short.
 const SCRIPT_PANE_MIN_HEIGHT: f32 = 80.0;
 const RESULTS_MIN_HEIGHT: f32 = 120.0;
-/// The window must be this wide (points) for the tagline to show beside the menus and the R
-/// version; narrower, the tagline goes and every menu stays on the bar (SW20).
-const TAGLINE_MIN_WIDTH: f32 = 1100.0;
 /// What the left panel needs besides the variable list (the tabs, the two lists to pick from,
 /// the Properties rows and a little History), in points.
 const SIDE_PANEL_OTHER_HEIGHT: f32 = 330.0;
@@ -2336,10 +2333,6 @@ impl App {
                     .background_color(pal.accent),
             );
             ui.label(RichText::new("RCraft").strong());
-            // the tagline gives way when the window is too narrow for it and the menus
-            if ui.available_width() >= TAGLINE_MIN_WIDTH {
-                ui.label(RichText::new(crate::TAGLINE).color(pal.dim));
-            }
             ui.add_space(6.0);
             ui.menu_button("File", |ui| {
                 if ui.button("Use my file…").clicked() {
@@ -4660,7 +4653,7 @@ display sw7b * 10";
     }
 
     /// At 820 points wide the tagline pushed Reports, Packages, Session and Help off the
-    /// bar, and at 1024 the R version sat on top of Help: the tagline now gives way (SW20).
+    /// bar, and at 1024 the R version sat on top of Help: the tagline is no longer drawn (SW20).
     #[test]
     fn every_menu_stays_on_the_bar_in_a_narrow_window() {
         for width in [820.0, 1024.0, 1240.0] {
@@ -4694,10 +4687,10 @@ display sw7b * 10";
                 "at {width} points wide the Help menu ends at {}, leaving no room for the R version",
                 help.right()
             );
-            assert_eq!(
-                text(crate::TAGLINE).is_some(),
-                width >= TAGLINE_MIN_WIDTH,
-                "the tagline at {width} points wide"
+            assert!(
+                text("Menu-driven like Stata, accepts Stata syntax and files, but fully powered by R.")
+                    .is_none(),
+                "the tagline is never drawn, but it is at {width} points wide"
             );
         }
     }

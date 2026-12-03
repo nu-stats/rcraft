@@ -34,13 +34,8 @@ mod stata_mode;
 pub use headless::{run_headless, HeadlessOptions};
 pub use look::Accent;
 
-/// What RCraft is, shown beside its name.
-pub(crate) const TAGLINE: &str =
-    "Menu-driven like Stata, accepts Stata syntax and files, but fully powered by R.";
-
-/// The window title: the name, then the tagline.
-pub(crate) const WINDOW_TITLE: &str =
-    "RCraft: Menu-driven like Stata, accepts Stata syntax and files, but fully powered by R.";
+/// The window title: just the name.
+pub(crate) const WINDOW_TITLE: &str = "RCraft";
 
 fn run_with(renderer: eframe::Renderer) -> Result<(), String> {
     let options = eframe::NativeOptions {
