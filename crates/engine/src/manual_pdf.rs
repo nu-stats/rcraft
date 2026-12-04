@@ -121,17 +121,34 @@ fn page_items(page: &Page, guide: bool, body: &mut Vec<Item>) {
                     anchor: (level == 1).then(|| page.slug.to_string()),
                 }));
             }
-            Block::Paragraph(spans) => body.push(Item::Paragraph(Para {
-                link: page_link(&spans),
-                ..Para::new(runs_of(&spans, &mut bold))
-            })),
+            // a guide's words in bold are indexed on the page each is drawn on
+            Block::Paragraph(spans) => {
+                let runs = runs_of(&spans, &mut bold);
+                body.push(Item::Paragraph(Para {
+                    link: page_link(&spans),
+                    index: if guide {
+                        std::mem::take(&mut bold)
+                    } else {
+                        Vec::new()
+                    },
+                    ..Para::new(runs)
+                }));
+            }
             // the contents page's list of pages is the PDF's own contents
             Block::Item(_, _) if contents_page => {}
-            Block::Item(number, spans) => body.push(Item::Paragraph(Para {
-                bullet: Some(number.map_or("•".to_string(), |n| format!("{n}."))),
-                link: page_link(&spans),
-                ..Para::new(runs_of(&spans, &mut bold))
-            })),
+            Block::Item(number, spans) => {
+                let runs = runs_of(&spans, &mut bold);
+                body.push(Item::Paragraph(Para {
+                    bullet: Some(number.map_or("•".to_string(), |n| format!("{n}."))),
+                    link: page_link(&spans),
+                    index: if guide {
+                        std::mem::take(&mut bold)
+                    } else {
+                        Vec::new()
+                    },
+                    ..Para::new(runs)
+                }));
+            }
             Block::Code(text) => body.push(Item::Code(text)),
             Block::Picture { alt, name } => body.push(Item::Picture(Picture {
                 png: manual::picture(&name)
@@ -139,9 +156,6 @@ fn page_items(page: &Page, guide: bool, body: &mut Vec<Item>) {
                     .unwrap_or_default(),
                 caption: alt,
             })),
-        }
-        if guide {
-            terms.extend(bold);
         }
         body.extend(
             terms
@@ -162,6 +176,11 @@ fn volume_items(v: &Volume, body: &mut Vec<Item>) {
     };
     let guide = matches!(v.holds, Holds::Guide(_));
     body.push(Item::RunningHead(String::new(), String::new()));
+    // every term in the volume is listed in the index under its code: `[D]`
+    body.push(Item::IndexTag {
+        tag: v.code.to_string(),
+        anchor: Some(v.slug()),
+    });
     body.push(Item::Heading(Heading {
         level: 1,
         text: v.label(),
@@ -221,7 +240,8 @@ fn front_matter(title: &str, volumes: &[&Volume]) -> Vec<Item> {
             "For RCraft {RCRAFT_VERSION}"
         ))])),
     ];
-    // the volumes, a code and a title to a row, as a table without rules
+    // the volumes, a code and a title to a row, as a table without rules,
+    // each a link to the volume
     let mut list = Grid::new(volumes.len(), 2);
     list.grid = false;
     list.widths = vec![1.0, 6.0];
@@ -229,9 +249,11 @@ fn front_matter(title: &str, volumes: &[&Volume]) -> Vec<Item> {
         if let Some(c) = list.cell_mut(k, 0) {
             c.text = format!("[{}]", v.code);
             c.bold = true;
+            c.link = Some(v.slug());
         }
         if let Some(c) = list.cell_mut(k, 1) {
             c.text = v.title.to_string();
+            c.link = Some(v.slug());
         }
     }
     front.push(Item::Table(list));
