@@ -5,6 +5,7 @@
 use std::time::{Duration, Instant};
 
 use rcraft_engine::manual;
+use rcraft_engine::manual_index;
 use rcraft_engine::manual_pdf::{dialogs_for, file_name, package_manual, rcraft_manual};
 use rcraft_engine::manual_ref::VOLUMES;
 use rcraft_engine::Engine;
@@ -100,15 +101,56 @@ fn the_rcraft_manual_saves_as_pdf() {
     assert!(contents.lines().any(|l| l.starts_with("Getting started")
         && l.trim_end().ends_with(&getting_started.page.to_string())));
 
-    // the index has the bold names, each with a page
-    let terms: Vec<&str> = written.index.iter().map(|(t, _)| t.as_str()).collect();
+    // the index has the bold names, each with a page, and every term carries
+    // its volume's code, as Stata's combined index does
+    let terms: Vec<&str> = written.index.iter().map(|e| e.term.as_str()).collect();
     for t in ["Run", "Use my file", "Command window"] {
         assert!(terms.contains(&t), "{t} not in the index: {terms:?}");
     }
+    assert!(written.index.iter().all(|e| !e.pages.is_empty()
+        && e.pages
+            .iter()
+            .all(|&n| n >= first_body && n <= written.pages)));
     assert!(written
         .index
         .iter()
-        .all(|(_, p)| !p.is_empty() && p.iter().all(|&n| n >= first_body && n <= written.pages)));
+        .all(|e| VOLUMES.iter().any(|v| v.code == e.tag)));
+    let tags: std::collections::BTreeSet<&str> =
+        written.index.iter().map(|e| e.tag.as_str()).collect();
+    assert!(tags.len() == VOLUMES.len(), "{tags:?}");
+    // each index entry's page holds the term: its last word, as a term that
+    // breaks across pages is indexed where it ends
+    for e in &written.index {
+        // (a sign the font has no glyph for, as ▶, is not read back)
+        let last = e
+            .term
+            .split_whitespace()
+            .rfind(|w| w.chars().any(char::is_alphanumeric))
+            .unwrap_or_default()
+            .trim_matches(|c: char| !c.is_alphanumeric());
+        assert!(
+            e.pages.iter().any(|&n| pdf.text[n - 1].contains(last)),
+            "{} [{}] is on none of {:?}",
+            e.term,
+            e.tag,
+            e.pages
+        );
+    }
+    // the Help window's index has the same terms, each in the same volume
+    let in_pdf: std::collections::BTreeSet<(String, String)> = written
+        .index
+        .iter()
+        .filter(|e| !e.term.contains(['[', ']']))
+        .map(|e| (e.term.clone(), e.tag.clone()))
+        .collect();
+    let in_help: std::collections::BTreeSet<(String, String)> = manual_index::entries()
+        .iter()
+        .map(|e| (e.term.clone(), e.volume.to_string()))
+        .collect();
+    assert_eq!(
+        in_pdf.symmetric_difference(&in_help).collect::<Vec<_>>(),
+        Vec::<&(String, String)>::new()
+    );
     // the pictures are in it, and bookmarks for each page
     assert_eq!(
         bytes
@@ -198,7 +240,7 @@ fn a_package_manual_comes_from_r_help() {
     assert!(pdf.fonts.iter().all(|f| f.embedded));
     assert!(pdf.text[0].contains(&m.r_version) && pdf.text[0].contains("RCraft "));
     assert!(written.contents.iter().any(|c| c.text == "bs"));
-    assert!(written.index.iter().any(|(t, _)| t == "bs"));
+    assert!(written.index.iter().any(|e| e.term == "bs"));
     // a name that is no installed package is said so, and never sent as code
     assert_eq!(
         parse(&ask(&mut e, &code("noSuchPackageHere"))),

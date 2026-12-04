@@ -114,6 +114,9 @@ pub struct Para {
     /// The anchor of a heading ([`Heading::anchor`]) a click on the paragraph
     /// goes to; one that names no heading is no link.
     pub link: Option<String>,
+    /// Words of the paragraph for the index, each on the page the line that
+    /// ends it is drawn on.
+    pub index: Vec<String>,
 }
 
 impl Para {
@@ -138,6 +141,10 @@ pub struct GridCell {
     pub bottom: bool,
     pub left: bool,
     pub right: bool,
+    /// The anchor of a heading ([`Heading::anchor`]) a click on the cell goes
+    /// to; its text is then in the colour of a link. One that names no
+    /// heading is no link.
+    pub link: Option<String>,
 }
 
 /// A table: its rows of cells, and whether every cell is ruled round
@@ -206,6 +213,13 @@ pub enum Item {
     Picture(Picture),
     /// A word for the index, on the page where it falls.
     IndexTerm(String),
+    /// The tag the index terms after it carry, shown after each in brackets
+    /// (a volume's code, `D` for `[D]`), and the heading anchor a click on
+    /// the tag goes to; an empty tag ends it.
+    IndexTag {
+        tag: String,
+        anchor: Option<String>,
+    },
     PageBreak,
     /// The running head, left and right, at the top of every numbered page
     /// from the next page on (and of this one, when nothing is drawn on it
@@ -234,14 +248,24 @@ pub struct Entry {
     pub page: usize,
 }
 
+/// A line of the index: a term, its tag, and the pages it is on (from 1),
+/// each a link to its page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexEntry {
+    pub term: String,
+    /// The tag the term was under ([`Item::IndexTag`]), empty for none.
+    pub tag: String,
+    pub pages: Vec<usize>,
+}
+
 /// A written PDF and what is in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub bytes: Vec<u8>,
     pub pages: usize,
     pub contents: Vec<Entry>,
-    /// Each index term and the pages it is on (from 1).
-    pub index: Vec<(String, Vec<usize>)>,
+    /// The index, in its order.
+    pub index: Vec<IndexEntry>,
 }
 
 // ---------------------------------------------------------------- layout
@@ -261,6 +285,8 @@ const CONTENTS_TITLE: f64 = 40.0;
 const MAX_PAGES: usize = 20_000;
 /// Most pages listed after one index term.
 const MAX_TERM_PAGES: usize = 12;
+/// The colour of a link's text (a dark blue), as PDF's red, green and blue.
+const LINK_RGB: &str = "0.05 0.30 0.70";
 
 #[derive(Default)]
 struct PageOut {
@@ -296,7 +322,12 @@ struct Layout {
     images: Vec<Image>,
     /// Contents entries, with the height on their page.
     entries: Vec<(Entry, f64)>,
-    terms: Vec<(String, usize)>,
+    /// Each index term, its tag and its page (from 1).
+    terms: Vec<(String, String, usize)>,
+    /// The tag index terms get now.
+    tag: String,
+    /// The heading anchor each tag links to in the index.
+    tag_anchors: BTreeMap<String, String>,
     /// The running head new pages get.
     head: Option<(String, String)>,
     /// Each heading's anchor: its page and height.
@@ -332,6 +363,8 @@ impl Layout {
             images: Vec::new(),
             entries: Vec::new(),
             terms: Vec::new(),
+            tag: String::new(),
+            tag_anchors: BTreeMap::new(),
             head: None,
             anchors: BTreeMap::new(),
             pending: Vec::new(),
@@ -436,6 +469,17 @@ impl Layout {
 
     fn text(&mut self, x: f64, y: f64, size: f64, face: Face, text: &str) {
         self.text_in(x, y, size, face, text, false);
+    }
+
+    /// Text in the colour of a link, so it is seen to be one.
+    fn link_text(&mut self, x: f64, y: f64, size: f64, face: Face, text: &str) {
+        let op = self.text_op(x, y, size, face, text, false);
+        if !op.is_empty() {
+            let op = op
+                .replacen(" Td <", &format!(" Td {LINK_RGB} rg <"), 1)
+                .replacen("> Tj ET", "> Tj 0 g ET", 1);
+            self.push(&op);
+        }
     }
 
     fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64) {
@@ -559,9 +603,30 @@ fn lay_paragraph(l: &mut Layout, p: &Para) {
     let indent = if p.bullet.is_some() { 16.0 } else { 0.0 };
     let width = WIDTH - indent;
     let lines = wrap(l, &p.runs, size, width);
+    // the words for the index not yet found in what is drawn, and what is
+    // drawn so far, its spaces made single
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut wanted: Vec<(String, String)> = p
+        .index
+        .iter()
+        .map(|t| (t.trim().to_string(), words(t)))
+        .filter(|(t, _)| !t.is_empty())
+        .collect();
+    let mut drawn = String::new();
     for (k, line) in lines.iter().enumerate() {
         l.room(lead);
         l.y -= lead;
+        let text: String = line.iter().map(|(t, _, _)| t.as_str()).collect();
+        drawn = words(&format!("{drawn} {text}"));
+        let page = l.page() + 1;
+        let tag = l.tag.clone();
+        wanted.retain(|(term, w)| {
+            let found = drawn.contains(w.as_str());
+            if found {
+                l.terms.push((term.clone(), tag.clone(), page));
+            }
+            !found
+        });
         let total: f64 = line.iter().map(|(t, f, _)| l.width(*f, size, t)).sum();
         let mut x = MARGIN
             + indent
@@ -589,6 +654,12 @@ fn lay_paragraph(l: &mut Layout, p: &Para) {
             }
             x += w;
         }
+    }
+    // a word not drawn as it was given is on the page the paragraph ends on
+    let page = l.page() + 1;
+    for (term, _) in wanted {
+        let tag = l.tag.clone();
+        l.terms.push((term, tag, page));
     }
     l.y -= size * if p.bullet.is_some() { 0.25 } else { 0.55 };
 }
@@ -719,7 +790,19 @@ fn lay_table(l: &mut Layout, g: &Grid) {
                 Some(HAlign::Center) => x + (w - tw) / 2.0,
                 _ => x + 4.0,
             };
-            l.text(tx, bottom + h * 0.32, CELL_SIZE, face, &text);
+            let ty = bottom + h * 0.32;
+            match &c.link {
+                Some(anchor) => {
+                    l.link_text(tx, ty, CELL_SIZE, face, &text);
+                    let page = l.page();
+                    l.pending.push((
+                        page,
+                        [tx, ty - 3.0, tx + tw, ty + CELL_SIZE],
+                        anchor.clone(),
+                    ));
+                }
+                None => l.text(tx, ty, CELL_SIZE, face, &text),
+            }
             let (t, b, lf, r) = if g.grid {
                 (true, true, true, true)
             } else {
@@ -845,7 +928,16 @@ fn lay(l: &mut Layout, item: &Item) {
         Item::IndexTerm(t) => {
             let term = t.trim();
             if !term.is_empty() {
-                l.terms.push((term.to_string(), l.page() + 1));
+                let tag = l.tag.clone();
+                l.terms.push((term.to_string(), tag, l.page() + 1));
+            }
+        }
+        Item::IndexTag { tag, anchor } => {
+            l.tag = tag.trim().to_string();
+            if let Some(a) = anchor {
+                if !l.tag.is_empty() {
+                    l.tag_anchors.insert(l.tag.clone(), a.clone());
+                }
             }
         }
         Item::PageBreak => l.break_page(),
@@ -958,7 +1050,8 @@ fn draw_contents(l: &mut Layout, first: usize, count: usize) {
             let x = MARGIN + indent;
             let text = l.fit(face, size, &e.text, WIDTH - indent - nw - 24.0);
             let tw = l.width(face, size, &text);
-            l.text(x, l.y, size, face, &text);
+            // the whole line is a link: its words in the colour of one
+            l.link_text(x, l.y, size, face, &text);
             // dot leaders between the words and the number
             let dot = l.width(Face::Regular, size, ". ").max(1.0);
             let from = x + tw + 6.0;
@@ -969,7 +1062,7 @@ fn draw_contents(l: &mut Layout, first: usize, count: usize) {
                 let start = to - n as f64 * dot;
                 l.text_in(start, l.y, size, Face::Regular, &dots, true);
             }
-            l.text(MARGIN + WIDTH - nw, l.y, size, Face::Regular, &number);
+            l.link_text(MARGIN + WIDTH - nw, l.y, size, Face::Regular, &number);
             links.push(Link {
                 rect: [x, l.y - 3.0, MARGIN + WIDTH, l.y + size],
                 page: e.page.saturating_sub(1),
@@ -986,18 +1079,26 @@ fn draw_contents(l: &mut Layout, first: usize, count: usize) {
     }
 }
 
-/// The index's terms, each with its pages, sorted as an index is.
-fn index_terms(terms: &[(String, usize)]) -> Vec<(String, Vec<usize>)> {
-    let mut by_key: BTreeMap<(String, String), BTreeSet<usize>> = BTreeMap::new();
-    for (t, page) in terms {
+/// The index's terms, each with its tag and pages, sorted as an index is:
+/// by the term, then the tag.
+fn index_terms(terms: &[(String, String, usize)]) -> Vec<IndexEntry> {
+    let mut by_key: BTreeMap<(String, String, String), BTreeSet<usize>> = BTreeMap::new();
+    for (t, tag, page) in terms {
         let key = t
             .trim_start_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase();
-        by_key.entry((key, t.clone())).or_default().insert(*page);
+        by_key
+            .entry((key, t.clone(), tag.clone()))
+            .or_default()
+            .insert(*page);
     }
     by_key
         .into_iter()
-        .map(|((_, t), pages)| (t, pages.into_iter().collect()))
+        .map(|((_, term, tag), pages)| IndexEntry {
+            term,
+            tag,
+            pages: pages.into_iter().collect(),
+        })
         .collect()
 }
 
@@ -1010,32 +1111,39 @@ fn index_letter(term: &str) -> String {
     }
 }
 
-fn draw_index(l: &mut Layout, terms: &[(String, Vec<usize>)]) {
+/// Draws the index in two columns, a letter over each group: each term with
+/// its tag in brackets, then its pages, each page number a link to its page.
+fn draw_index(l: &mut Layout, terms: &[IndexEntry]) {
     let size = 9.0;
     let lead = size * 1.35;
     let gap = 18.0;
     let col_w = (WIDTH - gap) / 2.0;
+    let hang = 10.0;
     let top = TOP - 34.0;
     l.y -= 22.0;
     l.text(MARGIN, l.y, 18.0, Face::Bold, "Index");
     l.y = top;
     let mut col = 0usize;
     let mut letter = String::new();
-    let next_line = |l: &mut Layout, col: &mut usize| {
+    // where a column starts: under the title on the first page, at the top
+    // of the others
+    let mut col_top = top;
+    let mut next_line = |l: &mut Layout, col: &mut usize| {
         if l.y - lead < BOTTOM {
             if *col == 0 {
                 *col = 1;
-                l.y = top;
+                l.y = col_top;
             } else {
                 *col = 0;
                 l.break_page();
+                col_top = TOP;
                 l.y = TOP;
             }
         }
         l.y -= lead;
     };
-    for (term, pages) in terms {
-        let first = index_letter(term);
+    for e in terms {
+        let first = index_letter(&e.term);
         if first != letter {
             if !letter.is_empty() {
                 l.y -= lead * 0.5;
@@ -1045,25 +1153,83 @@ fn draw_index(l: &mut Layout, terms: &[(String, Vec<usize>)]) {
             l.text(x, l.y, size + 1.0, Face::Bold, &first);
             letter = first;
         }
-        let mut shown: Vec<String> = pages
+        // the term and its tag, wrapped
+        let mut runs = vec![Run::plain(e.term.clone())];
+        if !e.tag.is_empty() {
+            runs.push(Run::plain(" "));
+            runs.push(Run::bold(format!("[{}]", e.tag)));
+        }
+        // the term is a link to its first page, the tag (in bold) to its
+        // volume, so both are in the colour of a link
+        let first_page = e.pages.first().copied();
+        let tag_anchor = l.tag_anchors.get(&e.tag).cloned();
+        let mut x = MARGIN;
+        for (k, line) in wrap(l, &runs, size, col_w - hang).iter().enumerate() {
+            next_line(l, &mut col);
+            x = MARGIN + col as f64 * (col_w + gap) + if k == 0 { 0.0 } else { hang };
+            for (t, f, _) in line {
+                let w = l.width(*f, size, t);
+                let rect = [x - 1.0, l.y - 2.5, x + w + 1.0, l.y + size];
+                let page = l.page();
+                match (*f, &tag_anchor, first_page) {
+                    (Face::Bold, Some(anchor), _) => {
+                        l.link_text(x, l.y, size, *f, t);
+                        l.pending.push((page, rect, anchor.clone()));
+                    }
+                    (Face::Bold, None, _) => l.text(x, l.y, size, *f, t),
+                    (_, _, Some(n)) if !t.trim().is_empty() => {
+                        l.link_text(x, l.y, size, *f, t);
+                        if let Some(p) = l.pages.get_mut(page) {
+                            p.links.push(Link {
+                                rect,
+                                page: n.saturating_sub(1),
+                                y: PAGE_H,
+                            });
+                        }
+                    }
+                    _ => l.text(x, l.y, size, *f, t),
+                }
+                x += w;
+            }
+        }
+        // then its pages, on the same line while they fit, each a link
+        let mut shown: Vec<Option<usize>> = e
+            .pages
             .iter()
             .take(MAX_TERM_PAGES)
-            .map(usize::to_string)
+            .map(|&n| Some(n))
             .collect();
-        if pages.len() > MAX_TERM_PAGES {
-            shown.push("…".into());
+        if e.pages.len() > MAX_TERM_PAGES {
+            shown.push(None);
         }
-        let runs = [
-            Run::plain(format!("{term}, ")),
-            Run::plain(shown.join(", ")),
-        ];
-        for (k, line) in wrap(l, &runs, size, col_w - 10.0).iter().enumerate() {
-            next_line(l, &mut col);
-            let mut x = MARGIN + col as f64 * (col_w + gap) + if k == 0 { 0.0 } else { 10.0 };
-            for (t, f, _) in line {
-                l.text(x, l.y, size, *f, t);
-                x += l.width(*f, size, t);
+        let sep = l.width(Face::Regular, size, ", ");
+        for n in shown {
+            let text = n.map_or_else(|| "…".to_string(), |n| n.to_string());
+            let w = l.width(Face::Regular, size, &text);
+            let right = MARGIN + col as f64 * (col_w + gap) + col_w;
+            if x + sep + w > right {
+                next_line(l, &mut col);
+                x = MARGIN + col as f64 * (col_w + gap) + hang;
+            } else {
+                l.text(x, l.y, size, Face::Regular, ",");
+                x += sep;
             }
+            if n.is_some() {
+                l.link_text(x, l.y, size, Face::Regular, &text);
+            } else {
+                l.text(x, l.y, size, Face::Regular, &text);
+            }
+            if let Some(n) = n {
+                let page = l.page();
+                if let Some(p) = l.pages.get_mut(page) {
+                    p.links.push(Link {
+                        rect: [x - 1.0, l.y - 2.5, x + w + 1.0, l.y + size],
+                        page: n.saturating_sub(1),
+                        y: PAGE_H,
+                    });
+                }
+            }
+            x += w;
         }
     }
 }
@@ -1445,10 +1611,11 @@ pub fn write(doc: &Document) -> Result<Written, String> {
         lay(&mut l, item);
     }
     let has_terms = doc.index
-        && doc
-            .body
-            .iter()
-            .any(|i| matches!(i, Item::IndexTerm(t) if !t.trim().is_empty()));
+        && doc.body.iter().any(|i| match i {
+            Item::IndexTerm(t) => !t.trim().is_empty(),
+            Item::Paragraph(p) => p.index.iter().any(|t| !t.trim().is_empty()),
+            _ => false,
+        });
     let contents_kept = if doc.contents {
         let entries = doc
             .body
@@ -1857,15 +2024,16 @@ mod tests {
             assert!(page.contains(words), "{words} not in {page}");
         }
         // the index: every alias, sorted, with its page
-        let terms: Vec<&str> = written.index.iter().map(|(t, _)| t.as_str()).collect();
+        let terms: Vec<&str> = written.index.iter().map(|e| e.term.as_str()).collect();
         let at = |t: &str| terms.iter().position(|x| *x == t).unwrap();
+        assert!(written.index.iter().all(|e| e.tag.is_empty()));
         assert!(
             at("fitit") < at("helper")
                 && at("helper") < at("more00")
                 && at("more59") < at("print.fitit")
         );
         assert!(at("summary.fitit") < at("zeta_helper"));
-        assert_eq!(written.index[at("print.fitit")].1, vec![4]);
+        assert_eq!(written.index[at("print.fitit")].pages, vec![4]);
         let index_page = pdf
             .text
             .iter()
@@ -1900,16 +2068,44 @@ mod tests {
         };
         let doc = Document {
             title: "Heads".into(),
-            front: vec![Item::Paragraph(Para::new(vec![Run::plain("Title page")]))],
+            front: vec![
+                Item::Paragraph(Para::new(vec![Run::plain("Title page")])),
+                Item::Table({
+                    let mut g = Grid::new(1, 2);
+                    g.grid = false;
+                    if let Some(c) = g.cell_mut(0, 0) {
+                        c.text = "[V2]".into();
+                        c.link = Some("second".into());
+                    }
+                    if let Some(c) = g.cell_mut(0, 1) {
+                        c.text = "Not a link".into();
+                    }
+                    g
+                }),
+            ],
             body: vec![
                 Item::RunningHead("Volume one".into(), "First".into()),
+                Item::IndexTag {
+                    tag: "V1".into(),
+                    anchor: Some("first".into()),
+                },
                 heading("First", "first"),
                 link("See Second", "second"),
                 link("See nothing", "nothing"),
                 Item::IndexTerm("first".into()),
                 Item::RunningHead("Volume one".into(), "Second".into()),
+                Item::IndexTag {
+                    tag: "V2".into(),
+                    anchor: None,
+                },
                 heading("Second", "second"),
                 link("Back to First", "first"),
+                Item::IndexTerm("first".into()),
+                Item::IndexTag {
+                    tag: String::new(),
+                    anchor: None,
+                },
+                Item::IndexTerm("second".into()),
             ],
             contents: true,
             index: true,
@@ -1923,13 +2119,36 @@ mod tests {
         assert!(has(2, "Volume one") && has(2, "First"));
         assert!(has(3, "Volume one") && has(3, "Second"));
         assert!(!has(4, "Volume one"), "the index has no running head");
-        // two contents lines + Index, and the two links that name a heading
+        // a term under two tags is two lines of the index, each with its
+        // tag; a term with no tag has none
+        let index: Vec<(&str, &str, &[usize])> = written
+            .index
+            .iter()
+            .map(|e| (e.term.as_str(), e.tag.as_str(), e.pages.as_slice()))
+            .collect();
+        assert_eq!(
+            index,
+            vec![
+                ("first", "V1", &[3][..]),
+                ("first", "V2", &[4][..]),
+                ("second", "", &[4][..])
+            ]
+        );
+        assert!(
+            has(4, "first [V1], 3") && has(4, "first [V2], 4"),
+            "{}",
+            pdf.text[4]
+        );
+        assert!(has(4, "second, 4") && !has(4, "second ["));
+        // the title page's one linked cell; two contents lines + Index; the
+        // two links that name a heading; and in the index each term (to its
+        // first page), each page number, and the one tag with an anchor
         let links = written
             .bytes
             .windows(13)
             .filter(|w| w == b"/Subtype /Lin")
             .count();
-        assert_eq!(links, 3 + 2);
+        assert_eq!(links, 1 + 3 + 2 + (3 + 3 + 1));
     }
 
     #[test]

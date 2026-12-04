@@ -130,9 +130,13 @@ pub const PAGES: &[Page] = &[
 ];
 
 /// Every page: the guides' pages under `docs/manual/`, then the volumes and
-/// their entries made from the code ([`crate::manual_ref`]).
+/// their entries made from the code ([`crate::manual_ref`]), then the index's
+/// two pages ([`crate::manual_index`]).
 pub fn all_pages() -> impl Iterator<Item = &'static Page> {
-    PAGES.iter().chain(crate::manual_ref::pages())
+    PAGES
+        .iter()
+        .chain(crate::manual_ref::pages())
+        .chain(crate::manual_index::pages())
 }
 
 /// The page with this name.
@@ -455,7 +459,12 @@ pub fn search(query: &str) -> Vec<Hit> {
         .enumerate()
         .filter_map(|(order, p)| {
             let title = p.title.to_lowercase();
-            let body = p.text.to_lowercase();
+            // the index names every term: it is found by its title alone
+            let body = if crate::manual_index::is_index(p.slug) {
+                String::new()
+            } else {
+                p.text.to_lowercase()
+            };
             let headings: Vec<&str> = body
                 .lines()
                 .filter(|l| l.trim_start().starts_with('#'))

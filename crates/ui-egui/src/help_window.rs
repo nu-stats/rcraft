@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui::{self, RichText, TextStyle};
+use rcraft_engine::manual_index;
 use rcraft_engine::manual_pdf::{self, Written};
 use rcraft_engine::manual_ref::{self, Holds};
 use rcraft_engine::{Engine, QueryId};
@@ -1157,6 +1158,19 @@ fn manual_view(
             ui.horizontal(|ui| {
                 if top && ui.link("◀ Contents").clicked() {
                     *page = Some(manual::CONTENTS);
+                }
+                // the index, from every page but its own
+                if !manual_index::is_index(slug) {
+                    if top {
+                        ui.label("·");
+                    }
+                    if ui
+                        .link("Index")
+                        .on_hover_text("Every term in the manual, by volume and from A to Z, each a link")
+                        .clicked()
+                    {
+                        *page = Some(manual_index::BY_VOLUME);
+                    }
                 }
                 // an entry goes back to its volume's own page
                 if let Some(v) = volume.filter(|v| !matches!(v.holds, Holds::Guide(_))) {

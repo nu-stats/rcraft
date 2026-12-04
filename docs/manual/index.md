@@ -41,6 +41,8 @@ Each entry gives a dialog's menu, what it does, its options, the R it writes and
 
 ## Finding things
 
+The index lists every term in the manual, each a link to its page: the [Index by volume](manual-index) has each volume's terms from A to Z under its code, and the [Index A to Z](manual-index-az) has them all from A to Z, each with its volume's code after it, as `[D]` for Data.
+
 Type a word in the box at the top of this window and press Search: the pages of this manual, its entries and R's own help pages are listed together, best fit first. With no R running, the manual alone is searched. In the Command window, `help rcraft` opens this page.
 
 The manual works with no network. R's own help for a function is one click away from any page that names it, for example [lm](help:lm).

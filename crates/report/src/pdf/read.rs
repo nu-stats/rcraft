@@ -279,7 +279,9 @@ impl<'a> Pdf<'a> {
                 .collect();
             match lines.last_mut() {
                 Some(line) if (y - last_y).abs() < 0.5 => {
-                    if !line.ends_with(' ') && !piece.starts_with(' ') {
+                    // pieces drawn apart are words apart, but for
+                    // punctuation drawn after a word (the index's commas)
+                    if !line.ends_with(' ') && !piece.starts_with([' ', ',', '.', ';', ':', ')']) {
                         line.push(' ');
                     }
                     line.push_str(&piece);
