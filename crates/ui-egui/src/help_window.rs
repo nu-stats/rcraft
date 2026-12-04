@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, RichText, TextStyle};
 use rcraft_engine::manual_pdf::{self, Written};
+use rcraft_engine::manual_ref::{self, Holds};
 use rcraft_engine::{Engine, QueryId};
 use rcraft_rcodegen::package_manual;
 
@@ -116,6 +117,8 @@ pub struct HelpWindow {
 pub enum SavePdf {
     /// The RCraft manual: made at once, R is not asked.
     Manual,
+    /// One volume of the RCraft manual, by its code (`D`): made at once too.
+    Volume(&'static str),
     /// A package's reference manual, from R's help for each of its topics.
     Package(String),
 }
@@ -238,6 +241,7 @@ impl HelpWindow {
     fn save_pdf(&mut self, what: SavePdf) {
         let name = match &what {
             SavePdf::Manual => manual_pdf::file_name(None),
+            SavePdf::Volume(code) => manual_pdf::volume_file_name(code),
             SavePdf::Package(p) => manual_pdf::file_name(Some(p)),
         };
         let Some(path) = rfd::FileDialog::new()
@@ -257,6 +261,9 @@ impl HelpWindow {
         match what {
             SavePdf::Manual => {
                 self.pdf_note = Some(write_pdf(&path, manual_pdf::rcraft_manual()));
+            }
+            SavePdf::Volume(code) => {
+                self.pdf_note = Some(write_pdf(&path, manual_pdf::volume_manual(code)));
             }
             SavePdf::Package(package) => {
                 self.pdf_note = Some(format!("Reading every help page of {package} from R…"));
@@ -1143,12 +1150,25 @@ fn manual_view(
         return;
     };
     let top = slug != manual::CONTENTS;
+    let volume = manual_ref::volume_of(slug);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if top && ui.link("◀ Contents").clicked() {
                     *page = Some(manual::CONTENTS);
+                }
+                // an entry goes back to its volume's own page
+                if let Some(v) = volume.filter(|v| !matches!(v.holds, Holds::Guide(_))) {
+                    let own = v.slug();
+                    if own != slug {
+                        if let Some(p) = manual::page(&own) {
+                            ui.label("·");
+                            if ui.link(format!("◀ {}", v.label())).clicked() {
+                                *page = Some(p.slug);
+                            }
+                        }
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
@@ -1159,6 +1179,18 @@ fn manual_view(
                         .clicked()
                     {
                         *save = Some(SavePdf::Manual);
+                    }
+                    if let Some(v) = volume {
+                        if ui
+                            .button(format!("Save [{}] as PDF", v.code))
+                            .on_hover_text(format!(
+                                "Saves this volume, {}, as a PDF of its own",
+                                v.label()
+                            ))
+                            .clicked()
+                        {
+                            *save = Some(SavePdf::Volume(v.code));
+                        }
                     }
                 });
             });
@@ -1543,10 +1575,12 @@ mod tests {
             let _ = w.show(ctx, &pal, None);
         });
         assert!(!w.is_busy(), "nothing waits for an R that is not there");
+        // the Histogram dialog's own entry first, the Graphs menu's page among the rest
         assert!(matches!(
             w.current(),
             Some(Content::Results { found, asked_r: false, .. })
-                if matches!(found.first(), Some(Found::Manual(h)) if h.slug == "graphs-dialogs")
+                if matches!(found.first(), Some(Found::Manual(h)) if h.slug == "ref-histogram")
+                    && found.iter().any(|f| matches!(f, Found::Manual(h) if h.slug == "graphs-dialogs"))
         ));
         // ... and a page request still waits for R
         let mut w = HelpWindow::default();

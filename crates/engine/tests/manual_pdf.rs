@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use rcraft_engine::manual;
 use rcraft_engine::manual_pdf::{dialogs_for, file_name, package_manual, rcraft_manual};
+use rcraft_engine::manual_ref::VOLUMES;
 use rcraft_engine::Engine;
 use rcraft_rcodegen::package_manual::{code, parse, Answer};
 use rcraft_report::pdf::{inspect, Face};
@@ -46,16 +47,29 @@ fn the_rcraft_manual_saves_as_pdf() {
     // the code blocks are in the mono font
     assert!(pdf.fonts.iter().any(|f| f.name == "NotoSansMono-Regular"));
 
-    // the page count: a title page, the contents, each manual page from a new
-    // page (most run to more than one), then the index
-    let titles: Vec<&str> = manual::PAGES.iter().map(|p| p.title).collect();
+    // the contents: each volume, in order, then the index; under each volume
+    // its chapters or entries, each from a new page
     let tops: Vec<_> = written.contents.iter().filter(|e| e.level == 1).collect();
-    assert_eq!(tops.len(), titles.len() + 1, "{tops:?}");
-    assert_eq!(tops[0].text, "About this manual");
-    for (entry, title) in tops.iter().skip(1).zip(&titles[1..]) {
-        assert_eq!(entry.text, *title);
+    assert_eq!(tops.len(), VOLUMES.len() + 1, "{tops:?}");
+    for (entry, v) in tops.iter().zip(VOLUMES) {
+        assert_eq!(entry.text, v.label());
     }
     assert_eq!(tops.last().unwrap().text, "Index");
+    let chapters: Vec<&str> = written
+        .contents
+        .iter()
+        .filter(|e| e.level == 2)
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(chapters.first().copied(), Some("Getting started"));
+    assert!(chapters.contains(&"About this manual"));
+    for p in manual::PAGES.iter().skip(1) {
+        assert!(
+            chapters.contains(&p.title),
+            "{} is not in the contents",
+            p.title
+        );
+    }
     let first_body = tops[0].page;
     assert!(
         first_body >= 3,
@@ -63,8 +77,9 @@ fn the_rcraft_manual_saves_as_pdf() {
     );
     let pages: Vec<usize> = tops.iter().map(|e| e.page).collect();
     assert!(pages.windows(2).all(|w| w[0] < w[1]), "{pages:?}");
+    // an entry for every dialog and Stata command: hundreds of pages
     assert!(
-        written.pages >= titles.len() + 3 && written.pages <= 80,
+        written.pages >= chapters.len() + 3 && written.pages <= 2000,
         "{} pages",
         written.pages
     );
@@ -77,10 +92,13 @@ fn the_rcraft_manual_saves_as_pdf() {
     // the contents page lists them, with their numbers
     let contents = &pdf.text[1];
     assert!(contents.starts_with("Contents"), "{contents}");
-    assert!(contents
-        .lines()
-        .any(|l| l.starts_with("Getting started")
-            && l.trim_end().ends_with(&tops[1].page.to_string())));
+    let getting_started = written
+        .contents
+        .iter()
+        .find(|e| e.text == "Getting started")
+        .unwrap();
+    assert!(contents.lines().any(|l| l.starts_with("Getting started")
+        && l.trim_end().ends_with(&getting_started.page.to_string())));
 
     // the index has the bold names, each with a page
     let terms: Vec<&str> = written.index.iter().map(|(t, _)| t.as_str()).collect();

@@ -1,9 +1,13 @@
 //! RCraft's manuals as PDFs (P2A.10), laid out by RCraft's own writer
 //! (`rcraft_report::pdf`), with no LaTeX and no other program:
 //!
-//! - the RCraft manual, from its pages ([`crate::manual`]), with contents,
-//!   bookmarks, an index of its headings and the names in bold, and its
-//!   pictures;
+//! - the RCraft manual, in volumes as Stata's manuals are
+//!   ([`crate::manual_ref`]): the two guides from their pages
+//!   ([`crate::manual`]), and an entry for every dialog and Stata command, each
+//!   from a new page under a running head of its volume and title. It has
+//!   contents, bookmarks, links from each list of entries to the entries, one
+//!   index of the guides' headings and bold names and every entry's title, and
+//!   the pictures. The whole manual prints as one PDF, or one volume alone;
 //! - a package's reference manual, from R's own help text for each topic
 //!   (`rcodegen::package_manual`), with the RCraft, R and package versions on
 //!   its title page, and under each function the RCraft dialogs whose code
@@ -16,10 +20,11 @@ use rcraft_rcodegen::dialog_help::for_spec;
 use rcraft_rcodegen::package_manual::Manual;
 pub use rcraft_report::pdf::Written;
 use rcraft_report::pdf::{
-    self, Document, Heading, Item, ManualTopic, PackageManual, Para, Picture, Run, Style,
+    self, Document, Grid, Heading, Item, ManualTopic, PackageManual, Para, Picture, Run, Style,
 };
 
-use crate::manual::{self, Block, Span};
+use crate::manual::{self, Block, Page, Span, Target};
+use crate::manual_ref::{self, Holds, Volume, VOLUMES};
 
 /// RCraft's version, shown on the manuals' title pages.
 pub const RCRAFT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -65,13 +70,144 @@ fn plain_text(spans: &[Span]) -> String {
         .collect()
 }
 
-/// The RCraft manual as a document: a title page, the contents, each page of
-/// the manual from a new page, and the index.
-pub fn rcraft_manual_document() -> Document {
-    let front = vec![
+/// The page a line links to, when it holds exactly one link and that link is
+/// to a page of the manual: a click anywhere on the line goes there.
+fn page_link(spans: &[Span]) -> Option<String> {
+    let mut links = spans.iter().filter_map(|s| match s {
+        Span::Link { target, .. } => Some(target),
+        _ => None,
+    });
+    let target = links.next()?;
+    if links.next().is_some() {
+        return None;
+    }
+    match manual::resolve(target)? {
+        Target::Page(slug) => Some(slug.to_string()),
+        Target::Help(_) => None,
+    }
+}
+
+/// One page of the manual as items: its title a level 2 heading under its
+/// volume, from a new page, that links can go to; its sections level 3.
+/// A guide's page gives the index its headings and the words in bold; an
+/// entry gives only its title, so the index is not a list of "Options".
+fn page_items(page: &Page, guide: bool, body: &mut Vec<Item>) {
+    let contents_page = page.slug == manual::CONTENTS;
+    let blocks = manual::parse(page.text);
+    for (k, block) in blocks.iter().cloned().enumerate() {
+        let mut terms: Vec<String> = Vec::new();
+        let mut bold: Vec<String> = Vec::new();
+        match block {
+            // on the contents page, a heading over a list of pages has nothing
+            // under it once the list is left out
+            Block::Heading(level, _)
+                if contents_page
+                    && level > 1
+                    && matches!(blocks.get(k + 1), Some(Block::Item(..))) => {}
+            Block::Heading(level, spans) => {
+                let text = if level == 1 && contents_page {
+                    "About this manual".to_string()
+                } else {
+                    plain_text(&spans)
+                };
+                if level == 1 || guide {
+                    terms.push(text.trim_start_matches("The ").to_string());
+                }
+                body.push(Item::Heading(Heading {
+                    level: (level + 1).min(3),
+                    text,
+                    in_contents: level == 1,
+                    new_page: level == 1,
+                    anchor: (level == 1).then(|| page.slug.to_string()),
+                }));
+            }
+            Block::Paragraph(spans) => body.push(Item::Paragraph(Para {
+                link: page_link(&spans),
+                ..Para::new(runs_of(&spans, &mut bold))
+            })),
+            // the contents page's list of pages is the PDF's own contents
+            Block::Item(_, _) if contents_page => {}
+            Block::Item(number, spans) => body.push(Item::Paragraph(Para {
+                bullet: Some(number.map_or("•".to_string(), |n| format!("{n}."))),
+                link: page_link(&spans),
+                ..Para::new(runs_of(&spans, &mut bold))
+            })),
+            Block::Code(text) => body.push(Item::Code(text)),
+            Block::Picture { alt, name } => body.push(Item::Picture(Picture {
+                png: manual::picture(&name)
+                    .map(|p| p.png.to_vec())
+                    .unwrap_or_default(),
+                caption: alt,
+            })),
+        }
+        if guide {
+            terms.extend(bold);
+        }
+        body.extend(
+            terms
+                .into_iter()
+                .filter(|t| !t.trim().is_empty())
+                .map(Item::IndexTerm),
+        );
+    }
+}
+
+/// A volume as items: its title page (what it holds, and a link to each
+/// chapter or entry), then each chapter or entry from a new page, under a
+/// running head of the volume and the entry.
+fn volume_items(v: &Volume, body: &mut Vec<Item>) {
+    let pages: Vec<&'static Page> = match v.holds {
+        Holds::Guide(slugs) => slugs.iter().filter_map(|s| manual::page(s)).collect(),
+        _ => manual_ref::volume_pages(v.code).map_or(Vec::new(), |(_, entries)| entries),
+    };
+    let guide = matches!(v.holds, Holds::Guide(_));
+    body.push(Item::RunningHead(String::new(), String::new()));
+    body.push(Item::Heading(Heading {
+        level: 1,
+        text: v.label(),
+        in_contents: true,
+        new_page: true,
+        anchor: Some(v.slug()),
+    }));
+    body.push(Item::IndexTerm(v.title.to_string()));
+    body.push(Item::Paragraph(Para::new(vec![Run::plain(v.about)])));
+    // the Stata commands are too many to list twice: the contents list them
+    if !matches!(v.holds, Holds::Stata) {
+        for p in &pages {
+            let title = if p.slug == manual::CONTENTS {
+                "About this manual"
+            } else {
+                p.title
+            };
+            body.push(Item::Paragraph(Para {
+                bullet: Some("•".into()),
+                link: Some(p.slug.to_string()),
+                ..Para::new(vec![Run::plain(title)])
+            }));
+        }
+    } else {
+        body.push(Item::Paragraph(Para::new(vec![Run::plain(format!(
+            "It has {} entries, one for each command, in the order of the contents.",
+            pages.len()
+        ))])));
+    }
+    for p in pages {
+        let title = if p.slug == manual::CONTENTS {
+            "About this manual"
+        } else {
+            p.title
+        };
+        body.push(Item::RunningHead(v.label(), title.to_string()));
+        page_items(p, guide, body);
+    }
+}
+
+/// The title page: the name, what RCraft is, its version, and the volumes.
+fn front_matter(title: &str, volumes: &[&Volume]) -> Vec<Item> {
+    let mut front = vec![
         Item::Paragraph(Para {
             style: Style::Title,
-            runs: vec![Run::bold("RCraft manual")],
+            runs: vec![Run::bold(title)],
             ..Para::default()
         }),
         Item::Paragraph(Para {
@@ -84,72 +220,81 @@ pub fn rcraft_manual_document() -> Document {
         Item::Paragraph(Para::new(vec![Run::italic(format!(
             "For RCraft {RCRAFT_VERSION}"
         ))])),
-        Item::Paragraph(Para {
-            style: Style::Small,
-            runs: vec![Run::plain(
-                "RCraft is not made or endorsed by the R Foundation or Posit. \
-                 The same pages are in RCraft's Help window (Help > RCraft manual).",
-            )],
-            ..Para::default()
-        }),
     ];
-    let mut body = Vec::new();
-    for page in manual::PAGES {
-        let contents_page = page.slug == manual::CONTENTS;
-        for block in manual::parse(page.text) {
-            let mut terms: Vec<String> = Vec::new();
-            match block {
-                Block::Heading(level, spans) => {
-                    let text = if level == 1 && contents_page {
-                        "About this manual".to_string()
-                    } else {
-                        plain_text(&spans)
-                    };
-                    terms.push(text.trim_start_matches("The ").to_string());
-                    body.push(Item::Heading(Heading {
-                        level,
-                        text,
-                        in_contents: level <= 2,
-                        new_page: level == 1,
-                    }));
-                }
-                Block::Paragraph(spans) => {
-                    body.push(Item::Paragraph(Para::new(runs_of(&spans, &mut terms))));
-                }
-                // the contents page's list of pages is the PDF's own contents
-                Block::Item(_, _) if contents_page => {}
-                Block::Item(number, spans) => body.push(Item::Paragraph(Para {
-                    bullet: Some(number.map_or("•".to_string(), |n| format!("{n}."))),
-                    ..Para::new(runs_of(&spans, &mut terms))
-                })),
-                Block::Code(text) => body.push(Item::Code(text)),
-                Block::Picture { alt, name } => body.push(Item::Picture(Picture {
-                    png: manual::picture(&name)
-                        .map(|p| p.png.to_vec())
-                        .unwrap_or_default(),
-                    caption: alt,
-                })),
-            }
-            body.extend(
-                terms
-                    .into_iter()
-                    .filter(|t| !t.trim().is_empty())
-                    .map(Item::IndexTerm),
-            );
+    // the volumes, a code and a title to a row, as a table without rules
+    let mut list = Grid::new(volumes.len(), 2);
+    list.grid = false;
+    list.widths = vec![1.0, 6.0];
+    for (k, v) in volumes.iter().enumerate() {
+        if let Some(c) = list.cell_mut(k, 0) {
+            c.text = format!("[{}]", v.code);
+            c.bold = true;
         }
+        if let Some(c) = list.cell_mut(k, 1) {
+            c.text = v.title.to_string();
+        }
+    }
+    front.push(Item::Table(list));
+    front.push(Item::Paragraph(Para {
+        style: Style::Small,
+        runs: vec![Run::plain(
+            "RCraft is not made or endorsed by the R Foundation, Posit or StataCorp. \
+             The volumes follow the way Stata's manuals are organised; every word is RCraft's own. \
+             The same pages are in RCraft's Help window (Help > RCraft manual).",
+        )],
+        ..Para::default()
+    }));
+    front
+}
+
+/// The whole RCraft manual as a document: a title page, the contents, every
+/// volume, and one index of them all.
+pub fn rcraft_manual_document() -> Document {
+    let volumes: Vec<&Volume> = VOLUMES.iter().collect();
+    let mut body = Vec::new();
+    for v in &volumes {
+        volume_items(v, &mut body);
     }
     Document {
         title: "RCraft manual".into(),
-        front,
+        front: front_matter("RCraft manual", &volumes),
         body,
         contents: true,
         index: true,
     }
 }
 
-/// The RCraft manual as a PDF.
+/// One volume of the manual as a document, with its own contents and index;
+/// `None` for a code that names no volume. Links to other volumes are left
+/// as plain text.
+pub fn volume_document(code: &str) -> Option<Document> {
+    let v = manual_ref::volume(code)?;
+    let mut body = Vec::new();
+    volume_items(v, &mut body);
+    let title = format!("RCraft manual {}", v.label());
+    Some(Document {
+        front: front_matter(&title, &[v]),
+        title,
+        body,
+        contents: true,
+        index: true,
+    })
+}
+
+/// The whole RCraft manual as a PDF.
 pub fn rcraft_manual() -> Result<Written, String> {
     pdf::write(&rcraft_manual_document())
+}
+
+/// One volume of the manual as a PDF.
+pub fn volume_manual(code: &str) -> Result<Written, String> {
+    let doc = volume_document(code).ok_or_else(|| format!("The manual has no volume [{code}]."))?;
+    pdf::write(&doc)
+}
+
+/// The file name one volume is saved as by default (`RCraft-manual-D.pdf`).
+pub fn volume_file_name(code: &str) -> String {
+    format!("RCraft-manual-{code}.pdf")
 }
 
 /// Packages every R session has attached, whose functions the dialogs call

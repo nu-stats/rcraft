@@ -111,6 +111,9 @@ pub struct Para {
     pub runs: Vec<Run>,
     /// A list item's mark (`•`, `3.`), hung in the left margin of its text.
     pub bullet: Option<String>,
+    /// The anchor of a heading ([`Heading::anchor`]) a click on the paragraph
+    /// goes to; one that names no heading is no link.
+    pub link: Option<String>,
 }
 
 impl Para {
@@ -172,7 +175,7 @@ impl Grid {
 
 /// A heading. Those `in_contents` are listed on the contents page and as
 /// bookmarks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Heading {
     /// 1 to 3.
     pub level: u8,
@@ -180,6 +183,8 @@ pub struct Heading {
     pub in_contents: bool,
     /// Start a new page for it.
     pub new_page: bool,
+    /// A name paragraphs can link to ([`Para::link`]).
+    pub anchor: Option<String>,
 }
 
 /// A picture: an 8-bit grey or RGB PNG (others show their caption alone).
@@ -202,6 +207,10 @@ pub enum Item {
     /// A word for the index, on the page where it falls.
     IndexTerm(String),
     PageBreak,
+    /// The running head, left and right, at the top of every numbered page
+    /// from the next page on (and of this one, when nothing is drawn on it
+    /// yet); two empty strings end it.
+    RunningHead(String, String),
 }
 
 /// A document: front matter (a title page), then the contents, the body and
@@ -259,6 +268,8 @@ struct PageOut {
     links: Vec<Link>,
     images: BTreeSet<usize>,
     numbered: bool,
+    /// The running head, left and right.
+    head: Option<(String, String)>,
 }
 
 /// A link on a page to a place in the document.
@@ -286,6 +297,12 @@ struct Layout {
     /// Contents entries, with the height on their page.
     entries: Vec<(Entry, f64)>,
     terms: Vec<(String, usize)>,
+    /// The running head new pages get.
+    head: Option<(String, String)>,
+    /// Each heading's anchor: its page and height.
+    anchors: BTreeMap<String, (usize, f64)>,
+    /// Links to anchors, by page and rectangle, made once every anchor is known.
+    pending: Vec<(usize, [f64; 4], String)>,
 }
 
 fn slot(face: Face) -> usize {
@@ -315,6 +332,9 @@ impl Layout {
             images: Vec::new(),
             entries: Vec::new(),
             terms: Vec::new(),
+            head: None,
+            anchors: BTreeMap::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -342,7 +362,10 @@ impl Layout {
             p.numbered = self.numbered;
         }
         if self.pages.len() < MAX_PAGES {
-            self.pages.push(PageOut::default());
+            self.pages.push(PageOut {
+                head: self.head.clone(),
+                ..PageOut::default()
+            });
         } else if let Some(p) = self.pages.last_mut() {
             // past the cap, the rest is drawn over the last page rather than
             // growing without end
@@ -385,6 +408,13 @@ impl Layout {
     }
 
     fn text_in(&mut self, x: f64, y: f64, size: f64, face: Face, text: &str, grey: bool) {
+        let s = self.text_op(x, y, size, face, text, grey);
+        self.push(&s);
+    }
+
+    /// The PDF operators that draw `text`, its glyphs marked as used; empty
+    /// when nothing in it can be drawn.
+    fn text_op(&mut self, x: f64, y: f64, size: f64, face: Face, text: &str, grey: bool) -> String {
         let mut hex = String::new();
         for c in printable(text) {
             let (g, shown) = self.glyph(face, c);
@@ -394,15 +424,14 @@ impl Layout {
             let _ = write!(hex, "{g:04X}");
         }
         if hex.is_empty() {
-            return;
+            return String::new();
         }
         let colour = if grey { "0.38 g " } else { "" };
         let reset = if grey { " 0 g" } else { "" };
-        let s = format!(
+        format!(
             "BT /{} {size:.1} Tf {x:.2} {y:.2} Td {colour}<{hex}> Tj{reset} ET\n",
             face.key()
-        );
-        self.push(&s);
+        )
     }
 
     fn text(&mut self, x: f64, y: f64, size: f64, face: Face, text: &str) {
@@ -547,6 +576,11 @@ fn lay_paragraph(l: &mut Layout, p: &Para) {
                 l.text(MARGIN + 3.0, y, size, Face::Regular, b);
             }
         }
+        if let Some(anchor) = &p.link {
+            let page = l.page();
+            l.pending
+                .push((page, [x, y - 3.0, x + total, y + size], anchor.clone()));
+        }
         for (t, f, u) in line {
             l.text(x, y, size, *f, t);
             let w = l.width(*f, size, t);
@@ -582,6 +616,10 @@ fn lay_heading(l: &mut Layout, h: &Heading) {
     l.room(before + lead + 3.0 * SIZE * 1.4);
     if !l.at_top() {
         l.y -= before;
+    }
+    if let Some(anchor) = &h.anchor {
+        let at = (l.page(), l.y);
+        l.anchors.entry(anchor.clone()).or_insert(at);
     }
     let runs = [Run::bold(h.text.clone())];
     for (k, line) in wrap(l, &runs, size, WIDTH).iter().enumerate() {
@@ -811,6 +849,63 @@ fn lay(l: &mut Layout, item: &Item) {
             }
         }
         Item::PageBreak => l.break_page(),
+        Item::RunningHead(left, right) => {
+            let head =
+                (!left.is_empty() || !right.is_empty()).then(|| (left.clone(), right.clone()));
+            if l.at_top() {
+                if let Some(p) = l.pages.last_mut() {
+                    p.head = head.clone();
+                }
+            }
+            l.head = head;
+        }
+    }
+}
+
+/// Size of the running head's type.
+const HEAD_SIZE: f64 = 8.5;
+
+/// Draws each numbered page's running head above the text, with a rule under it.
+fn draw_heads(l: &mut Layout) {
+    let y = PAGE_H - 46.0;
+    let half = WIDTH / 2.0 - 6.0;
+    for k in 0..l.pages.len() {
+        let Some((left, right)) = l
+            .pages
+            .get(k)
+            .filter(|p| p.numbered)
+            .and_then(|p| p.head.clone())
+        else {
+            continue;
+        };
+        let left = l.fit(Face::Italic, HEAD_SIZE, &left, half);
+        let right = l.fit(Face::Bold, HEAD_SIZE, &right, half);
+        let rw = l.width(Face::Bold, HEAD_SIZE, &right);
+        let mut ops = l.text_op(MARGIN, y, HEAD_SIZE, Face::Italic, &left, true);
+        ops.push_str(&l.text_op(MARGIN + WIDTH - rw, y, HEAD_SIZE, Face::Bold, &right, false));
+        let _ = writeln!(
+            ops,
+            "0.6 G 0.4 w {MARGIN:.2} {:.2} m {:.2} {:.2} l S 0 G 0.5 w",
+            y - 5.0,
+            MARGIN + WIDTH,
+            y - 5.0
+        );
+        if let Some(p) = l.pages.get_mut(k) {
+            p.content.push_str(&ops);
+        }
+    }
+}
+
+/// Turns the links to anchors into links on their pages; a link to an anchor
+/// no heading has is dropped.
+fn resolve_links(l: &mut Layout) {
+    for (page, rect, anchor) in std::mem::take(&mut l.pending) {
+        let Some(&(to, y)) = l.anchors.get(&anchor) else {
+            continue;
+        };
+        if let Some(p) = l.pages.get_mut(page) {
+            p.links.push(Link { rect, page: to, y });
+        }
     }
 }
 
@@ -1381,6 +1476,7 @@ pub fn write(doc: &Document) -> Result<Written, String> {
         lay(&mut l, item);
     }
     let terms = index_terms(&l.terms);
+    l.head = None;
     if has_terms {
         l.break_page();
         let entry = Entry {
@@ -1404,6 +1500,8 @@ pub fn write(doc: &Document) -> Result<Written, String> {
     if let Some((first, count)) = contents_kept {
         draw_contents(&mut l, first, count);
     }
+    resolve_links(&mut l);
+    draw_heads(&mut l);
     let bytes = serialise(&l, &doc.title);
     Ok(Written {
         bytes,
@@ -1484,8 +1582,7 @@ fn topic_items(topic: &ManualTopic, out: &mut Vec<Item>) {
             out.push(Item::Heading(Heading {
                 level: 3,
                 text: section.to_string(),
-                in_contents: false,
-                new_page: false,
+                ..Heading::default()
             }));
             if section == "Examples" {
                 out.push(Item::Paragraph(Para {
@@ -1564,7 +1661,7 @@ pub fn package_manual_document(m: &PackageManual) -> Document {
             level: 1,
             text: t.name.clone(),
             in_contents: true,
-            new_page: false,
+            ..Heading::default()
         }));
         let mut names: Vec<&str> = vec![t.name.as_str()];
         for a in &t.aliases {
@@ -1781,6 +1878,60 @@ mod tests {
         );
     }
 
+    /// Running heads on the pages after they are set, none on the title page,
+    /// contents or index; a paragraph's link goes to its heading, forwards or
+    /// back, and a link to no heading is dropped.
+    #[test]
+    fn running_heads_and_links_to_headings() {
+        let heading = |text: &str, anchor: &str| {
+            Item::Heading(Heading {
+                level: 1,
+                text: text.into(),
+                in_contents: true,
+                new_page: true,
+                anchor: Some(anchor.into()),
+            })
+        };
+        let link = |text: &str, anchor: &str| {
+            Item::Paragraph(Para {
+                link: Some(anchor.into()),
+                ..Para::new(vec![Run::plain(text)])
+            })
+        };
+        let doc = Document {
+            title: "Heads".into(),
+            front: vec![Item::Paragraph(Para::new(vec![Run::plain("Title page")]))],
+            body: vec![
+                Item::RunningHead("Volume one".into(), "First".into()),
+                heading("First", "first"),
+                link("See Second", "second"),
+                link("See nothing", "nothing"),
+                Item::IndexTerm("first".into()),
+                Item::RunningHead("Volume one".into(), "Second".into()),
+                heading("Second", "second"),
+                link("Back to First", "first"),
+            ],
+            contents: true,
+            index: true,
+        };
+        let written = write(&doc).unwrap();
+        let pdf = inspect(&written.bytes).unwrap();
+        // title page, contents, First, Second, index
+        assert_eq!(pdf.pages, 5);
+        let has = |page: usize, words: &str| pdf.text[page].contains(words);
+        assert!(!has(0, "Volume one") && !has(1, "Volume one"));
+        assert!(has(2, "Volume one") && has(2, "First"));
+        assert!(has(3, "Volume one") && has(3, "Second"));
+        assert!(!has(4, "Volume one"), "the index has no running head");
+        // two contents lines + Index, and the two links that name a heading
+        let links = written
+            .bytes
+            .windows(13)
+            .filter(|w| w == b"/Subtype /Lin")
+            .count();
+        assert_eq!(links, 3 + 2);
+    }
+
     #[test]
     fn hostile_text_and_pictures_do_not_crash() {
         let long = "x".repeat(5000);
@@ -1796,6 +1947,12 @@ mod tests {
                     text: long.clone(),
                     in_contents: true,
                     new_page: true,
+                    anchor: Some(long.clone()),
+                }),
+                Item::RunningHead(long.clone(), long.clone()),
+                Item::Paragraph(Para {
+                    link: Some("nowhere".into()),
+                    ..Para::new(vec![Run::plain(long.clone())])
                 }),
                 Item::Paragraph(Para::new(vec![Run::plain(long.clone())])),
                 Item::Code(format!("{long}\n\t\u{7}tab\n\u{1F600}")),
