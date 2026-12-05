@@ -5,19 +5,47 @@
 //! the clipboard (a formatted table in Word) with the tab-separated cells
 //! beside it (cells in a spreadsheet or a plain editor); Save as CSV. R's
 //! printed text stays in the log and the script.
+//!
+//! Numbers are shown with the decimals chosen in Preferences (2 to 5; 2
+//! unless chosen): longer numbers are cut to that many places, never padded,
+//! so each number is printed once. Copy and Save take R's cells as they are.
+
+use std::borrow::Cow;
 
 use eframe::egui::{self, RichText};
 use rcraft_engine::ResultTable;
 
 use crate::look::Palette;
+use crate::prefs::{DEFAULT_DECIMALS, MAX_DECIMALS, MIN_DECIMALS};
 
 /// Rows drawn in Results; Copy and Save take them all.
 pub const SHOWN_ROWS: usize = 200;
 
+/// Where the number of decimals Results shows is kept for the frame.
+fn decimals_id() -> egui::Id {
+    egui::Id::new("rcraft-decimals")
+}
+
+/// Sets how many decimals tables in Results show (2 to 5).
+pub fn set_decimals(ctx: &egui::Context, n: u8) {
+    let n = n.clamp(MIN_DECIMALS, MAX_DECIMALS);
+    ctx.data_mut(|d| d.insert_temp(decimals_id(), n));
+}
+
+/// How many decimals tables in Results show.
+fn decimals(ctx: &egui::Context) -> usize {
+    let n = ctx
+        .data(|d| d.get_temp::<u8>(decimals_id()))
+        .unwrap_or(DEFAULT_DECIMALS)
+        .clamp(MIN_DECIMALS, MAX_DECIMALS);
+    usize::from(n)
+}
+
 /// Draws `table`. `salt` tells this table's widgets from other tables'.
 pub fn show(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, salt: impl std::hash::Hash) {
     let id = ui.make_persistent_id(("result-table", salt));
-    around(ui, pal, &table.above);
+    let places = decimals(ui.ctx());
+    around(ui, pal, &table.above, places);
     ui.horizontal(|ui| {
         if !table.title.is_empty() {
             ui.label(RichText::new(&table.title).strong().color(pal.text));
@@ -63,7 +91,12 @@ pub fn show(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, salt: impl st
                         cell(ui, name, pal.dim, false, false);
                         for (value, numeric) in cells.iter().zip(&table.numeric) {
                             let color = if value == "NA" { pal.dim } else { pal.text };
-                            cell(ui, value, color, false, *numeric);
+                            let shown = if *numeric {
+                                cut_cell(value, places)
+                            } else {
+                                Cow::Borrowed(value.as_str())
+                            };
+                            cell(ui, &shown, color, false, *numeric);
                         }
                         ui.end_row();
                     }
@@ -80,12 +113,13 @@ pub fn show(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, salt: impl st
             .color(pal.dim),
         );
     }
-    around(ui, pal, &table.below);
+    around(ui, pal, &table.below, places);
 }
 
 /// R's text above or below a table, as R printed it (blank lines at its ends
-/// left out).
-fn around(ui: &mut egui::Ui, pal: &Palette, text: &str) {
+/// left out), its numbers cut to `places` decimals.
+fn around(ui: &mut egui::Ui, pal: &Palette, text: &str, places: usize) {
+    let text = cut_text(text, places);
     let text = text.trim_matches(['\n', '\r']);
     if text.trim().is_empty() {
         return;
@@ -94,6 +128,114 @@ fn around(ui: &mut egui::Ui, pal: &Palette, text: &str) {
         egui::Label::new(RichText::new(text).monospace().color(pal.text))
             .wrap_mode(egui::TextWrapMode::Extend),
     );
+}
+
+/// `v` with `places` decimals, or `None` when that would hide it: a number
+/// that is not zero but would show as zero keeps R's digits.
+fn cut(v: f64, places: usize) -> Option<String> {
+    if !v.is_finite() {
+        return None;
+    }
+    let shown = format!("{v:.places$}");
+    let zero = shown
+        .trim_start_matches('-')
+        .chars()
+        .all(|c| c == '0' || c == '.');
+    if zero && v != 0.0 {
+        None
+    } else {
+        Some(shown)
+    }
+}
+
+/// A number cell as R printed it, cut to `places` decimals when it has more.
+/// Whole numbers, words, `NA`, `<` values and e-notation stay as R wrote them.
+fn cut_cell(text: &str, places: usize) -> Cow<'_, str> {
+    let t = text.trim();
+    if !t.contains('.') || t.contains(['e', 'E']) || t.starts_with('<') {
+        return Cow::Borrowed(text);
+    }
+    let has = t.split_once('.').map_or(0, |(_, f)| f.len());
+    if has <= places {
+        return Cow::Borrowed(text);
+    }
+    match t.parse::<f64>().ok().and_then(|v| cut(v, places)) {
+        Some(shown) => Cow::Owned(shown),
+        None => Cow::Borrowed(text),
+    }
+}
+
+/// R's lines around a table with every number of more than `places` decimals
+/// cut to that many. Shorter and whole numbers, numbers in e-notation or
+/// inside names, and R's significance legend stay as R wrote them.
+fn cut_text(text: &str, places: usize) -> Cow<'_, str> {
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        if line.contains("Signif. codes") {
+            out.push_str(line);
+            continue;
+        }
+        let cut = cut_line(line, places);
+        changed |= matches!(cut, Cow::Owned(_));
+        out.push_str(&cut);
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// One line of [`cut_text`].
+fn cut_line(line: &str, places: usize) -> Cow<'_, str> {
+    let chars: Vec<char> = line.chars().collect();
+    let joined = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '.' || c == '_');
+    let mut out = String::with_capacity(line.len());
+    let mut changed = false;
+    let mut i = 0;
+    while let Some(&c) = chars.get(i) {
+        let before = i.checked_sub(1).and_then(|b| chars.get(b).copied());
+        if !c.is_ascii_digit() || joined(before) {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while chars.get(j).is_some_and(char::is_ascii_digit) {
+            j += 1;
+        }
+        let mut k = j;
+        if chars.get(j) == Some(&'.') {
+            k = j + 1;
+            while chars.get(k).is_some_and(char::is_ascii_digit) {
+                k += 1;
+            }
+        }
+        let token: String = chars
+            .get(i..k)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default();
+        let long = k > j + 1 + places;
+        let shown = if long && !joined(chars.get(k).copied()) {
+            token.parse::<f64>().ok().and_then(|v| cut(v, places))
+        } else {
+            None
+        };
+        match shown {
+            Some(shown) => {
+                out.push_str(&shown);
+                changed = true;
+            }
+            None => out.push_str(&token),
+        }
+        i = k.max(i + 1);
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(line)
+    }
 }
 
 fn copy_html(table: &ResultTable) -> Result<(), String> {
@@ -168,5 +310,42 @@ mod tests {
         assert_eq!(file_stem(""), "table");
         assert_eq!(file_stem("é"), "é");
         assert_eq!(file_stem(&"x".repeat(100)).len(), 60);
+    }
+
+    #[test]
+    fn numbers_are_cut_never_padded() {
+        assert_eq!(cut_cell("0.123456", 2), "0.12");
+        assert_eq!(cut_cell("  -3.14159", 3), "-3.142");
+        assert_eq!(cut_cell("1.5", 4), "1.5", "never padded");
+        assert_eq!(cut_cell("12", 2), "12");
+        for kept in ["NA", "2.2e-16", "<2e-16", "1.0E5", "abc", "1.2.3"] {
+            assert_eq!(cut_cell(kept, 2), kept);
+        }
+        // a small number that is not zero keeps R's digits
+        assert_eq!(cut_cell("0.000123", 2), "0.000123");
+        assert_eq!(cut_cell("0.000000", 2), "0.00");
+        assert_eq!(cut_cell("0.004", 2), "0.004");
+        assert!(matches!(cut_cell("1.25", 2), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn text_around_a_table_is_cut_with_care() {
+        let r = "Residual standard error: 3.04589 on 30 degrees of freedom\n\
+                 Multiple R-squared:  0.75283,\tAdjusted R-squared:  0.74459 \n\
+                 F-statistic: 91.375 on 1 and 30 DF,  p-value: 1.294e-10\n";
+        assert_eq!(
+            cut_text(r, 2),
+            "Residual standard error: 3.05 on 30 degrees of freedom\n\
+             Multiple R-squared:  0.75,\tAdjusted R-squared:  0.74 \n\
+             F-statistic: 91.38 on 1 and 30 DF,  p-value: 1.294e-10\n"
+        );
+        let legend = "Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n";
+        assert_eq!(cut_text(legend, 2), legend);
+        // names with digits, short numbers and e-notation stay
+        for kept in ["x1.2345 and var_0.12345", "mean 1.5", "2.123456e-05", ""] {
+            assert_eq!(cut_text(kept, 2), kept);
+        }
+        assert_eq!(cut_text("t = -2.345678", 3), "t = -2.346");
+        assert_eq!(cut_text("p = 0.000412", 2), "p = 0.000412");
     }
 }

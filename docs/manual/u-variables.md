@@ -17,7 +17,7 @@ Hold the mouse over a variable's name for its R class, its label and its value l
 
 ## Variable labels and value labels
 
-A **variable label** is a longer description of a variable, such as "Weight in thousands of pounds" for `wt`. It shows in Variables and [Properties](data-and-properties). **Data > Variable label** sets one.
+A **variable label** is a longer description of a variable, such as "Weight in thousands of pounds" for `wt`. It shows in Variables and [Current data](data-and-properties). **Data > Variable label** sets one.
 
 **Value labels** say what each code of a variable means, such as `1 = Low; 2 = Medium; 3 = High`. The values themselves stay numbers, so models and tests use the codes. The [Data tab](data-and-properties) shows the labels, the codes, or both. **Data > Value labels** sets them, and **Data > Labelled to factor** turns a labelled variable into a factor whose levels are the labels.
 

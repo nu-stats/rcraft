@@ -74,7 +74,7 @@ pub const PAGES: &[Page] = &[
     },
     Page {
         slug: "data-and-properties",
-        title: "The Data tab and Properties",
+        title: "The Data tab and Current data",
         text: include_str!("../../../docs/manual/data-and-properties.md"),
     },
     Page {

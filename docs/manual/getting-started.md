@@ -27,12 +27,12 @@ If you would rather install R yourself, install it from CRAN in the usual way an
 
 ## The window
 
-![The RCraft window after a linear model: Variables, Properties and History on the left, the Script editor at the top, Results in the middle and the Command line at the bottom](images/window.png)
+![The RCraft window after a linear model: Variables, Current data and History on the left, the Script editor at the top, Results in the middle and the Command line at the bottom](images/window.png)
 
 The window has four areas:
 
 - **The menu bar.** File, Edit, Data, Statistics, Graphs, Reports, Packages, Session and Help. Data, Statistics and Graphs open dialogs on the data frame you are working on. See [the menus](menus).
-- **The left side.** The **Variables** tab lists the columns of the data frame you are working on, and the box at its top chooses that data frame. The **Objects** tab lists everything in R's workspace. Under them, **Properties** describes the data frame or the variable you clicked, and **History** lists what you have run. See [the Data tab and Properties](data-and-properties).
+- **The left side.** The **Variables** tab lists the columns of the data frame you are working on, and the box at its top chooses that data frame. The **Objects** tab lists everything in R's workspace. Under them, **Current data** describes the data frame or the variable you clicked, and **History** lists what you have run. See [the Data tab and Current data](data-and-properties).
 - **The middle.** The **Script** editor at the top holds a longer script. Under it, **Results** shows each command and what R printed, **Data** shows a data frame in a grid, and **Graph** shows the plots you have drawn.
 - **The bottom.** The **Command** line, where you type R (or Stata, with the Stata switch on) and press Enter. The status line under it says whether R is ready or busy, which data frame is in use and how large it is, and the working folder R reads and writes files in.
 

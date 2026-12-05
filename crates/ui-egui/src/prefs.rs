@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use crate::look::Accent;
+use crate::look::{self, Accent, Palette};
 use eframe::egui::{self, RichText};
 use rcraft_engine::package_index::snapshot_mirror;
 use rcraft_rcodegen::dialog::Style;
@@ -20,6 +20,12 @@ use rcraft_rhost::Env;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub const MIN_FONT_SIZE: f32 = 10.0;
 pub const MAX_FONT_SIZE: f32 = 24.0;
+
+/// How many decimals the numbers in Results show unless chosen, and the
+/// range offered (the owner, 2026-12-05).
+pub const DEFAULT_DECIMALS: u8 = 2;
+pub const MIN_DECIMALS: u8 = 2;
+pub const MAX_DECIMALS: u8 = 5;
 
 /// Light, dark, or whichever the computer is using.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,10 +98,13 @@ pub struct Prefs {
     /// uses the mirror chosen in the Packages window.
     pub snapshot: Option<String>,
     pub theme: Theme,
-    /// The colour added to the window (Teal unless chosen).
+    /// The colour added to the window (Orange unless chosen).
     pub accent: Accent,
     /// The body text size in points.
     pub font_size: f32,
+    /// How many decimals the numbers in Results show; `None` until the
+    /// question on the first run is answered (shown as the default).
+    pub decimals: Option<u8>,
     file: Option<PathBuf>,
 }
 
@@ -107,6 +116,7 @@ impl Default for Prefs {
             theme: Theme::default(),
             accent: Accent::default(),
             font_size: DEFAULT_FONT_SIZE,
+            decimals: None,
             file: None,
         }
     }
@@ -145,6 +155,7 @@ impl Prefs {
     /// Takes each good `key=value` line; a bad line or a key not known leaves
     /// that setting as it was.
     fn read(&mut self, text: &str) {
+        let mut linen = false;
         for line in text.lines().take(100) {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -176,14 +187,29 @@ impl Prefs {
                         self.font_size = size;
                     }
                 }
+                "decimals" => {
+                    if let Some(n) = value
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|n| (MIN_DECIMALS..=MAX_DECIMALS).contains(n))
+                    {
+                        self.decimals = Some(n);
+                    }
+                }
+                "look" => linen = value == "linen",
                 _ => {}
             }
+        }
+        // a file kept before the linen look has Teal, the old default, which
+        // cannot be told from a choice: it takes the new default
+        if !linen && self.accent == Accent::Teal {
+            self.accent = Accent::default();
         }
     }
 
     fn text(&self) -> String {
         let mut text = format!(
-            "style={}\ntheme={}\naccent={}\nfont_size={}\n",
+            "look=linen\nstyle={}\ntheme={}\naccent={}\nfont_size={}\n",
             style_key(self.style),
             self.theme.key(),
             self.accent.key(),
@@ -191,6 +217,9 @@ impl Prefs {
         );
         if let Some(date) = &self.snapshot {
             text.push_str(&format!("snapshot={date}\n"));
+        }
+        if let Some(n) = self.decimals {
+            text.push_str(&format!("decimals={n}\n"));
         }
         text
     }
@@ -221,6 +250,17 @@ impl Prefs {
         self.save();
     }
 
+    /// How many decimals the numbers in Results show.
+    pub fn decimals_shown(&self) -> u8 {
+        self.decimals.unwrap_or(DEFAULT_DECIMALS)
+    }
+
+    /// Whether these preferences are kept in a file (not a test's or a
+    /// picture's, which live in memory only).
+    pub fn is_kept(&self) -> bool {
+        self.file.is_some()
+    }
+
     /// The dated repository packages install from, when a snapshot is set.
     pub fn snapshot_repository(&self) -> Option<String> {
         self.snapshot
@@ -232,6 +272,71 @@ impl Prefs {
 /// A size in points the window can use: finite and between the limits.
 fn valid_size(size: f32) -> Option<f32> {
     (size.is_finite() && (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size)).then_some(size)
+}
+
+/// The slider for how many decimals Results shows; true when it moved.
+pub fn decimals_slider(ui: &mut egui::Ui, prefs: &mut Prefs) -> bool {
+    let mut n = prefs.decimals_shown();
+    let moved = ui
+        .add(egui::Slider::new(&mut n, MIN_DECIMALS..=MAX_DECIMALS).suffix(" decimals"))
+        .on_hover_text("How many decimals the numbers in Results show; R keeps every digit")
+        .changed();
+    if moved {
+        prefs.decimals = Some(n);
+    }
+    moved
+}
+
+/// The question asked once, on the first run: how many decimals Results
+/// should show. Returns the number on the slider (Results shows it at once)
+/// and whether the question was answered; the answer is then in `prefs`,
+/// saved.
+pub fn decimals_question(ctx: &egui::Context, prefs: &mut Prefs) -> (u8, bool) {
+    let id = egui::Id::new("decimals-question");
+    let mut n: u8 = ctx
+        .data(|d| d.get_temp(id))
+        .unwrap_or(DEFAULT_DECIMALS)
+        .clamp(MIN_DECIMALS, MAX_DECIMALS);
+    let pal = Palette::new(prefs.accent, ctx.style().visuals.dark_mode);
+    let mut answered = false;
+    egui::Window::new(look::window_title(ctx, "Numbers in Results"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0))
+        .default_width(380.0)
+        .show(ctx, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "RCraft shows numbers with {DEFAULT_DECIMALS} decimals."
+                ))
+                .color(pal.text),
+            );
+            ui.label(RichText::new("Want more? R keeps every digit either way.").color(pal.dim));
+            ui.add_space(10.0);
+            ui.add(egui::Slider::new(&mut n, MIN_DECIMALS..=MAX_DECIMALS).suffix(" decimals"));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("You can change this later in Edit > Preferences.")
+                    .small()
+                    .color(pal.dim),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add(look::primary_button(&pal, "Done")).clicked() {
+                    answered = true;
+                }
+                if ui.button(format!("Keep {DEFAULT_DECIMALS}")).clicked() {
+                    n = DEFAULT_DECIMALS;
+                    answered = true;
+                }
+            });
+        });
+    ctx.data_mut(|d| d.insert_temp(id, n));
+    if answered {
+        prefs.decimals = Some(n);
+        prefs.save();
+    }
+    (n, answered)
 }
 
 /// What the app does after the window.
@@ -291,7 +396,9 @@ impl PrefsWindow {
                 });
                 ui.end_row();
 
+                let pal = Palette::new(prefs.accent, ui.visuals().dark_mode);
                 ui.label("Theme");
+                let saved_look = look::dropdown_begin(ui, &pal);
                 egui::ComboBox::from_id_salt("pref-theme")
                     .selected_text(prefs.theme.label())
                     .show_ui(ui, |ui| {
@@ -301,9 +408,11 @@ impl PrefsWindow {
                                 .changed();
                         }
                     });
+                look::dropdown_end(ui, saved_look);
                 ui.end_row();
 
                 ui.label("Accent colour");
+                let saved_look = look::dropdown_begin(ui, &pal);
                 egui::ComboBox::from_id_salt("pref-accent")
                     .selected_text(prefs.accent.name())
                     .show_ui(ui, |ui| {
@@ -317,6 +426,7 @@ impl PrefsWindow {
                             });
                         }
                     });
+                look::dropdown_end(ui, saved_look);
                 ui.end_row();
 
                 ui.label("Font size");
@@ -327,6 +437,10 @@ impl PrefsWindow {
                             .suffix(" pt"),
                     )
                     .changed();
+                ui.end_row();
+
+                ui.label("Decimals in Results");
+                changed |= decimals_slider(ui, prefs);
                 ui.end_row();
 
                 ui.label("Package snapshot");
@@ -426,10 +540,10 @@ mod tests {
         );
 
         assert_eq!(again.accent, Accent::Plum);
-        // reset goes back to the defaults (Teal), and stays there
+        // reset goes back to the defaults (Orange), and stays there
         let mut reset = again.clone();
         reset.reset();
-        assert_eq!(reset.accent, Accent::Teal);
+        assert_eq!(reset.accent, Accent::Orange);
         assert_eq!(
             Prefs::at(Some(file.clone())),
             Prefs {
@@ -445,7 +559,7 @@ mod tests {
         )
         .expect("write");
         let partly = Prefs::at(Some(file.clone()));
-        assert_eq!(partly.accent, Accent::Teal);
+        assert_eq!(partly.accent, Accent::Orange);
         assert_eq!(partly.style, Style::Tidyverse);
         assert_eq!(partly.theme, Theme::System);
         assert_eq!(partly.font_size, DEFAULT_FONT_SIZE);
@@ -493,5 +607,46 @@ mod tests {
         assert!(!p.save());
         assert_eq!(p.theme, Theme::Light);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
+    }
+
+    #[test]
+    fn the_old_teal_default_becomes_orange_once() {
+        let file = temp_file("linen");
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+        // kept before the linen look: Teal was only the old default
+        std::fs::write(&file, "accent=teal\n").expect("write");
+        assert_eq!(Prefs::at(Some(file.clone())).accent, Accent::Orange);
+        // chosen after it: Teal stays
+        std::fs::write(&file, "look=linen\naccent=teal\n").expect("write");
+        assert_eq!(Prefs::at(Some(file.clone())).accent, Accent::Teal);
+        // any other colour stays either way
+        std::fs::write(&file, "accent=plum\n").expect("write");
+        assert_eq!(Prefs::at(Some(file.clone())).accent, Accent::Plum);
+        // a save marks the file, so Teal chosen now survives a restart
+        let mut p = Prefs::at(Some(file.clone()));
+        p.accent = Accent::Teal;
+        assert!(p.save());
+        assert_eq!(Prefs::at(Some(file.clone())).accent, Accent::Teal);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap_or(&file));
+    }
+
+    #[test]
+    fn decimals_are_two_to_five() {
+        let file = temp_file("decimals");
+        let mut p = Prefs::at(Some(file.clone()));
+        assert_eq!(p.decimals, None, "not asked yet");
+        assert_eq!(p.decimals_shown(), 2);
+        p.decimals = Some(4);
+        assert!(p.save());
+        let again = Prefs::at(Some(file.clone()));
+        assert_eq!(again.decimals, Some(4));
+        assert_eq!(again.decimals_shown(), 4);
+        for bad in ["decimals=1", "decimals=6", "decimals=x", "decimals="] {
+            std::fs::write(&file, format!("{bad}\n")).expect("write");
+            assert_eq!(Prefs::at(Some(file.clone())).decimals, None, "{bad}");
+        }
+        assert!(!Prefs::at(None).is_kept());
+        assert!(Prefs::at(Some(file.clone())).is_kept());
+        let _ = std::fs::remove_dir_all(file.parent().unwrap_or(&file));
     }
 }

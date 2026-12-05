@@ -23,3 +23,7 @@ The PDFs RCraft writes embed the Noto Sans and Noto Sans Mono fonts
 (Copyright 2022 The Noto Project Authors), licensed under the SIL Open Font
 License, Version 1.1; the files and the licence text are in
 `assets/fonts/noto/` and listed in `ATTRIBUTION.md`.
+
+The window uses the Inter font (Copyright 2016 The Inter Project Authors),
+licensed under the SIL Open Font License, Version 1.1; the files and the
+licence text are in `assets/fonts/inter/` and listed in `ATTRIBUTION.md`.
