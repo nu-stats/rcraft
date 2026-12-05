@@ -1036,7 +1036,8 @@ Each family is its own set of dialogs over a named CRAN package.
 - P8.5 Browser build, if feasible
   (feasibility studied 2026-11-17, `plan/P8.5-browser-feasibility.md`: feasible as a reduced edition
   through webR, about two weeks of work, best done after P8.2; the shared crates build for wasm now.
-  The build itself is not started)
+  The build itself is not started. On hold since 2026-12-05, the owner's call: no browser edition
+  for now. Still to build later)
 
 ## Phase 9: Extensibility
 

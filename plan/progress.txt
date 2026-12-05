@@ -123,4 +123,5 @@ P5.2 | done | 2026-12-05 | entry: Plot builder; test: crates/engine/tests/graphs
 P8.2 | open | | file: .github/workflows/release.yml; owner: a release run built every installer and each one started
 P1.2 | done | 2026-12-01 | test: crates/rhost/src/portable.rs::a_wrong_checksum_is_refused; test: crates/rhost/tests/portable.rs::the_pinned_r_downloads_verifies_and_starts
 P2A.10 | done | 2026-12-10 | test: crates/report/src/pdf.rs::fonts_are_embedded; test: crates/report/src/pdf.rs::a_package_manual_has_contents_and_index; test: crates/engine/tests/manual_pdf.rs::the_rcraft_manual_saves_as_pdf
+# P8.5 on hold since 2026-12-05 (the owner): no browser edition for now.
 P8.5 | open | | file: apps/web/Cargo.toml; owner: the browser edition opens and runs a command
