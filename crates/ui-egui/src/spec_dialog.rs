@@ -123,6 +123,13 @@ impl SpecDialog {
         self.open.is_some()
     }
 
+    /// The open dialog's place on the menus (`Statistics > Linear regression`).
+    pub fn menu_path(&self) -> Option<String> {
+        self.open
+            .as_ref()
+            .map(|o| format!("{} > {}", o.spec.menu(), o.spec.entry()))
+    }
+
     /// The data frame the open dialog works on.
     pub fn dataset(&self) -> Option<&str> {
         self.open.as_ref().map(|o| o.ctx.dataset.as_str())

@@ -48,3 +48,9 @@ These open the Help window and run nothing in R:
 **Help > Stata and R: what differs** is a page for each Stata command Stata mode translates. Each says where R and Stata differ (standard errors, ties, missing values, sorting and so on) and what the R that RCraft writes does about it. The same pages are the entries of the [Stata mode volume](vol-sm).
 
 This is the end of Getting Started. The [User's Guide](index) explains each part of RCraft in full.
+
+## Feedback and ideas
+
+Found something that does not work, looked for something that is not there, or thought of a way to make RCraft better? **Help > Feedback and ideas** opens a small window for a note; typing `feedback` in the [Command window](command-window) opens it too. Pick what kind of note it is (Not working, Missing or Improvement), say what happened, and press **Save note**. The Where box is filled in with the dialog you had open, if any.
+
+The notes stay on this computer, in `feedback.md` in RCraft's folder; nothing is sent. **Copy all** puts every note on the clipboard, to paste into a message to whoever looks after RCraft for you. Each note shows whether it is new or has been reviewed.

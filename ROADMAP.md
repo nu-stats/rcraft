@@ -1022,6 +1022,8 @@ Each family is its own set of dialogs over a named CRAN package.
   value labels. P8.1 is done)
 - P8.2 Installers: Windows MSI and portable zip (signed), macOS universal DMG
   (signed and notarised), Linux AppImage, deb, rpm, tar.gz
+  (on hold since 2026-12-05, the owner's call: no signed installers for now; people download the
+  build, exe, msi, dmg and so on, from the repository page directly. Still to build later)
 - P8.3 Example datasets that RCraft may redistribute, with attribution
   (done 2026-11-15, without redistributing anything: File > Example data… copies one of 20 data frames
   from R's own datasets package, which comes with every R, into the workspace and shows it; R's help
@@ -1029,7 +1031,8 @@ Each family is its own set of dialogs over a named CRAN package.
 - P8.4 Help polish: see Phase 2A; here only the final review of every
   dialog's help page and the manual
   (dialogs' pages reviewed 2026-11-15: every page read through, the wrong or unclear statements
-  fixed, a sentence added where an option needed one; the manual waits for RCraft's own manuals)
+  fixed, a sentence added where an option needed one. Done 2026-12-05: the owner accepted the manual
+  as it stands, with its linked index and front page, "good for now")
 - P8.5 Browser build, if feasible
   (feasibility studied 2026-11-17, `plan/P8.5-browser-feasibility.md`: feasible as a reduced edition
   through webR, about two weeks of work, best done after P8.2; the shared crates build for wasm now.

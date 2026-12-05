@@ -24,6 +24,7 @@ use rcraft_rpkg::search::Filters;
 
 use crate::data_view::{self, ObjectClick, TypeFilter, VariableClick};
 use crate::dofile_window::{DoFileOut, DoFileWindow};
+use crate::feedback_window::FeedbackWindow;
 use crate::graph_view::GraphView;
 use crate::help_window::{HelpOut, HelpWindow};
 use crate::import_dialog::{DialogAction, ImportDialog};
@@ -245,6 +246,8 @@ enum Action {
     OpenPlugin(Arc<PluginSpec>),
     /// Open the Plugins window (Packages > Plugins, P9.2).
     OpenPlugins,
+    /// Help > Feedback and ideas, or `feedback` typed.
+    OpenFeedback,
     /// Edit > Preferences...
     OpenPrefs,
     /// Read the plugins folder again (Packages > Reload plugins).
@@ -383,6 +386,7 @@ pub struct App {
     /// Edit > Preferences: what is kept between runs, and the window for it.
     prefs: Prefs,
     prefs_window: PrefsWindow,
+    feedback_window: FeedbackWindow,
     help_window: HelpWindow,
     /// The first-run offer of a portable R, shown when no R is found (P1.2).
     portable: PortableOffer,
@@ -504,6 +508,7 @@ impl App {
             packages_window: PackagesWindow::default(),
             plugins_window: PluginsWindow::default(),
             prefs_window: PrefsWindow::default(),
+            feedback_window: FeedbackWindow::default(),
             prefs: prefs.clone(),
             help_window: HelpWindow::default(),
             portable: PortableOffer::default(),
@@ -906,6 +911,11 @@ impl App {
                     self.stata.held.push((source, text));
                     return;
                 }
+                // `feedback`: the feedback window, as in R mode
+                if source == Source::Typed && rcraft_engine::feedback::is_command(&text) {
+                    self.perform(ctx, Action::OpenFeedback);
+                    return;
+                }
                 // help <command>: RCraft's own guide, nothing for R to run
                 if let Some(target) = stata_mode::help_target(&text) {
                     if source == Source::Typed {
@@ -1106,6 +1116,11 @@ impl App {
             }
             Action::OpenPlugins => self.plugins_window.open(plugins_folder().as_deref()),
             Action::OpenPrefs => self.prefs_window.open(&self.prefs),
+            Action::OpenFeedback => {
+                let place = self.feedback_place();
+                self.feedback_window
+                    .open(feedback_file().as_deref(), &place);
+            }
             Action::ReloadPlugins => {
                 let loaded = load_plugins();
                 let folder = plugins_folder().map_or_else(
@@ -2228,6 +2243,10 @@ impl App {
             }
         }
 
+        if self.feedback_window.is_open() {
+            self.feedback_window.show(ctx, feedback_file());
+        }
+
         if self.prefs_window.is_open() {
             if let Some(PrefsOut::Changed) = self.prefs_window.show(ctx, &mut self.prefs) {
                 self.apply_prefs(ctx);
@@ -2644,6 +2663,17 @@ impl App {
                 }
                 if ui.button("Stata and R: what differs…").clicked() {
                     out.push(Action::OpenStataGuide("general".into()));
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui
+                    .button("Feedback and ideas…")
+                    .on_hover_text(
+                        "Note what is not working, missing or could be better; kept on this computer",
+                    )
+                    .clicked()
+                {
+                    out.push(Action::OpenFeedback);
                     ui.close_menu();
                 }
                 ui.separator();
@@ -3388,7 +3418,9 @@ Click to choose another folder"
             let code = std::mem::take(&mut self.command);
             self.recall.reset();
             self.completions.clear();
-            out.push(if self.stata.on {
+            out.push(if rcraft_engine::feedback::is_command(&code) {
+                Action::OpenFeedback
+            } else if self.stata.on {
                 Action::SubmitStata(Source::Typed, code)
             } else {
                 match rc::parse(&code) {
@@ -3760,6 +3792,11 @@ fn guide_link(ui: &mut egui::Ui, text: RichText, line: &str, out: &mut Vec<Actio
 }
 
 /// Where plugins are kept on this computer.
+/// Where feedback notes are kept (Help > Feedback and ideas).
+fn feedback_file() -> Option<std::path::PathBuf> {
+    rcraft_engine::feedback::file(&Env::from_process())
+}
+
 fn plugins_folder() -> Option<std::path::PathBuf> {
     rcraft_rhost::library::plugins_dir(&Env::from_process())
 }
@@ -4254,7 +4291,29 @@ impl App {
         self.script = text.to_string();
     }
 
+    /// What the user is looking at, for a new feedback note's Where: the open
+    /// dialog, else Stata mode when it is on.
+    fn feedback_place(&self) -> String {
+        match self.spec_dialog.menu_path() {
+            Some(path) => path,
+            None if self.stata.on => "Stata mode".into(),
+            None => String::new(),
+        }
+    }
+
+    /// Whether the feedback window is open.
+    #[cfg(test)]
+    pub fn feedback_open(&self) -> bool {
+        self.feedback_window.is_open()
+    }
+
     pub fn submit_typed(&mut self, code: &str) {
+        if rcraft_engine::feedback::is_command(code) {
+            let place = self.feedback_place();
+            self.feedback_window
+                .open(feedback_file().as_deref(), &place);
+            return;
+        }
         match rc::parse(code) {
             Some(Ok(command)) => self.run_rc(command, code),
             Some(Err(why)) => {
@@ -4346,6 +4405,29 @@ mod tests {
             },
             |ctx| app.ui(ctx),
         );
+    }
+
+    #[test]
+    fn feedback_typed_opens_the_feedback_window_in_r_and_stata_mode() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        assert!(!app.feedback_open());
+        app.submit_typed("feedback");
+        assert!(app.feedback_open());
+        assert_eq!(app.feedback_place(), "");
+        let mut stata = App::new(&ctx);
+        stata.stata.on = true;
+        stata.perform(
+            &ctx,
+            Action::SubmitStata(Source::Typed, " feedback ".into()),
+        );
+        assert!(stata.feedback_open());
+        assert_eq!(stata.feedback_place(), "Stata mode");
+        // and the Help menu's entry
+        let mut menu = App::new(&ctx);
+        menu.perform(&ctx, Action::OpenFeedback);
+        assert!(menu.feedback_open());
+        run_frame(&mut menu, &ctx, vec![], 700.0);
     }
 
     #[test]
