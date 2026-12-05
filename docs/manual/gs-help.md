@@ -21,7 +21,7 @@ The same page is the dialog's entry in this manual's reference volumes, with the
 
 - two guides to read through: this Getting Started and the [User's Guide](index);
 - reference volumes with an entry for every dialog: Data, Statistics, Panel data, Survival analysis, Survey data, Multilevel models, Time series, Multivariate analysis, Causal inference and selection, Structural equations and meta-analysis, Bayesian analysis and machine learning, Graphs, and Reports;
-- a Stata mode volume, with an entry for every Stata command RCraft runs.
+- a [Stata mode](u-stata-mode) volume, with an entry for every Stata command RCraft runs.
 
 **Save as PDF**, at the top of every page, saves the whole manual as one PDF with its contents and index. On a page of a volume, a second button saves that volume alone. The manual needs no network.
 

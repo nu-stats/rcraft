@@ -4,7 +4,7 @@ A data frame is R's table: one row for each observation and one column, called a
 
 ## Types
 
-The Variables tab gives each variable's type beside its name, and the box under the data frame's name lists only one kind at a time.
+The [Variables tab](data-and-properties) gives each variable's type beside its name, and the box under the data frame's name lists only one kind at a time.
 
 - **Numbers.** R stores most numbers as `double` (a decimal number) and whole numbers counted or read as such as `integer`. Statistics dialogs that need a number offer these.
 - **Text.** R calls it `character`. A text variable can be used to split or group, and many dialogs turn it into categories when they need to.
@@ -17,9 +17,9 @@ Hold the mouse over a variable's name for its R class, its label and its value l
 
 ## Variable labels and value labels
 
-A **variable label** is a longer description of a variable, such as "Weight in thousands of pounds" for `wt`. It shows in Variables and Properties. **Data > Variable label** sets one.
+A **variable label** is a longer description of a variable, such as "Weight in thousands of pounds" for `wt`. It shows in Variables and [Properties](data-and-properties). **Data > Variable label** sets one.
 
-**Value labels** say what each code of a variable means, such as `1 = Low; 2 = Medium; 3 = High`. The values themselves stay numbers, so models and tests use the codes. The Data tab shows the labels, the codes, or both. **Data > Value labels** sets them, and **Data > Labelled to factor** turns a labelled variable into a factor whose levels are the labels.
+**Value labels** say what each code of a variable means, such as `1 = Low; 2 = Medium; 3 = High`. The values themselves stay numbers, so models and tests use the codes. The [Data tab](data-and-properties) shows the labels, the codes, or both. **Data > Value labels** sets them, and **Data > Labelled to factor** turns a labelled variable into a factor whose levels are the labels.
 
 Labels read from a `.dta` or `.sav` file come in with it, and **File > Stata, SPSS or SAS** writes them back out.
 

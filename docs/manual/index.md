@@ -1,15 +1,36 @@
 # RCraft manual
 
-RCraft is a window for R. You click through menus, and RCraft writes the R code, runs it in your own copy of R and shows what came back. The manual comes in volumes, as Stata's do: two guides to read through, then reference volumes with an entry for every dialog and for every Stata command Stata mode runs.
+RCraft is a window for R. You click through menus, and RCraft writes the R code, runs it in your own copy of R and shows what came back. The manual comes in volumes, as Stata's do: two guides to read through, then reference volumes with an entry for every dialog and for every Stata command Stata mode runs. Every name in blue is a link.
 
-## Getting Started
+Go straight to the [Index by volume](manual-index) or the [Index A to Z](manual-index-az): every term in the manual, each a link to its page.
+
+## Volumes
+
+- [[GS](vol-gs)] [Getting Started](vol-gs)
+- [[U](vol-u)] [User's Guide](vol-u)
+- [[D](vol-d)] [Data](vol-d)
+- [[R](vol-r)] [Statistics](vol-r)
+- [[XT](vol-xt)] [Panel data](vol-xt)
+- [[ST](vol-st)] [Survival analysis](vol-st)
+- [[SVY](vol-svy)] [Survey data](vol-svy)
+- [[ME](vol-me)] [Multilevel models](vol-me)
+- [[TS](vol-ts)] [Time series](vol-ts)
+- [[MV](vol-mv)] [Multivariate analysis](vol-mv)
+- [[CI](vol-ci)] [Causal inference and selection](vol-ci)
+- [[SEM](vol-sem)] [Structural equations and meta-analysis](vol-sem)
+- [[BAYES](vol-bayes)] [Bayesian analysis, resampling and machine learning](vol-bayes)
+- [[G](vol-g)] [Graphs](vol-g)
+- [[RPT](vol-rpt)] [Reports and tables](vol-rpt)
+- [[SM](vol-sm)] [Stata mode](vol-sm)
+
+## [GS] Getting Started
 
 - [Getting started](getting-started): what RCraft needs, the first start, and the parts of the window.
 - [A first session](gs-first-session): example data, a summary, a plot, a model and a saved project, step by step.
 - [Your own data](gs-your-data): reading your files, labels from Stata and SPSS, and writing data back out.
 - [Getting help](gs-help): the Help window, each dialog's page, R's help and this manual.
 
-## User's Guide
+## [U] User's Guide
 
 - [The menus](menus): what each menu holds.
 - [How a dialog works](u-dialogs): the parts of every dialog, its checks, and what happens after Run.
@@ -31,19 +52,19 @@ RCraft is a window for R. You click through menus, and RCraft writes the R code,
 
 Each entry gives a dialog's menu, what it does, its options, the R it writes and the packages that needs, the Stata command that does the same work, and the entries near it. A Stata command's entry says where R and Stata differ and what RCraft's R does about it.
 
-- [D] [Data](vol-d): files, variables, rows, combining and reshaping.
-- [R] [Statistics](vol-r): summaries, tests, linear and generalised models, and what to do with a fitted model.
-- [XT] [Panel data](vol-xt), [ST] [Survival analysis](vol-st), [SVY] [Survey data](vol-svy) and [ME] [Multilevel models](vol-me).
-- [TS] [Time series](vol-ts), [MV] [Multivariate analysis](vol-mv) and [CI] [Causal inference and selection](vol-ci).
-- [SEM] [Structural equations and meta-analysis](vol-sem) and [BAYES] [Bayesian analysis, resampling and machine learning](vol-bayes).
-- [G] [Graphs](vol-g) and [RPT] [Reports and tables](vol-rpt).
-- [SM] [Stata mode](vol-sm): every Stata command Stata mode runs.
+- [[D](vol-d)] [Data](vol-d): files, variables, rows, combining and reshaping.
+- [[R](vol-r)] [Statistics](vol-r): summaries, tests, linear and generalised models, and what to do with a fitted model.
+- [[XT](vol-xt)] [Panel data](vol-xt), [[ST](vol-st)] [Survival analysis](vol-st), [[SVY](vol-svy)] [Survey data](vol-svy) and [[ME](vol-me)] [Multilevel models](vol-me).
+- [[TS](vol-ts)] [Time series](vol-ts), [[MV](vol-mv)] [Multivariate analysis](vol-mv) and [[CI](vol-ci)] [Causal inference and selection](vol-ci).
+- [[SEM](vol-sem)] [Structural equations and meta-analysis](vol-sem) and [[BAYES](vol-bayes)] [Bayesian analysis, resampling and machine learning](vol-bayes).
+- [[G](vol-g)] [Graphs](vol-g) and [[RPT](vol-rpt)] [Reports and tables](vol-rpt).
+- [[SM](vol-sm)] [Stata mode](vol-sm): every Stata command Stata mode runs.
 
 ## Finding things
 
-The index lists every term in the manual, each a link to its page: the [Index by volume](manual-index) has each volume's terms from A to Z under its code, and the [Index A to Z](manual-index-az) has them all from A to Z, each with its volume's code after it, as `[D]` for Data.
+The index lists every term in the manual, each a link to its page: the [Index by volume](manual-index) has each volume's terms from A to Z under its code, and the [Index A to Z](manual-index-az) has them all from A to Z, each with its volume's code after it, as [[D](vol-d)] for [Data](vol-d).
 
-Type a word in the box at the top of this window and press Search: the pages of this manual, its entries and R's own help pages are listed together, best fit first. With no R running, the manual alone is searched. In the Command window, `help rcraft` opens this page.
+Type a word in the box at the top of this window and press Search: the pages of this manual, its entries and R's own help pages are listed together, best fit first. With no R running, the manual alone is searched. In the [Command window](command-window), `help rcraft` opens this page.
 
 The manual works with no network. R's own help for a function is one click away from any page that names it, for example [lm](help:lm).
 

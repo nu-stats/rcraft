@@ -26,7 +26,7 @@ A file that cannot be read says why in plain words, with R's own message under i
 
 ## Labels from Stata, SPSS and SAS
 
-A `.dta` or `.sav` file keeps its labels. Variables lists each variable's label beside its name, and a variable with value labels shows the labels in the Data tab (**Show labelled values as** switches to the codes, or both). **Data > Labelled to factor** turns a labelled variable into a factor whose levels are its labels. See [variables and labels](u-variables).
+A `.dta` or `.sav` file keeps its labels. Variables lists each variable's label beside its name, and a variable with value labels shows the labels in the [Data tab](data-and-properties) (**Show labelled values as** switches to the codes, or both). **Data > Labelled to factor** turns a labelled variable into a factor whose levels are its labels. See [variables and labels](u-variables).
 
 The **Conversion report** under the Variables list says what came over from R as it was, what is shown as text only, and what was dropped.
 

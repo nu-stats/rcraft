@@ -14,11 +14,11 @@ If R does not answer at all, **Session > Restart R** starts a fresh R. The objec
 
 ## A dialog is greyed out
 
-A dialog that needs a data frame stays greyed out until one is loaded: use **File > Use my file** or **File > Example data**, and check the data frame chosen at the top of the Variables tab. Inside a dialog, **Run** stays greyed out until every choice is right; the choice in orange says what is missing. **Export plot** waits for a plot to be drawn.
+A dialog that needs a data frame stays greyed out until one is loaded: use **File > Use my file** or **File > Example data**, and check the data frame chosen at the top of the [Variables tab](data-and-properties). Inside a dialog, **Run** stays greyed out until every choice is right; the choice in orange says what is missing. **Export plot** waits for a plot to be drawn.
 
 ## A package will not install
 
-The Packages window reads R's message and says in plain words what went wrong and what to do on this system:
+The [Packages window](packages) reads R's message and says in plain words what went wrong and what to do on this system:
 
 - **No compiler.** The package had to be built from source and this computer has no compiler. Ask for a ready-built package instead (on Windows and macOS CRAN has them for most packages), or install the tools: Rtools on Windows, the Xcode command line tools on macOS, the build tools of your Linux distribution.
 - **A missing system library.** The package needs a library from the operating system. The message names it, and on Linux it is installed with the distribution's package manager.
@@ -30,7 +30,7 @@ A message RCraft does not recognise is shown as R gave it.
 
 ## A Stata command does not run
 
-In Stata mode, a line that does not translate is marked with the reason, and nothing runs for it. The [Stata mode volume](vol-sm) lists every command that does. When a result differs from Stata's, the note under the line and **Help > Stata and R: what differs** say why. See [Stata mode and do-files](u-stata-mode).
+In [Stata mode](u-stata-mode), a line that does not translate is marked with the reason, and nothing runs for it. The [Stata mode volume](vol-sm) lists every command that does. When a result differs from Stata's, the note under the line and **Help > Stata and R: what differs** say why. See [Stata mode and do-files](u-stata-mode).
 
 ## The numbers differ from another program
 

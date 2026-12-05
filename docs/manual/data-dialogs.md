@@ -1,6 +1,6 @@
 # The Data menu
 
-The Data menu changes the data frame shown in Variables: its variables, its rows, or its shape. Choose the data frame in the box at the top of the Variables tab first. Until one is loaded, the entries are greyed out.
+The Data menu changes the data frame shown in Variables: its variables, its rows, or its shape. Choose the data frame in the box at the top of the [Variables tab](data-and-properties) first. Until one is loaded, the entries are greyed out.
 
 ## How a Data dialog works
 
@@ -69,6 +69,6 @@ Join and Append need a second data frame in the session; until there is one, the
 
 ## Objects
 
-Right-click an object in the Objects tab for **Rename object**, **Remove object** (which cannot be undone; files on disk are not touched) and **Save object**, which writes it to an `.rds` file that **Use my file** opens again exactly as it was. A fitted model's right-click menu has more: see [the Statistics menu](statistics-dialogs).
+Right-click an object in the [Objects tab](data-and-properties) for **Rename object**, **Remove object** (which cannot be undone; files on disk are not touched) and **Save object**, which writes it to an `.rds` file that **Use my file** opens again exactly as it was. A fitted model's right-click menu has more: see [the Statistics menu](statistics-dialogs).
 
 To see the rows themselves, use [the Data tab](data-and-properties).

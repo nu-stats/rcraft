@@ -1819,7 +1819,7 @@ if let Some(of) = index.views().map(|v| v.views_of(&p.name)) {                  
                             .color(pal.dim),
                     );
                     for l in d.links.iter().chain(d.bug_reports.iter()) {
-                        if ui.link(l).clicked() {
+                        if crate::look::link(ui, l).clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(l));
                         }
                     }
@@ -3256,7 +3256,7 @@ impl PackagesWindow {
                     {
                         go = Some((String::new(), Some(view.name.clone())));
                     }
-                    if !view.url.is_empty() && ui.link("Its web page").clicked() {
+                    if !view.url.is_empty() && crate::look::link(ui, "Its web page").clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(&view.url));
                     }
                 });
@@ -3268,7 +3268,8 @@ impl PackagesWindow {
                         for p in &view.packages {
                             let known = index.index().and_then(|ix| ix.get(&p.name));
                             ui.horizontal(|ui| {
-                                if ui.link(RichText::new(&p.name).strong()).clicked() {
+                                if crate::look::link(ui, RichText::new(&p.name).strong()).clicked()
+                                {
                                     go = Some((p.name.clone(), None));
                                 }
                                 if p.core {

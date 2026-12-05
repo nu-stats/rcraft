@@ -8,7 +8,7 @@ Every entry of the Data, Statistics, Graphs and Reports menus, and of a fitted m
 
 From top to bottom:
 
-1. **What it does**, in a line, and the data frame it works on: the one chosen at the top of the Variables tab.
+1. **What it does**, in a line, and the data frame it works on: the one chosen at the top of the [Variables tab](data-and-properties).
 2. **The choices.** Variables are picked from lists that offer only the columns that fit (a number for an outcome, say). Some choices are lists of options, boxes to tick, numbers, or short pieces of R such as a condition.
 3. **Where the result goes.** A Data dialog has **Put the result in**: the data frame's own name replaces it, a new name keeps the original and makes a new data frame. A model has **Save the model as** (`model` for a linear model), the name the fitted model keeps in R.
 4. **Code style**, in the dialogs that offer one: **Base R**, which needs no package, or **Tidyverse (dplyr)**. The default comes from **Edit > Preferences**.
@@ -38,8 +38,8 @@ A dialog does nothing R could not do with the same code typed at the Command lin
 
 ## Help for a dialog
 
-**Help** opens the dialog's own page in the Help window: every choice and what it means, an example of the R it writes, and links to R's help for the functions it calls. See [getting help](gs-help).
+**Help** opens the dialog's own page in the [Help window](gs-help): every choice and what it means, an example of the R it writes, and links to R's help for the functions it calls. See [getting help](gs-help).
 
 ## Dialogs from plugins
 
-A dialog can also come from a plugin: a short text file that adds a menu entry for any R function. It works the same way as a built-in dialog. See [plugins](u-plugins).
+A dialog can also come from a [plugin](u-plugins): a short text file that adds a menu entry for any R function. It works the same way as a built-in dialog. See [plugins](u-plugins).

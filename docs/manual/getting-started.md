@@ -7,7 +7,7 @@ This volume takes you from starting RCraft to a saved piece of work. Read the ch
 - This chapter: what RCraft needs, the first start, and the parts of the window.
 - [A first session](gs-first-session): load example data, summarise it, draw it, fit a model and save the work, step by step.
 - [Your own data](gs-your-data): reading your files, and writing data back out.
-- [Getting help](gs-help): the Help window, each dialog's own page, R's help and this manual.
+- [Getting help](gs-help): the [Help window](gs-help), each dialog's own page, R's help and this manual.
 
 ## What RCraft needs
 

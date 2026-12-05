@@ -14,7 +14,7 @@ Press Tab to complete the word before the cursor. R itself answers, so it comple
 
 ## Help from the Command window
 
-These open the Help window and run nothing in R:
+These open the [Help window](gs-help) and run nothing in R:
 
 - `?mean`, `help(mean)` or `help mean`: the help page for a function.
 - `??regression` or `help search regression`: a search of the help pages of the installed packages.
@@ -28,6 +28,6 @@ A few short commands do what the [Packages](packages) window does: `rc search pa
 
 ## Stata mode
 
-The **Stata** switch on the Command and Script panes turns on Stata mode. Then you type Stata, RCraft translates it into R, and runs the R. In Results each line shows as Stata shows it, with the R it became under it and notes about anything that differs. Tab completes Stata commands, the variables of the data in memory, and file names. The Up and Down arrows recall the Stata you typed, not the R.
+The **Stata** switch on the Command and Script panes turns on [Stata mode](u-stata-mode). Then you type Stata, RCraft translates it into R, and runs the R. In Results each line shows as Stata shows it, with the R it became under it and notes about anything that differs. Tab completes Stata commands, the variables of the data in memory, and file names. The Up and Down arrows recall the Stata you typed, not the R.
 
-A command RCraft cannot translate is marked, not guessed. Help > **Stata and R: what differs** says where R's results differ from Stata's. File > **Run do-file** runs a whole do-file the same way.
+A command RCraft cannot translate is marked, not guessed. Help > **Stata and R: what differs** says where R's results differ from Stata's. File > **Run do-file** runs a whole [do-file](u-stata-mode) the same way.

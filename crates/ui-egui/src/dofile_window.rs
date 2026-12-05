@@ -806,8 +806,7 @@ impl DoFileWindow {
                             ui.label(RichText::new(printed.trim_end()).monospace().size(12.0));
                         }
                         if rcraft_statatr::differences::for_line(&line.stata).is_some()
-                            && ui
-                                .link("Where Stata and R differ for this command")
+                            && crate::look::link(ui, "Where Stata and R differ for this command")
                                 .clicked()
                         {
                             out = Some(DoFileOut::Guide(line.stata.clone()));

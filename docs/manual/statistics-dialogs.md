@@ -46,6 +46,6 @@ One-sample, two-sample and paired t-tests; a test of proportions and the exact b
 
 ## After a model
 
-Right-click a fitted model in the Objects tab and open its **Model** menu. It offers what works for that kind of model, such as **Model fit**, **Compare models**, **Predicted values and residuals**, **Model diagnostics**, **Diagnostic plots**, **Robust standard errors**, **Test terms**, **Average marginal effects**, **Sums of squares (Type II/III)** and **Custom contrasts**. A Bayesian model has its own (posterior predictions, trace plots and checks, comparison by loo), a time-series model has **Forecast**, and **Model table** puts models side by side in one table for a [report](projects-and-reporting).
+Right-click a fitted model in the [Objects tab](data-and-properties) and open its **Model** menu. It offers what works for that kind of model, such as **Model fit**, **Compare models**, **Predicted values and residuals**, **Model diagnostics**, **Diagnostic plots**, **Robust standard errors**, **Test terms**, **Average marginal effects**, **Sums of squares (Type II/III)** and **Custom contrasts**. A Bayesian model has its own (posterior predictions, trace plots and checks, comparison by loo), a time-series model has **Forecast**, and **Model table** puts models side by side in one table for a [report](projects-and-reporting).
 
 Each dialog's Help button says what every choice means. For the R functions behind them, see R's own help, for example [lm](help:lm) or [glm](help:glm).
