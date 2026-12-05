@@ -1,0 +1,1532 @@
+//! TEMPORARY sweep harness (2026-12-05), not to be committed as source.
+//! A copy is kept as plan/sweep-harness-2026-12-05.rs.txt.
+//! Drives the real App against the user's own R (as the app finds it) and
+//! records every outcome. Widens the 2026-11-26 harness: both styles, every
+//! choice of every dialog, model dialogs on fitted models, plugins, a wider
+//! Stata set, Tab completion, Help (pages, links, PDFs, search, link colours),
+//! Feedback, Preferences, Plugins window, projects, rc commands, import,
+//! Data/Variables/Properties, graphs and export, the portable-R offer (fake),
+//! and error paths.
+//! Run: cargo test -p rcraft-ui-egui sweep_ -- --ignored --nocapture --test-threads=1
+//! Output: SWEEP_OUT (a folder), one TSV per sweep.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use egui::{Event, Modifiers, PointerButton, Pos2};
+use rcraft_rcodegen::dialog::{
+    ColumnInfo, Context, Dialog, Frame, TextDefault, TextRule, Values, VarKind, Widget,
+};
+
+use super::*;
+
+static START: OnceLock<Instant> = OnceLock::new();
+fn now() -> f64 {
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+fn out_dir() -> PathBuf {
+    let d = std::env::var("SWEEP_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir().join("rcraft-sweep"));
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+fn dir_s() -> String {
+    out_dir().display().to_string().replace('\\', "/")
+}
+
+const W: f32 = 1200.0;
+const H: f32 = 800.0;
+
+/// One drawn piece of text: its words, where, its colour.
+#[derive(Clone, Debug)]
+struct Drawn {
+    text: String,
+    rect: egui::Rect,
+    color: egui::Color32,
+}
+
+fn collect(shape: &egui::Shape, out: &mut Vec<Drawn>) {
+    match shape {
+        egui::Shape::Vec(v) => {
+            for s in v {
+                collect(s, out);
+            }
+        }
+        egui::Shape::Text(t) => {
+            let rect = t.galley.rect.translate(t.pos.to_vec2());
+            let job = &t.galley.job;
+            if job.sections.len() <= 1 {
+                let color = t
+                    .override_text_color
+                    .or_else(|| job.sections.first().map(|s| s.format.color))
+                    .unwrap_or(t.fallback_color);
+                out.push(Drawn { text: t.galley.text().to_string(), rect, color });
+            } else {
+                // the whole galley, then each section with its own colour
+                out.push(Drawn { text: t.galley.text().to_string(), rect, color: t.fallback_color });
+                for (i, s) in job.sections.iter().enumerate() {
+                    let text = job.text.get(s.byte_range.clone()).unwrap_or("").to_string();
+                    let color = t.override_text_color.unwrap_or(s.format.color);
+                    let mut r = egui::Rect::NOTHING;
+                    for row in &t.galley.rows {
+                        for g in &row.glyphs {
+                            if g.section_index as usize == i {
+                                r = r.union(egui::Rect::from_min_max(egui::pos2(g.pos.x, row.rect.min.y), egui::pos2(g.pos.x + g.advance_width, row.rect.max.y)));
+                            }
+                        }
+                    }
+                    let rect = if r.is_positive() { r.translate(t.pos.to_vec2()) } else { rect };
+                    out.push(Drawn { text, rect, color });
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn frame_ev(app: &mut App, ctx: &egui::Context, events: Vec<Event>) -> Vec<Drawn> {
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(W, H));
+    let raw = egui::RawInput { screen_rect: Some(screen), time: Some(now()), events, ..Default::default() };
+    let out = ctx.run(raw, |ctx| app.ui(ctx));
+    let mut drawn = Vec::new();
+    for c in &out.shapes {
+        collect(&c.shape, &mut drawn);
+    }
+    drawn
+}
+
+fn frames(app: &mut App, ctx: &egui::Context, secs: u64) -> bool {
+    let started = Instant::now();
+    for _ in 0..3 {
+        frame_ev(app, ctx, vec![]);
+    }
+    while started.elapsed() < Duration::from_secs(secs) {
+        frame_ev(app, ctx, vec![]);
+        if app.is_settled() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+fn frames_until(app: &mut App, ctx: &egui::Context, secs: u64, done: impl Fn(&App) -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(secs) {
+        frame_ev(app, ctx, vec![]);
+        if done(app) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    false
+}
+
+fn click_at(app: &mut App, ctx: &egui::Context, pos: Pos2) {
+    frame_ev(app, ctx, vec![Event::PointerMoved(pos)]);
+    frame_ev(
+        app,
+        ctx,
+        vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }],
+    );
+    frame_ev(
+        app,
+        ctx,
+        vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }],
+    );
+    frame_ev(app, ctx, vec![]);
+}
+
+/// Clicks the last-drawn text that matches (exactly, trimmed; else starts with).
+fn click_text(app: &mut App, ctx: &egui::Context, label: &str) -> bool {
+    let drawn = frame_ev(app, ctx, vec![]);
+    let hit = drawn
+        .iter()
+        .rev()
+        .find(|d| d.text.trim() == label)
+        .or_else(|| drawn.iter().rev().find(|d| d.text.trim().starts_with(label)))
+        .map(|d| d.rect.center());
+    match hit {
+        Some(p) => {
+            click_at(app, ctx, p);
+            true
+        }
+        None => false,
+    }
+}
+
+fn screen_text(app: &mut App, ctx: &egui::Context) -> String {
+    let drawn = frame_ev(app, ctx, vec![]);
+    let mut seen = Vec::new();
+    for d in drawn {
+        let t = d.text.trim().to_string();
+        if !t.is_empty() && !seen.contains(&t) {
+            seen.push(t);
+        }
+    }
+    seen.join(" | ")
+}
+
+fn clean(s: &str) -> String {
+    let s: String = s.replace(['\t', '\r'], " ").replace('\n', " ⏎ ");
+    let s = s.trim().to_string();
+    if s.chars().count() > 700 {
+        s.chars().take(700).collect::<String>() + "…"
+    } else {
+        s
+    }
+}
+
+fn block_text(block: &rcraft_engine::ResultBlock) -> String {
+    let mut text = String::new();
+    for item in &block.items {
+        match item {
+            Item::Text { text: t, .. } => text.push_str(t.as_str()),
+            Item::Warning(w) => {
+                let _ = write!(text, " [WARNING: {w}] ");
+            }
+            Item::Error { message, call } => {
+                let _ = write!(text, " [ERROR: {message} | call: {call}] ");
+            }
+            Item::Notice(n) => {
+                let _ = write!(text, " [NOTICE: {n}] ");
+            }
+            Item::Plot { .. } => text.push_str(" [PLOT] "),
+            #[allow(unreachable_patterns)]
+            _ => text.push_str(" [OTHER] "),
+        }
+    }
+    text
+}
+
+fn newest(app: &App) -> (String, String) {
+    let Some(engine) = app.engine() else { return ("no-engine".into(), String::new()) };
+    let Some(block) = engine.results().blocks().last() else { return ("no-block".into(), String::new()) };
+    (format!("{:?}", block.outcome), block_text(block))
+}
+
+fn nblocks(app: &App) -> usize {
+    app.engine().map(|e| e.results().blocks().len()).unwrap_or(0)
+}
+
+fn start(ctx: &egui::Context) -> Option<App> {
+    let mut app = App::new(ctx);
+    app.keep_settings(false);
+    app.use_recent(rcraft_rhost::recent::Recent::at(None));
+    frames(&mut app, ctx, 120);
+    if !app.is_ready() {
+        eprintln!("R did not start");
+        return None;
+    }
+    Some(app)
+}
+
+fn r(app: &mut App, ctx: &egui::Context, code: &str) -> (String, String) {
+    app.perform(ctx, Action::Submit(Source::Typed, code.to_string()));
+    frames(app, ctx, 180);
+    newest(app)
+}
+
+fn setup_code(dir: &str) -> String {
+    format!(
+        "setwd(\"{dir}\"); set.seed(1); sweep_df <- data.frame(id = 1:60, t = rep(1:6, 10), x = rnorm(60), y = rnorm(60, 5), z = runif(60), \
+         w = rexp(60) + 0.1, n = rpois(60, 3), g = factor(sample(c(\"a\",\"b\",\"c\"), 60, TRUE)), h = factor(sample(c(\"lo\",\"hi\"), 60, TRUE)), \
+         s = sample(c(\"red\",\"green\",\"blue\"), 60, TRUE), b = sample(c(TRUE,FALSE), 60, TRUE), d = as.Date(\"2020-01-01\") + 0:59, \
+         stringsAsFactors = FALSE); sweep_df$y01 <- as.integer(sweep_df$y > 5); sweep_df$pid <- (sweep_df$id - 1) %/% 6 + 1; \
+         sweep_df$x[c(7, 19)] <- NA; sweep_df2 <- data.frame(id = 1:60, k = rnorm(60)); invisible(TRUE)"
+    )
+}
+
+fn models_code() -> &'static str {
+    "sweep_lm <- lm(y ~ x + z + g, data = sweep_df); sweep_glm <- glm(y01 ~ x + z, family = binomial, data = sweep_df); \
+     sweep_aov <- aov(y ~ g, data = sweep_df); sweep_cox <- survival::coxph(survival::Surv(t, y01) ~ x + z, data = sweep_df); \
+     sweep_ts <- arima(ts(sweep_df$y), order = c(1, 0, 0)); \
+     sweep_lmer <- if (requireNamespace('lme4', quietly = TRUE)) lme4::lmer(y ~ x + (1 | pid), data = sweep_df) else NULL; \
+     sweep_tab <- table(sweep_df$g, sweep_df$h); invisible(TRUE)"
+}
+
+const MODELS: &[&str] = &["sweep_lm", "sweep_glm", "sweep_aov", "sweep_cox", "sweep_ts", "sweep_lmer", "sweep_tab", "sweep_df"];
+
+fn context() -> Context {
+    use VarKind::*;
+    let cols = [
+        ("id", Number), ("t", Number), ("x", Number), ("y", Number), ("z", Number), ("w", Number), ("n", Number),
+        ("g", Factor), ("h", Factor), ("s", Text), ("b", Logical), ("d", Date), ("y01", Number), ("pid", Number),
+    ];
+    Context {
+        dataset: "sweep_df".into(),
+        columns: cols.iter().map(|(n, k)| ColumnInfo { name: n.to_string(), kind: *k }).collect(),
+        frames: vec![Frame {
+            name: "sweep_df2".into(),
+            columns: vec![
+                ColumnInfo { name: "id".into(), kind: Number },
+                ColumnInfo { name: "k".into(), kind: Number },
+            ],
+        }],
+    }
+}
+
+fn pick(ctx: &Context, kinds: &[VarKind], used: &mut Vec<String>, n: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let order = ["y", "x", "z", "w", "n", "g", "h", "s", "b", "d", "id", "t", "y01", "pid"];
+    for name in order {
+        if out.len() >= n {
+            break;
+        }
+        let Some(c) = ctx.column(name) else { continue };
+        if !kinds.is_empty() && !kinds.contains(&c.kind) {
+            continue;
+        }
+        if used.iter().any(|u| u == name) {
+            continue;
+        }
+        used.push(name.to_string());
+        out.push(name.to_string());
+    }
+    out
+}
+
+/// The harness's choices for a dialog: defaults, columns picked in order,
+/// texts given a sensible value when empty.
+fn fill(spec: &dyn Dialog, dctx: &Context) -> Values {
+    let ds = dir_s();
+    let mut values = spec.defaults(dctx);
+    let mut used = Vec::new();
+    for w in spec.widgets() {
+        match *w {
+            Widget::Variable { id, kinds, .. } => {
+                if dctx.columns.is_empty() {
+                    continue;
+                }
+                if let Some(v) = pick(dctx, kinds, &mut used, 1).pop() {
+                    values.set_text(id, v);
+                }
+            }
+            Widget::Variables { id, kinds, min, .. } => {
+                if dctx.columns.is_empty() {
+                    continue;
+                }
+                values.set_list(id, pick(dctx, kinds, &mut used, min.max(1)));
+            }
+            Widget::Text { id, default, rule, .. } => {
+                let cur = values.text(id).to_string();
+                let v = match rule {
+                    TextRule::Expression if cur.is_empty() => "x > 0".to_string(),
+                    TextRule::Number if cur.is_empty() => "2".to_string(),
+                    TextRule::Name if cur.is_empty() => format!("sweep_new_{id}"),
+                    TextRule::SavePath if cur.is_empty() || matches!(default, TextDefault::Empty) => {
+                        format!("{ds}/sweep_{id}.csv")
+                    }
+                    _ => cur,
+                };
+                values.set_text(id, v);
+            }
+            Widget::Frame { id, .. } => values.set_text(id, "sweep_df2"),
+            Widget::FrameVariables { id, .. } => values.set_list(id, vec!["id".into()]),
+            _ => {}
+        }
+    }
+    values
+}
+
+/// Variants: the harness's choices, each other option of each choice, and
+/// every check flipped.
+fn variants(spec: &dyn Dialog, base: &Values) -> Vec<(String, Values)> {
+    let mut out = vec![("base".to_string(), base.clone())];
+    let mut flipped = base.clone();
+    let mut any_check = false;
+    for w in spec.widgets() {
+        match *w {
+            Widget::Choice { id, options, default, .. } => {
+                for o in options {
+                    if o.value == default {
+                        continue;
+                    }
+                    let mut v = base.clone();
+                    v.set_text(id, o.value);
+                    out.push((format!("{id}={}", o.value), v));
+                }
+            }
+            Widget::Check { id, .. } => {
+                let now = flipped.flag(id);
+                flipped.set_flag(id, !now);
+                any_check = true;
+            }
+            _ => {}
+        }
+    }
+    if any_check {
+        out.push(("checks-flipped".into(), flipped));
+    }
+    out
+}
+
+fn installed(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+    let (_, pk) = r(app, ctx, "cat(paste(sort(unique(rownames(installed.packages()))), collapse = \" \"))");
+    pk.split_whitespace().map(str::to_string).collect()
+}
+
+fn run_dialog(
+    app: &mut App,
+    ctx: &egui::Context,
+    spec: &dyn Dialog,
+    dctx: &Context,
+    values: &Values,
+    style: rcraft_rcodegen::dialog::Style,
+    installed: &[String],
+) -> (String, String, String) {
+    let missing: Vec<&str> = spec.packages(style).into_iter().filter(|p| !installed.iter().any(|i| i == p)).collect();
+    let code = match spec.generate(dctx, values, style) {
+        Ok(c) => c,
+        Err(p) => {
+            let why: Vec<String> = p.iter().map(|p| format!("{}: {}", p.widget, p.message)).collect();
+            return ("harness-could-not-fill".into(), clean(&why.join("; ")), String::new());
+        }
+    };
+    if !missing.is_empty() {
+        return ("package-not-installed".into(), missing.join(","), clean(&code));
+    }
+    let started = Instant::now();
+    let before = nblocks(app);
+    app.perform(ctx, Action::Submit(Source::Menu(spec.menu().to_string()), code.clone()));
+    let settled = frames(app, ctx, 240);
+    let (o, t) = if nblocks(app) > before { newest(app) } else { ("no-new-block".into(), String::new()) };
+    let status = if !settled { "TIMEOUT".to_string() } else { o };
+    if !settled {
+        app.perform(ctx, Action::Interrupt);
+        frames(app, ctx, 30);
+    }
+    let msg = app.message.clone().unwrap_or_default();
+    (status, format!("{:.1}s {} {}", started.elapsed().as_secs_f32(), clean(&t), if msg.is_empty() { String::new() } else { format!("[APP MESSAGE: {}]", clean(&msg)) }), clean(&code))
+}
+
+#[test]
+#[ignore]
+fn sweep_catalog() {
+    let ctx = egui::Context::default();
+    let Some(mut app) = start(&ctx) else { return };
+    let dir = out_dir();
+    let ds = dir_s();
+    let version = app.engine().map(|e| e.r_version().to_string()).unwrap_or_default();
+    let inst = installed(&mut app, &ctx);
+    let (_, libs) = r(&mut app, &ctx, "cat(.libPaths(), sep = ' ; ')");
+    let mut tsv = format!("# R: {version}\n# libPaths: {}\n# packages installed: {}\nmenu\tvariant\tstyle\tstatus\tdetail\tcode\n", clean(&libs), inst.len());
+    let dctx = context();
+    let only = std::env::var("SWEEP_ONLY").unwrap_or_default();
+    for spec in rcraft_catalog::all_specs() {
+        if !only.is_empty() && !spec.menu.contains(&only) {
+            continue;
+        }
+        let object = rcraft_catalog::data::is_object_menu(spec.menu);
+        let targets: Vec<Context> = if object {
+            MODELS.iter().map(|m| Context { dataset: m.to_string(), columns: vec![], frames: vec![] }).collect()
+        } else if spec.entry == rcraft_catalog::plot_export::EXPORT_PLOT.entry {
+            vec![Context { dataset: "(plot)".into(), columns: vec![], frames: vec![] }]
+        } else {
+            vec![dctx.clone()]
+        };
+        for target in targets {
+            let base = fill(spec, &target);
+            let mut seen: Vec<String> = Vec::new();
+            for (vname, values) in variants(spec, &base) {
+                for &style in spec.styles {
+                    let key = spec.generate(&target, &values, style).unwrap_or_default();
+                    if !key.is_empty() && seen.contains(&key) {
+                        continue;
+                    }
+                    seen.push(key);
+                    let (o, _) = r(&mut app, &ctx, &format!("{}; {}; grDevices::png('{ds}/sweep_plot.png'); plot(1:3); grDevices::dev.off()", setup_code(&ds), models_code()));
+                    if o != "Some(Ok)" {
+                        let _ = writeln!(tsv, "SETUP\t\t\tsetup-failed\t\t");
+                    }
+                    let (status, detail, code) = run_dialog(&mut app, &ctx, spec, &target, &values, style, &inst);
+                    let vn = if object { format!("{} on {}", vname, target.dataset) } else { vname.clone() };
+                    let _ = writeln!(tsv, "{}\t{}\t{:?}\t{}\t{}\t{}", spec.menu, vn, style, status, detail, code);
+                }
+            }
+            let _ = std::fs::write(dir.join("catalog.tsv"), &tsv);
+        }
+    }
+    let _ = std::fs::write(dir.join("catalog.tsv"), &tsv);
+}
+
+const PLUGINS: &[(&str, &str)] = &[
+    (
+        "robust.toml",
+        "menu = \"Statistics > My tools > Robust regression\"\nabout = \"Robust linear regression with MASS::rlm\"\nneeds = [\"MASS\"]\n\
+         code = \"{out} <- MASS::rlm({y} ~ {x}, data = {data})\\nsummary({out})\"\n\n\
+         [[widget]]\nkind = \"variable\"\nname = \"y\"\nlabel = \"Outcome\"\nfilter = \"numeric\"\n\n\
+         [[widget]]\nkind = \"variables\"\nname = \"x\"\nlabel = \"Predictors\"\n\n\
+         [[widget]]\nkind = \"output\"\nname = \"out\"\nlabel = \"Put the model in\"\ndefault = \"robust_fit\"\n",
+    ),
+    (
+        "every.toml",
+        "menu = \"Data > Sweep > Every widget\"\nabout = \"Uses every widget kind\"\n\
+         code = \"r <- head({data}[[{v:string}]], {k}); print(r); print({flag}); print({label}); print({how}); print(nrow({other})); print({vs:string})\"\n\n\
+         [[widget]]\nkind = \"variable\"\nname = \"v\"\nfilter = \"any\"\n\n\
+         [[widget]]\nkind = \"number\"\nname = \"k\"\ndefault = \"3\"\n\n\
+         [[widget]]\nkind = \"check\"\nname = \"flag\"\ndefault = true\n\n\
+         [[widget]]\nkind = \"text\"\nname = \"label\"\ndefault = \"hello world\"\n\n\
+         [[widget]]\nkind = \"choice\"\nname = \"how\"\noptions = [{ value = \"\\\"a\\\"\", label = \"A\" }, { value = \"\\\"b\\\"\", label = \"B\" }]\ndefault = \"\\\"a\\\"\"\n\n\
+         [[widget]]\nkind = \"data\"\nname = \"other\"\n\n\
+         [[widget]]\nkind = \"variables\"\nname = \"vs\"\nmin = 2\njoin = \", \"\n",
+    ),
+    ("bad.toml", "menu = \"Nowhere > Thing\"\ncode = \"{x}\"\n"),
+    ("taken.toml", "menu = \"Data > Sort rows\"\ncode = \"1\"\n"),
+];
+
+#[test]
+#[ignore]
+fn sweep_plugins() {
+    let ctx = egui::Context::default();
+    let Some(mut app) = start(&ctx) else { return };
+    let ds = dir_s();
+    let pdir = out_dir().join("plugins");
+    let _ = std::fs::remove_dir_all(&pdir);
+    let _ = std::fs::create_dir_all(&pdir);
+    for (name, text) in PLUGINS {
+        let _ = std::fs::write(pdir.join(name), text);
+    }
+    let loaded = plugin::load_dir(&pdir);
+    let mut tsv = String::from("what\tstatus\tdetail\tcode\n");
+    for p in &loaded.problems {
+        let _ = writeln!(tsv, "problem\t\t{}\t", clean(&format!("{p:?}")));
+    }
+    let inst = installed(&mut app, &ctx);
+    let dctx = context();
+    for spec in &loaded.plugins {
+        let _ = r(&mut app, &ctx, &setup_code(&ds));
+        let values = fill(&**spec, &dctx);
+        let style = spec.styles().first().copied().unwrap_or_default();
+        let (status, detail, code) = run_dialog(&mut app, &ctx, &**spec, &dctx, &values, style, &inst);
+        let _ = writeln!(tsv, "{}\t{}\t{}\t{}", spec.menu(), status, detail, code);
+    }
+    // the window, as the app draws it
+    app.plugins = loaded.plugins.clone();
+    app.plugin_notes = loaded.problems.clone();
+    app.plugins_window.open(Some(&pdir));
+    let shown = screen_text(&mut app, &ctx);
+    let _ = writeln!(tsv, "plugins window\t\t{}\t", clean(&shown));
+    // Statistics menu shows the plugin
+    app.plugins_window = PluginsWindow::default();
+    let _ = r(&mut app, &ctx, &setup_code(&ds));
+    app.perform(&ctx, Action::SelectDataset(Some("sweep_df".into())));
+    frames(&mut app, &ctx, 20);
+    let clicked = click_text(&mut app, &ctx, "Statistics");
+    let menu = screen_text(&mut app, &ctx);
+    let _ = writeln!(tsv, "statistics menu\t{clicked}\t{}\t", clean(&menu));
+    let _ = std::fs::write(out_dir().join("plugins.tsv"), &tsv);
+}
+
+const STATA_LINES: &[&str] = &[
+    "describe", "d", "summarize", "sum", "su", "summary", "sum x", "summarize x y, detail", "sum x if g == \"a\"",
+    "tab g", "tabulate g h", "tab g, missing", "tab1 g h", "list in 1/5", "list x y in 1/3", "count", "count if x > 0",
+    "gen x2 = x^2", "generate lx = ln(w)", "replace x2 = 0 if x < 0", "egen mx = mean(x)", "egen mxg = mean(x), by(g)",
+    "bysort g: egen sdx = sd(x)", "sort x", "gsort -x", "codebook x", "inspect x", "mean x", "ttest x == 0",
+    "ttest x, by(h)", "corr x y z", "pwcorr x y z, sig", "regress y x z", "reg y x i.g", "predict yhat", "predict r, resid",
+    "logit y01 x z", "probit y01 x", "tabstat x y, by(g) stat(mean sd n)", "histogram x", "scatter y x", "graph box x, over(g)",
+    "twoway (scatter y x) (lfit y x)", "ci means x", "display 2+2", "di r(mean)", "label variable x \"The x\"",
+    "rename x2 xsq", "drop xsq", "keep id t x y z w n g h s y01 pid", "encode s, gen(sn)", "tostring n, gen(ns)", "destring ns, gen(nn)",
+    "format x %9.2f", "order id y", "xtile q = x, nq(4)", "anova y g", "oneway y g", "kdensity x", "misstable summarize",
+    "duplicates report", "preserve", "collapse (mean) y, by(g)", "restore", "summarize", "save sweep_saved.dta, replace",
+    "export delimited using sweep_out.csv, replace", "import delimited using sweep_out.csv, clear", "sum",
+    "regress y x z", "predict p1", "regress y nosuchvar", "predict p2", "sum p1 p2",
+    "sysuse auto, clear", "webuse auto, clear", "help summarize",
+];
+
+/// The wider set (2026-12-05): models, post-estimation, tests, data
+/// management, panel, time series, survival, survey, graphs, programs and
+/// errors. Run on fresh data.
+const STATA_LINES2: &[&str] = &[
+    // models
+    "poisson n x z", "nbreg n x", "ologit n x", "oprobit n x", "mlogit g x", "tobit y x, ll(4)", "qreg y x z", "rreg y x",
+    "cloglog y01 x", "logistic y01 x", "ivregress 2sls y (x = z)", "areg y x, absorb(g)", "reghdfe y x, absorb(g)",
+    "betareg z x", "fracreg logit z x", "hetprobit y01 x, het(z)", "zip n x, inflate(z)", "boxcox w x", "glm n x, family(poisson)",
+    "regress y x z [aw=w]", "regress y x z, vce(robust)", "regress y x z, vce(cluster g)", "regress y c.x##i.h",
+    // post-estimation
+    "regress y x z i.g", "margins g", "margins, dydx(x)", "marginsplot", "test x z", "testparm i.g", "lincom x + z",
+    "nlcom _b[x]/_b[z]", "estat ic", "estat vif", "estat hettest", "estat ovtest", "predict res2, residuals", "rvfplot",
+    "avplot x", "estimates store m1", "regress y x", "estimates store m2", "lrtest m1 m2", "estimates table m1 m2",
+    "eststo e1: regress y x", "eststo e2: regress y x z", "esttab e1 e2", "ereturn list", "return list", "display e(r2)",
+    "logit y01 x z", "margins, dydx(*)", "estat classification", "lroc", "estat gof",
+    // tests and descriptives
+    "ranksum y, by(h)", "kwallis y, by(g)", "signrank x = 0", "signtest x = 0", "sdtest x, by(h)", "robvar x, by(h)",
+    "prtest y01, by(h)", "bitest y01 = 0.5", "swilk x y", "sktest x", "spearman x y", "ktau x y", "tabulate g h, chi2",
+    "tab g h, row col", "tab g h, exact", "oneway y g, bonferroni", "pwmean y, over(g)", "proportion h", "ratio y/w", "total n",
+    "centile x, centile(25 50 75)", "alpha x y z", "pca x y z w", "factor x y z w", "pcorr x y z", "ci proportions y01",
+    "cii means 50 2 1", "ttesti 30 1 2 0", "power twomeans 0 0.5", "table g h", "table g, statistic(mean y)",
+    "tabstat y, stat(p50 iqr)", "summarize x, meanonly", "display r(mean)", "levelsof g", "distinct g", "unique id",
+    // data management
+    "recode n (0/2=0) (3/max=1), gen(nb)", "label define yn 0 no 1 yes", "label values y01 yn", "tab y01",
+    "egen gm = group(g h)", "egen rk = rank(x)", "egen tot = total(n), by(g)", "egen cnt = count(x), by(h)",
+    "egen rs = rowmean(x y z)", "bysort g (x): gen first = _n == 1", "bysort g: gen nn = _N", "gen big = x > 0 & !missing(x)",
+    "replace big = . in 1/2", "mvencode big, mv(-9)", "mvdecode big, mv(-9)", "clonevar x3 = x", "rename x3 xcopy",
+    "isid id", "duplicates drop", "split s, parse(e)", "decode g, gen(gs)", "compress", "ds", "lookfor x", "describe, short",
+    "codebook g, compact", "scalar a = 3", "display a*2", "local k = 5", "display `k'", "matrix A = (1,2\\3,4)", "matrix list A",
+    "preserve", "keep id x", "rename x xm", "save sw_using.dta, replace", "restore", "merge 1:1 id using sw_using.dta",
+    "tab _merge", "drop _merge xm", "preserve", "keep pid t y", "reshape wide y, i(pid) j(t)", "reshape long y, i(pid) j(t)",
+    "restore", "preserve", "contract g h", "list", "restore", "expand 2 in 1/3", "count", "drop in 1/3", "count",
+    // panel and time series
+    "xtset pid t", "xtdescribe", "xtsum y", "xtreg y x, fe", "estimates store fe", "xtreg y x, re", "estimates store re",
+    "hausman fe re", "xttab h", "tsset id", "newey y x, lag(2)", "prais y x", "arima y, ar(1)", "dfuller y", "pperron y",
+    "corrgram y, lags(5)", "wntestq y",
+    // survival and survey
+    "stset t, failure(y01)", "stdescribe", "stsum", "sts graph", "sts test h", "stcox x", "streg x, dist(weibull)",
+    "svyset id [pw=w]", "svy: mean y", "svy: regress y x", "svy: tab h",
+    // resampling, lasso, misc
+    "bootstrap r(mean), reps(20) seed(1): summarize x", "set seed 1", "gen u = runiform()",
+    "lasso linear y x z w n, selection(cv) rseed(1)", "lassocoef", "assert id > 0", "confirm variable x",
+    "capture confirm variable nosuch", "display _rc", "putexcel set sw.xlsx, replace", "putexcel A1 = \"hi\"",
+    // graphs
+    "graph bar y, over(g)", "line y id", "twoway lfitci y x", "lowess y x", "qnorm x", "pnorm x", "cumul x, gen(cx)",
+    "kdensity x, normal", "graph matrix x y z", "histogram x, by(h)", "scatter y x, by(g)", "graph export sw.png, replace",
+    "graph pie n, over(g)",
+    // errors Stata gives too
+    "regress y", "regress", "tab nosuch", "gen x = 1", "replace nosuch = 1", "drop nosuch", "foo bar",
+    "summarize x y z,, detail", "list in 1/1000", "use nosuchfile.dta, clear",
+    // the end: clear and new data
+    "clear", "set obs 10", "gen k = _n", "sum k",
+];
+
+fn stata_sweep(load: &str, lines_in: &[&str]) -> String {
+    let ctx = egui::Context::default();
+    let Some(mut app) = start(&ctx) else { return "R did not start".into() };
+    let ds = dir_s();
+    let version = app.engine().map(|e| e.r_version().to_string()).unwrap_or_default();
+    let dta = format!("{ds}/sweep.dta");
+    let (o, t) = r(
+        &mut app,
+        &ctx,
+        &format!("{}; haven::write_dta(sweep_df[, setdiff(names(sweep_df), c(\"d\",\"b\"))] , \"{dta}\")", setup_code(&ds)),
+    );
+    let mut tsv = format!("# R: {version}\n# load: {load}\n# setup: {o} {}\nline\toutcome\tsecs\tapp-message\ttext\n", clean(&t));
+    if load == "menu" {
+        let (o, t) = r(&mut app, &ctx, &format!("sweep <- as.data.frame(haven::read_dta(\"{dta}\"))"));
+        let _ = writeln!(tsv, "(menu import)\t{o}\t\t\t{}", clean(&t));
+        app.perform(&ctx, Action::SelectDataset(Some("sweep".into())));
+        frames(&mut app, &ctx, 30);
+    }
+    app.perform(&ctx, Action::SetStataMode(true));
+    frames(&mut app, &ctx, 30);
+    let mut lines: Vec<String> = Vec::new();
+    if load == "use" {
+        lines.push(format!("use \"{dta}\", clear"));
+    }
+    lines.extend(lines_in.iter().map(|s| s.to_string()));
+    for line in lines {
+        let before = nblocks(&app);
+        app.message = None;
+        let started = Instant::now();
+        app.perform(&ctx, Action::SubmitStata(Source::Typed, line.clone()));
+        let settled = frames(&mut app, &ctx, 180);
+        let after = nblocks(&app);
+        let (o, t) = if after > before {
+            // every new block, not only the newest
+            let blocks = app.engine().map(|e| e.results().blocks().iter().skip(before).map(|b| (format!("{:?}", b.outcome), block_text(b))).collect::<Vec<_>>()).unwrap_or_default();
+            let o = blocks.iter().map(|b| b.0.clone()).collect::<Vec<_>>().join(",");
+            let t = blocks.iter().map(|b| b.1.clone()).collect::<Vec<_>>().join(" ¦ ");
+            (o, t)
+        } else {
+            ("no-new-block".into(), String::new())
+        };
+        let o = if settled { o } else { format!("TIMEOUT {o}") };
+        let msg = app.message.clone().unwrap_or_default();
+        let _ = writeln!(tsv, "{line}\t{o}\t{:.1}\t{}\t{}", started.elapsed().as_secs_f32(), clean(&msg), clean(&t));
+        if !settled {
+            app.perform(&ctx, Action::Interrupt);
+            frames(&mut app, &ctx, 30);
+        }
+    }
+    // Tab completion in this mode, on what is in memory now
+    tsv
+}
+
+#[test]
+#[ignore]
+fn sweep_stata_none() {
+    let _ = std::fs::write(out_dir().join("stata_none.tsv"), stata_sweep("none", STATA_LINES));
+}
+#[test]
+#[ignore]
+fn sweep_stata_menu() {
+    let _ = std::fs::write(out_dir().join("stata_menu.tsv"), stata_sweep("menu", STATA_LINES));
+}
+#[test]
+#[ignore]
+fn sweep_stata_use() {
+    let _ = std::fs::write(out_dir().join("stata_use.tsv"), stata_sweep("use", STATA_LINES));
+}
+#[test]
+#[ignore]
+fn sweep_stata2_none() {
+    let _ = std::fs::write(out_dir().join("stata2_none.tsv"), stata_sweep("none", STATA_LINES2));
+}
+#[test]
+#[ignore]
+fn sweep_stata2_menu() {
+    let _ = std::fs::write(out_dir().join("stata2_menu.tsv"), stata_sweep("menu", STATA_LINES2));
+}
+#[test]
+#[ignore]
+fn sweep_stata2_use() {
+    let _ = std::fs::write(out_dir().join("stata2_use.tsv"), stata_sweep("use", STATA_LINES2));
+}
+
+/// Types `line`, puts the cursor at its end, presses Tab: the line after,
+/// and the choices shown.
+fn press_tab(app: &mut App, ctx: &egui::Context, line: &str) -> (String, Vec<String>) {
+    let id = egui::Id::new(COMMAND_ID);
+    app.perform(ctx, Action::SetCommand(line.into()));
+    frame_ev(app, ctx, vec![]);
+    cursor_to(ctx, id, line.chars().count());
+    let tab = Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    frame_ev(app, ctx, vec![tab]);
+    let _ = frames_until(app, ctx, 20, |a| a.tab_pending.is_none() && a.is_settled());
+    (app.command.clone(), app.completions.clone())
+}
+
+const TAB_R: &[&str] = &[
+    "summary(sweep_d", "sweep_df$", "sweep_df$y", "sweep_df[[\"y0", "mea", "lm(y ~ x, data = sweep_df, weig", "library(dpl",
+    "read.csv(\"sweep_o", "rc ins", "rc describe fixe", "rc installed sur", "fe", "plot(sweep_df$x, co", "dplyr::filt",
+    "Sys.Da", "sweep_df |> dplyr::select(", "x <- sweep_df[sweep_df$g == \"a\", \"",
+];
+const TAB_STATA: &[&str] = &[
+    "sum y", "sum y0", "reg y x z i.", "tab g", "su", "regr", "use sweep", "use \"sweep", "gen newv = ln(", "egen m = me",
+    "xtset p", "list x y in 1/3 if g", "display `k", "label values y01 y", "graph tw", "twoway (sca", "summarize id-",
+    "ttest x, by(", "merge 1:1 id using sw", "import delimited using sweep_o", "estimates store", "help reg",
+];
+
+fn tab_sweep(load: &str) -> String {
+    let ctx = egui::Context::default();
+    let Some(mut app) = start(&ctx) else { return "R did not start".into() };
+    let ds = dir_s();
+    let dta = format!("{ds}/sweep.dta");
+    let _ = r(&mut app, &ctx, &format!("{}; haven::write_dta(sweep_df[, setdiff(names(sweep_df), c(\"d\",\"b\"))] , \"{dta}\"); write.csv(sweep_df, 'sweep_out.csv', row.names = FALSE)", setup_code(&ds)));
+    let mut tsv = format!("# load: {load}\nmode\tline\tafter\tchoices\n");
+    for line in TAB_R {
+        let (after, choices) = press_tab(&mut app, &ctx, line);
+        let _ = writeln!(tsv, "R\t{line}\t{after}\t{}", clean(&choices.join(" ")));
+    }
+    if load == "menu" {
+        let _ = r(&mut app, &ctx, &format!("sweep <- as.data.frame(haven::read_dta(\"{dta}\"))"));
+        app.perform(&ctx, Action::SelectDataset(Some("sweep".into())));
+        frames(&mut app, &ctx, 30);
+    }
+    app.perform(&ctx, Action::SetStataMode(true));
+    frames(&mut app, &ctx, 30);
+    if load == "use" {
+        app.perform(&ctx, Action::SubmitStata(Source::Typed, format!("use \"{dta}\", clear")));
+        frames(&mut app, &ctx, 60);
+    }
+    app.perform(&ctx, Action::SubmitStata(Source::Typed, "local kk = 3".into()));
+    frames(&mut app, &ctx, 30);
+    app.perform(&ctx, Action::SubmitStata(Source::Typed, "label define yesno 0 no 1 yes".into()));
+    frames(&mut app, &ctx, 30);
+    let live = format!("{:?}", app.stata.live.data());
+    let _ = writeln!(tsv, "Stata\t(live data)\t{live}\t");
+    for line in TAB_STATA {
+        let (after, choices) = press_tab(&mut app, &ctx, line);
+        let _ = writeln!(tsv, "Stata\t{line}\t{after}\t{}", clean(&choices.join(" ")));
+    }
+    tsv
+}
+
+#[test]
+#[ignore]
+fn sweep_tab_none() {
+    let _ = std::fs::write(out_dir().join("tab_none.tsv"), tab_sweep("none"));
+}
+#[test]
+#[ignore]
+fn sweep_tab_menu() {
+    let _ = std::fs::write(out_dir().join("tab_menu.tsv"), tab_sweep("menu"));
+}
+#[test]
+#[ignore]
+fn sweep_tab_use() {
+    let _ = std::fs::write(out_dir().join("tab_use.tsv"), tab_sweep("use"));
+}
+
+/// Counts in a PDF: pages, link annotations, links whose target is no page.
+fn pdf_facts(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let pages = text.matches("/Type /Page ").count() + text.matches("/Type /Page/").count() + text.matches("/Type /Page>").count();
+    let links = text.matches("/Subtype /Link").count();
+    let uris = text.matches("/URI").count();
+    // object numbers of pages
+    let mut page_objs = std::collections::BTreeSet::new();
+    let mut obj = 0u32;
+    for line in text.split('\n') {
+        let l = line.trim();
+        if let Some(n) = l.strip_suffix(" 0 obj").and_then(|n| n.trim().parse::<u32>().ok()) {
+            obj = n;
+        }
+        if l.contains("/Type /Page ") || l.contains("/Type /Page>") || l.contains("/Type /Page/") {
+            page_objs.insert(obj);
+        }
+        if let Some(p) = l.find(" 0 obj") {
+            if let Ok(n) = l[..p].trim().parse::<u32>() {
+                obj = n;
+                if l.contains("/Type /Page ") || l.contains("/Type /Page>") {
+                    page_objs.insert(obj);
+                }
+            }
+        }
+    }
+    let mut bad = 0;
+    for part in text.split("/Dest [").skip(1) {
+        let n = part.split_whitespace().next().and_then(|n| n.parse::<u32>().ok());
+        if !n.is_some_and(|n| page_objs.contains(&n)) {
+            bad += 1;
+        }
+    }
+    let outlines = text.matches("/Title ").count();
+    format!("bytes={} pages={pages} pageobjs={} links={links} uris={uris} dest-not-a-page={bad} titles={outlines} pdf={}", bytes.len(), page_objs.len(), bytes.starts_with(b"%PDF-"))
+}
+
+#[test]
+#[ignore]
+fn sweep_help() {
+    use rcraft_engine::manual::{self, Block, Span, Target};
+    let mut tsv = String::from("what\tstatus\tdetail\n");
+    // 1. every page, every link, every picture
+    let mut help_topics: Vec<(String, Option<String>, String)> = Vec::new();
+    let mut npages = 0;
+    let mut nlinks = 0;
+    let mut slugs = std::collections::BTreeSet::new();
+    for page in manual::all_pages() {
+        npages += 1;
+        if !slugs.insert(page.slug) {
+            let _ = writeln!(tsv, "page {}\tduplicate-slug\t", page.slug);
+        }
+        let blocks = manual::parse(page.text);
+        if blocks.is_empty() {
+            let _ = writeln!(tsv, "page {}\tempty\t", page.slug);
+        }
+        for b in &blocks {
+            let spans: &[Span] = match b {
+                Block::Heading(_, s) | Block::Paragraph(s) | Block::Item(_, s) => s,
+                Block::Picture { name, alt } => {
+                    if manual::picture(name).is_none() {
+                        let _ = writeln!(tsv, "page {}\tpicture-missing\t{name} ({alt})", page.slug);
+                    }
+                    &[]
+                }
+                Block::Code(_) => &[],
+            };
+            for s in spans {
+                match s {
+                    Span::Link { text, target } => {
+                        nlinks += 1;
+                        match manual::resolve(target) {
+                            None => {
+                                let _ = writeln!(tsv, "page {}\tlink-unresolved\t[{text}]({target})", page.slug);
+                            }
+                            Some(Target::Help(rcraft_rcodegen::help::HelpCommand::Page { topic, package })) => {
+                                help_topics.push((topic, package, page.slug.to_string()));
+                            }
+                            Some(_) => {}
+                        }
+                        if text.trim().is_empty() {
+                            let _ = writeln!(tsv, "page {}\tlink-empty-text\t({target})", page.slug);
+                        }
+                    }
+                    Span::Text(t) => {
+                        // a link the reader did not take: brackets left in the text
+                        if t.contains("](") {
+                            let _ = writeln!(tsv, "page {}\tlink-not-parsed\t{}", page.slug, clean(t));
+                        }
+                        if t.contains("**") || t.contains('`') {
+                            let _ = writeln!(tsv, "page {}\tmarkup-left\t{}", page.slug, clean(t));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let _ = writeln!(tsv, "pages\t{npages}\tlinks {nlinks}, help: links {}", help_topics.len());
+    // 2. every dialog and every Stata command has its page
+    for spec in rcraft_catalog::all_specs() {
+        let slug = rcraft_engine::manual_ref::dialog_slug(spec.entry);
+        if manual::page(&slug).is_none() {
+            let _ = writeln!(tsv, "dialog {}\tno-manual-page\t{slug}", spec.menu);
+        }
+        if rcraft_engine::manual_ref::volume_of_menu(spec.menu).is_none() {
+            let _ = writeln!(tsv, "dialog {}\tno-volume\t", spec.menu);
+        }
+    }
+    // 3. the index pages and volumes
+    for v in rcraft_engine::manual_ref::VOLUMES {
+        let slug = v.slug();
+        let n = rcraft_engine::manual_ref::volume_pages(v.code).map(|(_, p)| p.len());
+        let _ = writeln!(tsv, "volume {}\t{}\tpages {:?}", v.label(), manual::page(&slug).is_some(), n);
+    }
+    let entries = rcraft_engine::manual_index::entries();
+    let mut bad_entry = 0;
+    for e in entries {
+        for p in &e.pages {
+            if manual::page(p).is_none() {
+                bad_entry += 1;
+                let _ = writeln!(tsv, "index entry {}\tpage-missing\t{p}", e.term);
+            }
+        }
+        if e.pages.is_empty() {
+            let _ = writeln!(tsv, "index entry {}\tno-pages\t", e.term);
+        }
+    }
+    let _ = writeln!(tsv, "index entries\t{}\tbad {bad_entry}", entries.len());
+    // 4. search
+    for q in [
+        "regression", "t test", "import", "stata", "feedback", "plot", "pdf", "missing values", "logistic", "merge",
+        "tab completion", "plugins", "preferences", "project", "install package", "portable", "xtreg", "margins", "survival", "", "zzzz",
+    ] {
+        let hits = manual::search(q);
+        let top: Vec<String> = hits.iter().take(4).map(|h| format!("{h:?}")).map(|s| s.chars().take(90).collect()).collect();
+        let _ = writeln!(tsv, "search {q:?}\t{}\t{}", hits.len(), clean(&top.join(" ;; ")));
+    }
+    // 5. PDFs
+    let dir = out_dir();
+    let mut w = crate::help_window::HelpWindow::default();
+    let path = dir.join("manual.pdf");
+    let t0 = Instant::now();
+    w.save_pdf_to(crate::help_window::SavePdf::Manual, path.clone());
+    let _ = writeln!(tsv, "pdf manual\t{}\t{:.1}s {}", clean(w.pdf_note().unwrap_or("")), t0.elapsed().as_secs_f32(), pdf_facts(&std::fs::read(&path).unwrap_or_default()));
+    for v in rcraft_engine::manual_ref::VOLUMES {
+        let p = dir.join(format!("vol-{}.pdf", v.code));
+        w.save_pdf_to(crate::help_window::SavePdf::Volume(v.code), p.clone());
+        let _ = writeln!(tsv, "pdf volume {}\t{}\t{}", v.code, clean(w.pdf_note().unwrap_or("")), pdf_facts(&std::fs::read(&p).unwrap_or_default()));
+    }
+    let _ = std::fs::write(dir.join("help.tsv"), &tsv);
+
+    // 6. with R: help: topics exist, package PDFs, help pages, R search, window drawn
+    let ctx = egui::Context::default();
+    let Some(mut app) = start(&ctx) else { return };
+    let mut code = String::from("cat(sep = '', '');\n");
+    for (topic, package, _) in &help_topics {
+        let pkg = package.as_ref().map(|p| format!(", package = '{p}'")).unwrap_or_default();
+        let _ = writeln!(code, "cat('{topic}', length(tryCatch(utils::help('{topic}'{pkg}, help_type = 'text'), error = function(e) character())), '\\n');");
+    }
+    let (_, out) = r(&mut app, &ctx, &code);
+    for line in out.lines() {
+        if line.trim().ends_with(" 0") {
+            let topic = line.split_whitespace().next().unwrap_or("");
+            let pages: Vec<&str> = help_topics.iter().filter(|h| h.0 == topic).map(|h| h.2.as_str()).collect();
+            let _ = writeln!(tsv, "help: {topic}\ttopic-not-found-in-R\ton {}", pages.join(","));
+        }
+    }
+    let pkgs: &[&str] = if std::env::var("SWEEP_QUICK").is_ok() { &[] } else { &["stats", "dplyr", "survival", "fixest", "nosuchpackagexyz"] };
+    for pkg in pkgs {
+        let p = dir.join(format!("pkg-{pkg}.pdf"));
+        let t0 = Instant::now();
+        app.help_window.save_pdf_to(crate::help_window::SavePdf::Package(pkg.to_string()), p.clone());
+        let _ = frames_until(&mut app, &ctx, 600, |a| !a.help_window.pdf_busy());
+        let _ = writeln!(tsv, "pdf package {pkg}\t{}\t{:.1}s {}", clean(app.help_window.pdf_note().unwrap_or("")), t0.elapsed().as_secs_f32(), pdf_facts(&std::fs::read(&p).unwrap_or_default()));
+    }
+    let _ = std::fs::write(dir.join("help.tsv"), &tsv);
+    // R help pages and search through the window
+    for cmd in [
+        rcraft_rcodegen::help::HelpCommand::Page { topic: "lm".into(), package: None },
+        rcraft_rcodegen::help::HelpCommand::Page { topic: "filter".into(), package: None },
+        rcraft_rcodegen::help::HelpCommand::Page { topic: "nosuchtopic".into(), package: None },
+        rcraft_rcodegen::help::HelpCommand::Search { words: "linear model".into() },
+        rcraft_rcodegen::help::HelpCommand::Search { words: "t test".into() },
+        rcraft_rcodegen::help::HelpCommand::Package { package: "survival".into() },
+        rcraft_rcodegen::help::HelpCommand::Vignettes { package: Some("dplyr".into()) },
+        rcraft_rcodegen::help::HelpCommand::News { package: "dplyr".into() },
+    ] {
+        let label = format!("{cmd:?}");
+        app.help_window = crate::help_window::HelpWindow::default();
+        let base: Vec<String> = frame_ev(&mut app, &ctx, vec![]).into_iter().map(|d| d.text).collect();
+        app.perform(&ctx, Action::HelpRequest(cmd));
+        frames(&mut app, &ctx, 120);
+        let text = app.help_window.shown_text().map(str::to_string).unwrap_or_default();
+        let mut shown = String::new();
+        for d in frame_ev(&mut app, &ctx, vec![]) { if !base.contains(&d.text) && !shown.contains(d.text.as_str()) { shown.push_str(d.text.trim()); shown.push_str(" | "); } }
+        let _ = writeln!(tsv, "help window {label}\t{}\ttext {} chars: {} || screen: {}", app.message.clone().unwrap_or_default(), text.len(), clean(&text.chars().take(200).collect::<String>()), clean(&shown.chars().take(400).collect::<String>()));
+    }
+    // every manual page drawn in the window; link colours
+    let mut colours = std::collections::BTreeMap::<String, usize>::new();
+    let mut drawn_bad = 0;
+    let mut odd: Vec<String> = Vec::new();
+    for page in manual::all_pages() {
+        app.help_window.show_manual(Some(page.slug));
+        frame_ev(&mut app, &ctx, vec![]);
+        let drawn = frame_ev(&mut app, &ctx, vec![]);
+        if app.help_window.shown_manual() != Some(page.slug) {
+            drawn_bad += 1;
+            let _ = writeln!(tsv, "draw page {}\tnot-shown\t{:?}", page.slug, app.help_window.shown_manual());
+        }
+        // link words drawn, and their colour
+        let blocks = manual::parse(page.text);
+        for b in &blocks {
+            if let Block::Paragraph(s) | Block::Item(_, s) | Block::Heading(_, s) = b {
+                for sp in s {
+                    if let Span::Link { text, .. } = sp {
+                        if let Some(d) = drawn.iter().find(|d| d.text == *text || d.text.trim() == text.trim()) {
+                            *colours.entry(format!("{:?}", d.color)).or_default() += 1;
+                            if d.color != egui::Color32::from_rgb(0x7a, 0xb0, 0xff) && odd.len() < 60 { odd.push(format!("{}: {text} {:?}", page.slug, d.color)); }
+                        } else {
+                            *colours.entry("not-found-as-own-section".into()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = writeln!(tsv, "link colours in the window	{drawn_bad} pages not shown	{colours:?} || not blue: {}", odd.join(" ;; "));
+    // clicking a link on the front page goes somewhere
+    app.help_window.show_manual(None);
+    frame_ev(&mut app, &ctx, vec![]);
+    let first_link = manual::parse(manual::page("index").map(|p| p.text).unwrap_or(""))
+        .iter()
+        .find_map(|b| match b {
+            Block::Paragraph(s) | Block::Item(_, s) => s.iter().find_map(|sp| match sp {
+                Span::Link { text, target } => Some((text.clone(), target.clone())),
+                _ => None,
+            }),
+            _ => None,
+        });
+    if let Some((text, target)) = first_link {
+        let clicked = click_text(&mut app, &ctx, &text);
+        frames(&mut app, &ctx, 10);
+        let _ = writeln!(tsv, "click front-page link [{text}]({target})\tclicked {clicked}\tnow showing {:?}", app.help_window.shown_manual());
+    }
+    let _ = std::fs::write(dir.join("help.tsv"), &tsv);
+}
+
+#[test]
+#[ignore]
+fn sweep_misc() {
+    let ctx = egui::Context::default();
+    let Some(mut app) = start(&ctx) else { return };
+    let ds = dir_s();
+    let dir = out_dir();
+    let mut tsv = String::from("what\tstatus\tdetail\n");
+    let note = |tsv: &mut String, what: &str, status: &str, detail: &str| {
+        let _ = writeln!(tsv, "{what}\t{status}\t{}", clean(detail));
+        let _ = std::fs::write(dir.join("misc.tsv"), &*tsv);
+    };
+    let _ = r(&mut app, &ctx, &setup_code(&ds));
+
+    // --- feedback
+    for typed in ["feedback", " feedback ", "Feedback", "FEEDBACK", "feedback()", "feedback <- 3", "print(feedback)", "feedback please", "help feedback"] {
+        let is = rcraft_engine::feedback::is_command(typed);
+        note(&mut tsv, &format!("feedback is_command {typed:?}"), &is.to_string(), "");
+    }
+    app.submit_typed("feedback");
+    let place = app.feedback_place();
+    note(&mut tsv, "feedback typed (R mode)", &app.feedback_open().to_string(), &format!("place {place:?}; screen: {}", screen_text(&mut app, &ctx)));
+    app.feedback_window = FeedbackWindow::default();
+    // Help menu > Feedback and ideas, by clicks
+    let c1 = click_text(&mut app, &ctx, "Help");
+    let menu = screen_text(&mut app, &ctx);
+    let c2 = click_text(&mut app, &ctx, "Feedback and ideas");
+    note(&mut tsv, "Help menu > Feedback and ideas (clicks)", &format!("help {c1} item {c2} open {}", app.feedback_open()), &format!("menu: {menu}"));
+    app.feedback_window = FeedbackWindow::default();
+    // with a dialog open: the place
+    app.perform(&ctx, Action::SelectDataset(Some("sweep_df".into())));
+    frames(&mut app, &ctx, 20);
+    let _ = app.open_dialog(&ctx, "Sort rows", &[]);
+    frames(&mut app, &ctx, 5);
+    app.submit_typed("feedback");
+    note(&mut tsv, "feedback with a dialog open", &app.feedback_open().to_string(), &format!("place {:?}", app.feedback_place()));
+    app.spec_dialog = SpecDialog::with_preferred(app.prefs.style);
+    app.feedback_window = FeedbackWindow::default();
+    // Stata mode
+    app.perform(&ctx, Action::SetStataMode(true));
+    frames(&mut app, &ctx, 10);
+    let before = nblocks(&app);
+    app.perform(&ctx, Action::SubmitStata(Source::Typed, "feedback".into()));
+    frames(&mut app, &ctx, 20);
+    note(&mut tsv, "feedback typed (Stata mode)", &app.feedback_open().to_string(), &format!("place {:?}; new blocks {}", app.feedback_place(), nblocks(&app) - before));
+    app.feedback_window = FeedbackWindow::default();
+    app.perform(&ctx, Action::SetStataMode(false));
+    frames(&mut app, &ctx, 10);
+    // the window itself, on a file of the harness's
+    let fb = dir.join("feedback-sweep.md");
+    let _ = std::fs::remove_file(&fb);
+    app.feedback_window.open(Some(&fb), "Data > Sort rows");
+    let shown = screen_text(&mut app, &ctx);
+    note(&mut tsv, "feedback window drawn", "", &shown);
+    app.feedback_window.set_text(rcraft_engine::feedback::Kind::Improvement, "Sweep idea: a test note with ünïcode and a | pipe\nand a second line");
+    app.feedback_window.save(Some(&fb));
+    let saved = std::fs::read_to_string(&fb).unwrap_or_default();
+    note(&mut tsv, "feedback saved", &app.feedback_window.notes().len().to_string(), &saved);
+    let back = rcraft_engine::feedback::load(&fb);
+    note(&mut tsv, "feedback reloaded", &back.len().to_string(), &format!("{back:?}"));
+    app.feedback_window.set_text(rcraft_engine::feedback::Kind::Improvement, "   ");
+    app.feedback_window.save(Some(&fb));
+    note(&mut tsv, "feedback empty note saved?", &app.feedback_window.notes().len().to_string(), &screen_text(&mut app, &ctx));
+    // a folder that cannot be written
+    let nowhere = dir.join("no").join("such").join("folder").join("f.md");
+    app.feedback_window.set_text(rcraft_engine::feedback::Kind::Improvement, "to nowhere");
+    app.feedback_window.save(Some(&nowhere));
+    note(&mut tsv, "feedback to a missing folder", &nowhere.exists().to_string(), &screen_text(&mut app, &ctx));
+    app.feedback_window.save(None);
+    note(&mut tsv, "feedback with no file", "", &screen_text(&mut app, &ctx));
+    // a notes file edited and saved in Windows-1252 (an é), then a new note
+    let latin = dir.join("feedback-latin1.md");
+    let mut bytes = b"# RCraft feedback\n\n## 1 | 2026-12-01 | Not working | reviewed 2026-12-02\nWhere: Data\nThe caf".to_vec();
+    bytes.push(0xe9);
+    bytes.extend_from_slice(b" dialog is slow\n\n## 2 | 2026-12-01 | Missing | new\nA second old note\n");
+    let _ = std::fs::write(&latin, &bytes);
+    let before_notes = rcraft_engine::feedback::load(&latin).len();
+    app.feedback_window.open(Some(&latin), "");
+    let shown_before = screen_text(&mut app, &ctx);
+    app.feedback_window.set_text(rcraft_engine::feedback::Kind::Improvement, "new note after an edit");
+    app.feedback_window.save(Some(&latin));
+    let after = std::fs::read(&latin).unwrap_or_default();
+    note(
+        &mut tsv,
+        "feedback file in Windows-1252, then a new note",
+        &format!("notes read before {before_notes}, after {}", rcraft_engine::feedback::load(&latin).len()),
+        &format!("old notes kept: {} || window before: {} || file now: {}", String::from_utf8_lossy(&after).contains("second old note"), shown_before.chars().take(500).collect::<String>(), String::from_utf8_lossy(&after)),
+    );
+    app.feedback_window = FeedbackWindow::default();
+
+    // --- preferences
+    app.perform(&ctx, Action::OpenPrefs);
+    let shown = screen_text(&mut app, &ctx);
+    note(&mut tsv, "preferences window", &app.prefs_window.is_open().to_string(), &shown);
+    app.prefs_window = PrefsWindow::default();
+    let c = click_text(&mut app, &ctx, "Edit");
+    let menu = screen_text(&mut app, &ctx);
+    note(&mut tsv, "Edit menu", &c.to_string(), &menu);
+    frame_ev(&mut app, &ctx, vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+
+    // --- packages window and rc
+    app.perform(&ctx, Action::OpenPackages(PackagesTab::Installed));
+    frames(&mut app, &ctx, 60);
+    note(&mut tsv, "packages window installed", "", &screen_text(&mut app, &ctx).chars().take(1500).collect::<String>());
+    app.packages_window = PackagesWindow::default();
+    for line in ["rc help", "rc search regression", "rc search", "rc describe fixest", "rc describe nosuchpkgxyz", "rc installed", "rc installed surv", "rc install nosuchpkgxyz", "rc bogus", "rc", "rc install"] {
+        let before = nblocks(&app);
+        app.message = None;
+        app.perform(&ctx, Action::Submit(Source::Typed, line.into()));
+        frames(&mut app, &ctx, 60);
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        let win = if app.packages_window.open { screen_text(&mut app, &ctx).chars().take(600).collect::<String>() } else { String::new() };
+        note(&mut tsv, &format!("typed {line}"), &o, &format!("{} [msg {:?}] [packages window open {}: {}]", t.chars().take(900).collect::<String>(), app.message, app.packages_window.open, win));
+        app.packages_window = PackagesWindow::default();
+    }
+    app.perform(&ctx, Action::SetStataMode(true));
+    frames(&mut app, &ctx, 10);
+    for line in ["ssc install estout", "ssc install winsor2", "ssc install nosuchthing", "net install foo, from(http://example.com)", "ado update"] {
+        let before = nblocks(&app);
+        app.message = None;
+        app.perform(&ctx, Action::SubmitStata(Source::Typed, line.into()));
+        frames(&mut app, &ctx, 60);
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        note(&mut tsv, &format!("stata {line}"), &o, &format!("{} [msg {:?}] [packages open {}]", t.chars().take(600).collect::<String>(), app.message, app.packages_window.open));
+        app.packages_window = PackagesWindow::default();
+    }
+    app.perform(&ctx, Action::SetStataMode(false));
+    frames(&mut app, &ctx, 10);
+
+    // --- import: each kind of file through Use my file, Import clicked
+    let _ = r(&mut app, &ctx, &format!("{}; write.csv(sweep_df, 'imp.csv', row.names = FALSE); \
+        write.table(sweep_df, 'imp.tsv', sep = '\\t', row.names = FALSE); \
+        haven::write_dta(sweep_df[, c('id','x','y','g','h','s')], 'imp.dta'); haven::write_sav(sweep_df[, c('id','x','g')], 'imp.sav'); \
+        saveRDS(sweep_df, 'imp.rds'); save(sweep_df, file = 'imp.RData'); \
+        if (requireNamespace('openxlsx2', quietly = TRUE)) openxlsx2::write_xlsx(sweep_df, 'imp.xlsx'); \
+        if (requireNamespace('arrow', quietly = TRUE)) arrow::write_parquet(sweep_df, 'imp.parquet'); \
+        writeLines(c('a;b', '1,5;2', '3,25;4'), 'imp_semicolon.csv'); writeBin(as.raw(c(0xef,0xbb,0xbf, 0x61,0x2c,0x62,0x0a,0x31,0x2c,0x32,0x0a)), 'imp_bom.csv'); \
+        writeBin(as.raw(c(0x6e,0x61,0x6d,0x65,0x0a,0x63,0x61,0x66,0xe9,0x0a)), 'imp_latin1.csv'); writeLines(character(), 'imp_empty.csv'); \
+        writeBin(as.raw(c(0,1,2,3,255)), 'imp_binary.csv')", setup_code(&ds)));
+    for f in ["imp.csv", "imp.tsv", "imp.dta", "imp.sav", "imp.rds", "imp.RData", "imp.xlsx", "imp.parquet", "imp_semicolon.csv", "imp_bom.csv", "imp_latin1.csv", "imp_empty.csv", "imp_binary.csv", "nosuchfile.csv"] {
+        let path = out_dir().join(f);
+        app.open_import(&path);
+        frames(&mut app, &ctx, 30);
+        let _ = frames_until(&mut app, &ctx, 30, |a| !a.import.is_waiting());
+        let shown = screen_text(&mut app, &ctx);
+        let before = nblocks(&app);
+        let clicked = click_text(&mut app, &ctx, "Import");
+        frames(&mut app, &ctx, 60);
+        let _ = frames_until(&mut app, &ctx, 10, |a| a.show_when_listed.is_none());
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        let table = app.dataset.clone().and_then(|d| app.engine().and_then(|e| e.table(&d)).map(|t| format!("{d}: {} rows x {} cols [{}]", t.nrow, t.columns.len(), t.columns.iter().map(|c| format!("{}:{}", c.name, c.class)).collect::<Vec<_>>().join(" "))));
+        note(&mut tsv, &format!("import {f}"), &format!("clicked {clicked} {o}"), &format!("{} || dataset {:?} || dialog: {}", t.chars().take(500).collect::<String>(), table, shown.chars().take(700).collect::<String>()));
+        app.import = ImportDialog::default();
+        frames(&mut app, &ctx, 5);
+    }
+
+    // --- data, variables, properties
+    let _ = r(&mut app, &ctx, &format!("{}; sweep_lab <- haven::read_dta('imp.dta'); attr(sweep_df$x, 'label') <- 'The x variable'", setup_code(&ds)));
+    for name in ["sweep_df", "sweep_lab"] {
+        app.perform(&ctx, Action::SelectDataset(Some(name.into())));
+        frames(&mut app, &ctx, 30);
+        app.perform(&ctx, Action::SetView(View::Data));
+        let data = screen_text(&mut app, &ctx);
+        let props = app.engine().and_then(|e| e.table(name)).map(|t| {
+            let mut s = format!("{:?}", crate::properties::of_table(name, t));
+            for c in &t.columns {
+                let _ = write!(s, " || {}: {:?}", c.name, crate::properties::of_column(c));
+            }
+            s
+        });
+        note(&mut tsv, &format!("data tab {name}"), "", &data.chars().take(2500).collect::<String>());
+        note(&mut tsv, &format!("properties {name}"), "", &props.unwrap_or_default());
+        for f in TypeFilter::ALL {
+            app.perform(&ctx, Action::SetTypeFilter(f));
+            let s = screen_text(&mut app, &ctx);
+            note(&mut tsv, &format!("variables filter {} on {name}", f.label()), "", &s.chars().take(400).collect::<String>());
+        }
+        app.perform(&ctx, Action::SetTypeFilter(TypeFilter::default()));
+    }
+    let (_, truth) = r(&mut app, &ctx, "str(sweep_df); cat(nrow(sweep_df), sum(is.na(sweep_df$x)), nlevels(sweep_df$g), '\\n')");
+    note(&mut tsv, "R's view of sweep_df", "", &truth);
+    // Objects tab
+    let _ = r(&mut app, &ctx, models_code());
+    app.perform(&ctx, Action::SetSideTab(SideTab::Objects));
+    note(&mut tsv, "objects tab", "", &screen_text(&mut app, &ctx).chars().take(1500).collect::<String>());
+    app.perform(&ctx, Action::SetSideTab(SideTab::Variables));
+    app.perform(&ctx, Action::SetView(View::Results));
+
+    // --- graphs and export
+    let (o, t) = r(&mut app, &ctx, "plot(sweep_df$x, sweep_df$y, main = 'Sweep plot')");
+    frames(&mut app, &ctx, 10);
+    note(&mut tsv, "a plot", &o, &format!("{} view {:?} plots {}", t, app.view, app.engine().map(|e| crate::graph_view::plots(e).len()).unwrap_or(0)));
+    note(&mut tsv, "graph tab drawn", "", &screen_text(&mut app, &ctx).chars().take(800).collect::<String>());
+    let plot_path: String = app.engine().and_then(|e| crate::graph_view::plots(e).last().map(|p| p.path.display().to_string())).unwrap_or_default();
+    note(&mut tsv, "plot item", "", &plot_path);
+    for (fmt, ext) in [("png", "png"), ("pdf", "pdf"), ("svg", "svg"), ("jpeg", "jpg"), ("tiff", "tif")] {
+        app.perform(&ctx, Action::OpenPlotExport(String::new()));
+        frames(&mut app, &ctx, 5);
+        let p = format!("{ds}/export_{fmt}.{ext}");
+        app.spec_dialog.set_text("path", &p);
+        app.spec_dialog.set_text("file", &p);
+        app.spec_dialog.set_text("format", fmt);
+        let shown = screen_text(&mut app, &ctx);
+        let before = nblocks(&app);
+        let clicked = click_text(&mut app, &ctx, "Run");
+        frames(&mut app, &ctx, 60);
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        let size = std::fs::metadata(out_dir().join(format!("export_{fmt}.{ext}"))).map(|m| m.len()).unwrap_or(0);
+        note(&mut tsv, &format!("export plot {fmt}"), &format!("clicked {clicked} {o} size {size}"), &format!("{} || dialog: {}", t, shown.chars().take(900).collect::<String>()));
+        app.spec_dialog = SpecDialog::with_preferred(app.prefs.style);
+    }
+    // ggplot
+    let (o, t) = r(&mut app, &ctx, "library(ggplot2); ggplot(sweep_df, aes(x, y, colour = g)) + geom_point()");
+    note(&mut tsv, "a ggplot", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "p <- ggplot2::ggplot(sweep_df, ggplot2::aes(x, y)) + ggplot2::geom_point(); p");
+    note(&mut tsv, "a ggplot printed from a variable", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "par(mfrow = c(1, 2)); hist(sweep_df$x); hist(sweep_df$y); par(mfrow = c(1, 1))");
+    note(&mut tsv, "two panels", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "for (i in 1:3) plot(i)");
+    note(&mut tsv, "three plots in a loop", &o, &format!("{t} plots now {}", app.engine().map(|e| crate::graph_view::plots(e).len()).unwrap_or(0)));
+
+    // --- projects
+    let pfolder = out_dir().join("proj").join("sweepproj");
+    let _ = std::fs::remove_dir_all(out_dir().join("proj"));
+    let _ = std::fs::create_dir_all(out_dir().join("proj"));
+    app.script = "summary(sweep_df)\n".into();
+    app.perform(&ctx, Action::SaveProjectTo(pfolder.clone()));
+    frames(&mut app, &ctx, 120);
+    let files: Vec<String> = std::fs::read_dir(&pfolder).map(|r| r.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    note(&mut tsv, "project saved", &format!("{:?}", app.message), &format!("{files:?}"));
+    let mut fresh = App::new(&ctx);
+    fresh.keep_settings(false);
+    fresh.use_recent(rcraft_rhost::recent::Recent::at(None));
+    frames(&mut fresh, &ctx, 120);
+    fresh.perform(&ctx, Action::OpenProjectPath(pfolder.join("sweepproj.rcraft")));
+    frames(&mut fresh, &ctx, 120);
+    let has = fresh.engine().map(|e| e.workspace().iter().map(|w| w.name.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    note(&mut tsv, "project opened", &format!("{:?}", fresh.message), &format!("script {:?}; objects {:?}; dataset {:?}", fresh.script, has, fresh.dataset));
+    // Stata-mode project
+    fresh.perform(&ctx, Action::SetStataMode(true));
+    frames(&mut fresh, &ctx, 10);
+    let sf = out_dir().join("proj").join("statproj");
+    fresh.perform(&ctx, Action::SaveProjectTo(sf.clone()));
+    frames(&mut fresh, &ctx, 120);
+    let txt = std::fs::read_to_string(sf.join("statproj.rcraft")).unwrap_or_default();
+    note(&mut tsv, "stata project saved", &format!("{:?}", fresh.message), &txt);
+    // broken project files
+    let bad = out_dir().join("proj").join("bad.rcraft");
+    let _ = std::fs::write(&bad, "this is not a project\n\0\u{1}");
+    fresh.perform(&ctx, Action::OpenProjectPath(bad.clone()));
+    frames(&mut fresh, &ctx, 30);
+    note(&mut tsv, "broken project opened", &format!("{:?}", fresh.message), &screen_text(&mut fresh, &ctx).chars().take(400).collect::<String>());
+    fresh.perform(&ctx, Action::OpenProjectPath(out_dir().join("proj").join("missing.rcraft")));
+    frames(&mut fresh, &ctx, 30);
+    note(&mut tsv, "missing project opened", &format!("{:?}", fresh.message), "");
+    drop(fresh);
+
+    // --- sessions
+    app.perform(&ctx, Action::NewSession);
+    frames(&mut app, &ctx, 90);
+    note(&mut tsv, "new session", &app.session_name.clone(), &format!("sessions {}", app.sessions.len()));
+    app.perform(&ctx, Action::SwitchSession(0));
+    frames(&mut app, &ctx, 30);
+    note(&mut tsv, "switch back", &app.session_name.clone(), "");
+
+    // --- do-files through the window
+    let dof = out_dir().join("sweep.do");
+    let _ = std::fs::write(&dof, "clear\nset obs 50\nset seed 2\ngen x = rnormal()\ngen y = 1 + 2*x + rnormal()\n\
+        program define showme\n  display \"in program: `1'\"\nend\nshowme hello\n\
+        forvalues i = 1/3 {\n  quietly gen x`i' = x^`i'\n}\nsummarize x1 x2 x3\nlocal names x y\nforeach v of local names {\n  quietly summarize `v'\n  display \"`v' mean \" %6.3f r(mean)\n}\n\
+        preserve\ncollapse (mean) y\nlist\nrestore\nregress y x\nscalar b = _b[x]\ndisplay \"b is \" b\n\
+        capture noisily regress y nosuch\ndisplay \"rc \" _rc\nhistogram x\n* a comment\n// another\nsum y /* inline */ , detail\n\
+        gen z = x ///\n  + 1\nsum z\nsave sweep_do.dta, replace\n");
+    app.open_dofile(&dof, true);
+    let ok = frames_until(&mut app, &ctx, 180, |a| a.dofile.outcome().is_some_and(|(done, _, problem)| done || problem));
+    let log = app.dofile.log_text();
+    note(&mut tsv, "do-file run", &format!("settled {ok} {:?}", app.dofile.outcome().map(|(d, r, p)| (d, r.len(), p))), &log);
+    // an included do-file and a missing one
+    let _ = std::fs::write(out_dir().join("inner.do"), "display \"inner ran\"\n");
+    let dof2 = out_dir().join("outer.do");
+    let _ = std::fs::write(&dof2, "do inner.do\nrun inner.do\ndo nosuch.do\ndisplay \"outer end\"\n");
+    app.open_dofile(&dof2, true);
+    let _ = frames_until(&mut app, &ctx, 120, |a| a.dofile.outcome().is_some_and(|(done, _, problem)| done || problem));
+    note(&mut tsv, "do-file include", &format!("{:?}", app.dofile.outcome().map(|(d, r, p)| (d, r.len(), p))), &app.dofile.log_text());
+    app.open_dofile(&out_dir().join("does-not-exist.do"), true);
+    frames(&mut app, &ctx, 20);
+    note(&mut tsv, "do-file missing", &format!("{:?}", app.dofile.outcome().map(|(d, r, p)| (d, r.len(), p))), &format!("{} || {}", app.dofile.log_text(), screen_text(&mut app, &ctx).chars().take(400).collect::<String>()));
+    app.dofile = Default::default();
+
+    // --- errors and never crash
+    let cases: &[(&str, &str)] = &[
+        ("huge print", "print(1:1e6)"),
+        ("long line", "cat(strrep('x', 2e6))"),
+        ("deep recursion", "f <- function(n) f(n + 1); f(1)"),
+        ("bad bytes", "cat(rawToChar(as.raw(c(0xff, 0xfe, 0x41))), '\\n')"),
+        ("warning flood", "for (i in 1:200) warning(paste('w', i))"),
+        ("message", "message('hello from message')"),
+        ("error in a function", "g <- function() stop('custom failure'); g()"),
+        ("syntax error", "x <- (1 + "),
+        ("unbalanced", "))"),
+        ("unicode names", "ü <- data.frame(`a b` = 1:3, `é` = 4:6, check.names = FALSE); ü"),
+        ("big frame", "big <- as.data.frame(matrix(rnorm(2e6), ncol = 200)); dim(big)"),
+        ("list column", "lc <- data.frame(id = 1:2); lc$l <- list(1:3, letters); lc"),
+        ("readline", "readline('type something: ')"),
+        ("menu", "utils::menu(c('a','b'))"),
+        ("browser", "browser()"),
+        ("View", "View(sweep_df)"),
+        ("install.packages refused?", "invisible(NULL)"),
+        ("q in a string", "cat('q()\\n')"),
+    ];
+    for (what, code) in cases {
+        let started = Instant::now();
+        let before = nblocks(&app);
+        app.message = None;
+        app.perform(&ctx, Action::Submit(Source::Typed, code.to_string()));
+        let settled = frames(&mut app, &ctx, 60);
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        if !settled {
+            app.perform(&ctx, Action::Interrupt);
+            frames(&mut app, &ctx, 30);
+        }
+        note(&mut tsv, &format!("error path: {what}"), &format!("{o} settled {settled} {:.1}s ready {}", started.elapsed().as_secs_f32(), app.is_ready()), &format!("{} [msg {:?}]", t.chars().take(600).collect::<String>(), app.message));
+    }
+    // select odd frames
+    for name in ["ü", "big", "lc"] {
+        let t0 = Instant::now();
+        app.perform(&ctx, Action::SelectDataset(Some(name.into())));
+        frames(&mut app, &ctx, 60);
+        app.perform(&ctx, Action::SetView(View::Data));
+        let s = screen_text(&mut app, &ctx);
+        note(&mut tsv, &format!("data tab {name}"), &format!("{:.1}s", t0.elapsed().as_secs_f32()), &s.chars().take(600).collect::<String>());
+    }
+    app.perform(&ctx, Action::SetView(View::Results));
+    // the dialog on odd names
+    let _ = r(&mut app, &ctx, "odd <- data.frame(`my var` = rnorm(20), `2nd` = rnorm(20), `if` = rnorm(20), check.names = FALSE)");
+    app.perform(&ctx, Action::SelectDataset(Some("odd".into())));
+    frames(&mut app, &ctx, 30);
+    app.perform(&ctx, Action::SetStataMode(true));
+    frames(&mut app, &ctx, 10);
+    for line in ["describe", "summarize", "regress my_var _2nd"] {
+        let before = nblocks(&app);
+        app.perform(&ctx, Action::SubmitStata(Source::Typed, line.into()));
+        frames(&mut app, &ctx, 60);
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        note(&mut tsv, &format!("stata on odd names: {line}"), &o, &t.chars().take(800).collect::<String>());
+    }
+    app.perform(&ctx, Action::SetStataMode(false));
+    frames(&mut app, &ctx, 10);
+    // interrupt a loop
+    app.perform(&ctx, Action::Submit(Source::Typed, "while (TRUE) {}".into()));
+    frames_until(&mut app, &ctx, 3, |_| false);
+    let t0 = Instant::now();
+    app.perform(&ctx, Action::Interrupt);
+    let stopped = frames(&mut app, &ctx, 30);
+    note(&mut tsv, "interrupt while(TRUE)", &format!("stopped {stopped} in {:.1}s", t0.elapsed().as_secs_f32()), &newest(&app).1);
+    app.perform(&ctx, Action::Submit(Source::Typed, "Sys.sleep(60)".into()));
+    frames_until(&mut app, &ctx, 2, |_| false);
+    let t0 = Instant::now();
+    app.perform(&ctx, Action::Interrupt);
+    let stopped = frames(&mut app, &ctx, 30);
+    note(&mut tsv, "interrupt Sys.sleep", &format!("stopped {stopped} in {:.1}s", t0.elapsed().as_secs_f32()), &newest(&app).1);
+    // R quits
+    app.perform(&ctx, Action::Submit(Source::Typed, "q('no')".into()));
+    frames(&mut app, &ctx, 20);
+    note(&mut tsv, "q('no') typed", &format!("ready {} msg {:?}", app.is_ready(), app.message), &screen_text(&mut app, &ctx).chars().take(800).collect::<String>());
+    app.perform(&ctx, Action::Restart);
+    let back = frames_until(&mut app, &ctx, 90, |a| a.is_ready() && a.is_settled());
+    note(&mut tsv, "restart after q", &back.to_string(), &format!("msg {:?}", app.message));
+    // R killed from outside
+    let (_, pid) = r(&mut app, &ctx, "cat(Sys.getpid())");
+    let pid = pid.trim().to_string();
+    let killed = std::process::Command::new("taskkill").args(["/F", "/PID", &pid]).output().map(|o| o.status.success()).unwrap_or(false);
+    frames(&mut app, &ctx, 10);
+    let (o, t) = r(&mut app, &ctx, "1 + 1");
+    note(&mut tsv, "R killed, then a command", &format!("killed {killed} {o} ready {}", app.is_ready()), &format!("{t} msg {:?} screen {}", app.message.clone(), screen_text(&mut app, &ctx).chars().take(600).collect::<String>()));
+    app.perform(&ctx, Action::Restart);
+    let back = frames_until(&mut app, &ctx, 90, |a| a.is_ready() && a.is_settled());
+    let (o, t) = r(&mut app, &ctx, "1 + 1");
+    note(&mut tsv, "restart after kill", &format!("{back} {o}"), &t);
+    let _ = std::fs::write(dir.join("misc.tsv"), &tsv);
+}
+
+#[test]
+#[ignore]
+fn sweep_portable_offer() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&ctx);
+    app.keep_settings(false);
+    app.use_recent(rcraft_rhost::recent::Recent::at(None));
+    // fake: R was not found
+    app.engine = EngineState::Failed("No R found. RCraft needs R 4.1.0 or later.".into());
+    let s = screen_text(&mut app, &ctx);
+    let mut tsv = format!("offer drawn\t{}\n", clean(&s));
+    let shown = click_text(&mut app, &ctx, "Show the licence");
+    let s2 = screen_text(&mut app, &ctx);
+    let _ = writeln!(tsv, "licence clicked {shown}\t{}", clean(&s2.chars().take(1500).collect::<String>()));
+    let _ = writeln!(tsv, "busy (nothing fetched)\t{}", app.portable.is_busy());
+    // a command typed with no R
+    app.perform(&ctx, Action::Submit(Source::Typed, "1 + 1".into()));
+    let s3 = screen_text(&mut app, &ctx);
+    let _ = writeln!(tsv, "typed with no R\tmsg {:?}\t{}", app.message, clean(&s3.chars().take(600).collect::<String>()));
+    app.perform(&ctx, Action::SetStataMode(true));
+    app.perform(&ctx, Action::SubmitStata(Source::Typed, "sum".into()));
+    let _ = writeln!(tsv, "stata with no R\tmsg {:?}", app.message);
+    app.perform(&ctx, Action::OpenManual);
+    let s4 = screen_text(&mut app, &ctx);
+    let _ = writeln!(tsv, "manual with no R\t{}", clean(&s4.chars().take(300).collect::<String>()));
+    let _ = writeln!(tsv, "offer: {:?}", rcraft_rhost::portable::offer().map(|o| format!("{o:?}")));
+    let _ = std::fs::write(out_dir().join("portable.tsv"), tsv);
+}
+
+const STATA_LINES3: &[&str] = &[
+    "regress y x z", "regress", "svy: regress y x", "regress y", "regress", "logit y01 x", "logit",
+    "ttest x = 0", "prtest y01 = 0.5", "sdtest x = 1", "bitest y01 = 0.5", "signrank x = 0",
+    "normal(-38)", "display normal(-38)", "display normalden(40)", "display ttail(5, 50)", "display chi2tail(2, 2000)",
+    "gen tiny = normal(-38 - x)", "sum tiny",
+    "use nosuchfile.dta, clear", "regress y x if g == 1", "list x in 1/2, clean",
+    "scatter y x", "graph matrix x y z", "nbreg n x", "mlogit g x",
+];
+
+#[test]
+#[ignore]
+fn sweep_stata3_use() {
+    let _ = std::fs::write(out_dir().join("stata3_use.tsv"), stata_sweep("use", STATA_LINES3));
+}
+#[test]
+#[ignore]
+fn sweep_stata3_none() {
+    let _ = std::fs::write(out_dir().join("stata3_none.tsv"), stata_sweep("none", STATA_LINES3));
+}
+
+#[test]
+#[ignore]
+fn sweep_misc2() {
+    let ctx = egui::Context::default();
+    let Some(mut app) = start(&ctx) else { return };
+    let ds = dir_s();
+    let dir = out_dir();
+    let mut tsv = String::from("what\tstatus\tdetail\n");
+    let note = |tsv: &mut String, what: &str, status: &str, detail: &str| {
+        let _ = writeln!(tsv, "{what}\t{status}\t{}", clean(detail));
+        let _ = std::fs::write(dir.join("misc2.tsv"), &*tsv);
+    };
+    let _ = r(&mut app, &ctx, &setup_code(&ds));
+    // interrupt in a normal session
+    for code in ["while (TRUE) {}", "Sys.sleep(60)", "for (i in 1:1e9) sqrt(i)"] {
+        app.perform(&ctx, Action::Submit(Source::Typed, code.into()));
+        frames_until(&mut app, &ctx, 3, |_| false);
+        let t0 = Instant::now();
+        app.perform(&ctx, Action::Interrupt);
+        let stopped = frames(&mut app, &ctx, 30);
+        note(&mut tsv, &format!("interrupt {code}"), &format!("stopped {stopped} in {:.1}s", t0.elapsed().as_secs_f32()), &newest(&app).1);
+        if !stopped {
+            app.perform(&ctx, Action::Restart);
+            frames_until(&mut app, &ctx, 90, |a| a.is_ready() && a.is_settled());
+            let _ = r(&mut app, &ctx, &setup_code(&ds));
+        }
+    }
+    // rc as typed in the Command box
+    for line in ["rc help", "rc search regression", "rc search", "rc describe fixest", "rc describe nosuchpkgxyz", "rc installed", "rc installed surv", "rc install nosuchpkgxyz", "rc bogus", "rc", "rc install", "rc install fixest", "rc update"] {
+        let before = nblocks(&app);
+        app.message = None;
+        app.submit_typed(line);
+        frames(&mut app, &ctx, 60);
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        note(&mut tsv, &format!("typed {line}"), &o, &format!("{} [msg {:?}] [packages window open {}] [R busy after {}]", t.chars().take(900).collect::<String>(), app.message, app.packages_window.open, app.engine().is_some_and(Engine::is_busy)));
+        app.packages_window = PackagesWindow::default();
+    }
+    // the warnings flood, counted
+    let (_, t) = r(&mut app, &ctx, "for (i in 1:200) warning(paste('w', i))");
+    note(&mut tsv, "warning flood", &format!("{} warnings shown", t.matches("[WARNING").count()), &t.chars().take(300).collect::<String>());
+    let (_, t) = r(&mut app, &ctx, "print(1:1e6)");
+    note(&mut tsv, "huge print", &format!("{} chars", t.len()), &t.chars().rev().take(300).collect::<String>().chars().rev().collect::<String>());
+    // View
+    let before_view = app.view;
+    let (o, t) = r(&mut app, &ctx, "View(sweep_df)");
+    note(&mut tsv, "View(sweep_df)", &o, &format!("{t} view before {before_view:?} after {:?} dataset {:?}", app.view, app.dataset));
+    // export a plot: the dialog's code, on the plot just drawn
+    let _ = r(&mut app, &ctx, "plot(sweep_df$x, sweep_df$y)");
+    let plot = app.engine().and_then(|e| crate::graph_view::plots(e).last().map(|p| p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())).unwrap_or_default();
+    let spec = &rcraft_catalog::plot_export::EXPORT_PLOT;
+    let pctx = Context { dataset: "(plot)".into(), columns: vec![], frames: vec![] };
+    for (fmt, ext, units) in [("png", "png", "in"), ("pdf", "pdf", "in"), ("svg", "svg", "in"), ("png", "png", "px")] {
+        let mut v = spec.defaults(&pctx);
+        v.set_text("plot", plot.clone());
+        v.set_text("format", fmt);
+        v.set_text("units", units);
+        if units == "px" {
+            v.set_text("width", "800");
+            v.set_text("height", "600");
+        }
+        let file = format!("{ds}/exp_{fmt}_{units}.{ext}");
+        v.set_text("file", file.clone());
+        let inst: Vec<String> = Vec::new();
+        let (status, detail, code) = run_dialog(&mut app, &ctx, spec, &pctx, &v, spec.styles.first().copied().unwrap_or_default(), &inst);
+        let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        note(&mut tsv, &format!("export plot {fmt} {units}"), &format!("{status} size {size}"), &format!("{detail} || {code}"));
+    }
+    // a do-file that is not there
+    app.open_dofile(&out_dir().join("does-not-exist.do"), true);
+    frames(&mut app, &ctx, 20);
+    note(&mut tsv, "do-file missing", &format!("{:?}", app.dofile.outcome().map(|(d, r, p)| (d, r.len(), p))), &app.dofile.log_text());
+    // browser(): what the session looks like after
+    let (o, t) = r(&mut app, &ctx, "browser()");
+    note(&mut tsv, "browser()", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "1 + 1");
+    note(&mut tsv, "after browser: 1 + 1", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "Q");
+    note(&mut tsv, "after browser: Q", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "1 + 1");
+    note(&mut tsv, "after Q: 1 + 1", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "f <- function(a) a + 1; debugonce(f); f(1)");
+    note(&mut tsv, "debugonce(f); f(1)", &o, &t);
+    let (o, t) = r(&mut app, &ctx, "2 + 2");
+    note(&mut tsv, "after debugonce: 2 + 2", &o, &t);
+    // the Stata mode on R names that are not Stata names
+    let _ = r(&mut app, &ctx, "Q");
+    let _ = r(&mut app, &ctx, "odd <- data.frame(`my var` = rnorm(20), `2nd` = rnorm(20), `if` = rnorm(20), ok = 1:20, check.names = FALSE)");
+    app.perform(&ctx, Action::SelectDataset(Some("odd".into())));
+    frames(&mut app, &ctx, 30);
+    app.perform(&ctx, Action::SetStataMode(true));
+    frames(&mut app, &ctx, 10);
+    for line in ["describe", "regress ok my_var", "summarize my var", "list in 1/2", "rename `my var' myvar"] {
+        let before = nblocks(&app);
+        app.perform(&ctx, Action::SubmitStata(Source::Typed, line.into()));
+        frames(&mut app, &ctx, 60);
+        let (o, t) = if nblocks(&app) > before { newest(&app) } else { ("no-new-block".into(), String::new()) };
+        note(&mut tsv, &format!("stata on odd names: {line}"), &o, &t.chars().take(600).collect::<String>());
+    }
+    let _ = std::fs::write(dir.join("misc2.tsv"), &tsv);
+}
