@@ -3,7 +3,8 @@
 Each Craft app lets its users note what is not working, what is missing and what
 could be better (Help > Feedback and ideas; in an app with a command window, also
 `feedback` typed there). The notes stay on the user's computer: nothing is sent.
-Every Craft writes them the same way, so one review (`/teleport-comments`) can
+Every Craft writes them the same way, so one review (`/teleport-comments`, run from
+any session; it hands the review to the standing "Craft comments" thread) can
 read them all together.
 
 RCraft's code for it: `crates/engine/src/feedback.rs` (the file) and
