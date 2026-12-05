@@ -9,7 +9,7 @@ Every dialog in Data, Statistics, Graphs and Reports works the same way: you cho
 Bringing data in and taking work out.
 
 - **Use my file** reads a data file. **Example data** loads a practice data frame from R's own datasets.
-- **Run do-file** runs a Stata do-file on R. See [Stata mode](command-window).
+- **Run do-file** runs a Stata [do-file](u-stata-mode) on R. See [Stata mode](command-window).
 - **Open script**, **Save script** and **Save script as** work on the script editor.
 - **Save session as** writes what ran without error as an R script, a Quarto document or an R Markdown document. **Save project** and **Open project** keep the script, the objects, the log and the package list together. See [projects and reporting](projects-and-reporting).
 - Further down are the entries for writing the data frame to a text file, an Excel workbook, a Stata, SPSS or SAS file, an R data file or Parquet, and for saving the whole workspace.

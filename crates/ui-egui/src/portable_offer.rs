@@ -126,7 +126,7 @@ impl PortableOffer {
             } else {
                 "Show the licence"
             };
-            if ui.link(label).clicked() {
+            if crate::look::link(ui, label).clicked() {
                 self.show_licence = !self.show_licence;
             }
         });

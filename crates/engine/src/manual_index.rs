@@ -356,5 +356,11 @@ mod tests {
         let contents = manual::page(manual::CONTENTS).unwrap().text;
         assert!(contents.contains(&format!("({BY_VOLUME})")));
         assert!(contents.contains(&format!("({A_TO_Z})")));
+        // and lists every volume as the PDF's title page does, its code and
+        // its title each a link to the volume
+        for v in VOLUMES {
+            let row = format!("- [[{}]({s})] [{}]({s})\n", v.code, v.title, s = v.slug());
+            assert!(contents.contains(&row), "{row}");
+        }
     }
 }

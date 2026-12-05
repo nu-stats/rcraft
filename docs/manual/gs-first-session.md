@@ -7,12 +7,12 @@ This chapter walks through one short piece of work from start to end, using `mtc
 1. Choose **File > Example data**.
 2. **Data** already says **mtcars**. Press **Run**.
 
-The Variables tab now lists the eleven columns of `mtcars`, and the status line says `mtcars: 32 rows × 11 columns`. Results shows the line of R that loaded it.
+The [Variables tab](data-and-properties) now lists the eleven columns of `mtcars`, and the status line says `mtcars: 32 rows × 11 columns`. Results shows the line of R that loaded it.
 
 ## 2. Look at it
 
 1. Choose **Data** beside Results. The grid shows the 32 rows; scroll it, and hold the mouse over a column's name for its type.
-2. Click `mpg` in the Variables tab. Properties, under it, now describes `mpg`: 32 values, none missing, the smallest 10.4, the largest 33.9.
+2. Click `mpg` in the Variables tab. [Properties](data-and-properties), under it, now describes `mpg`: 32 values, none missing, the smallest 10.4, the largest 33.9.
 3. Choose **Results** again to go back.
 
 Looking costs nothing in R: the grid and Properties work from the table RCraft already has.
@@ -33,7 +33,7 @@ Results shows a table with the count, missing values, mean, standard deviation, 
 3. Tick **Add the straight-line (least squares) fit**.
 4. Press **Run**.
 
-The Graph tab opens with the plot: heavier cars go fewer miles on a gallon. **Export** in the Graph tab saves the plot as PNG, SVG or PDF. See [the Graphs menu](graphs-dialogs).
+The [Graph tab](graphs-dialogs) opens with the plot: heavier cars go fewer miles on a gallon. **Export** in the Graph tab saves the plot as PNG, SVG or PDF. See [the Graphs menu](graphs-dialogs).
 
 ## 5. Fit a model
 
@@ -42,7 +42,7 @@ The Graph tab opens with the plot: heavier cars go fewer miles on a gallon. **Ex
 3. Leave **Save the model as** at `model`.
 4. Press **Run**.
 
-Results shows R's summary of the model: each coefficient with its standard error, t value and p-value, then the R-squared and the F-statistic. The fitted model stays in R as `model`, and the Objects tab lists it.
+Results shows R's summary of the model: each coefficient with its standard error, t value and p-value, then the R-squared and the F-statistic. The fitted model stays in R as `model`, and the [Objects tab](data-and-properties) lists it.
 
 ## 6. Ask the model more
 

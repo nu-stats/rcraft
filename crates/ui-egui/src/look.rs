@@ -110,6 +110,9 @@ pub struct Palette {
     pub error: Color32,
     pub warning: Color32,
     pub on_accent: Color32,
+    /// Links: blue, as in a web page and RCraft's PDF manuals, apart from
+    /// the accent that code is shown in.
+    pub link: Color32,
 }
 
 impl Palette {
@@ -147,8 +150,20 @@ impl Palette {
             } else {
                 Color32::WHITE
             },
+            link: if dark {
+                rgb(122, 176, 255)
+            } else {
+                rgb(13, 77, 179)
+            },
         }
     }
+}
+
+/// A link: its words in the link colour. (`ui.link` alone shows them in the
+/// text colour, as the theme sets one colour for all text.)
+pub fn link(ui: &mut egui::Ui, text: impl Into<egui::RichText>) -> egui::Response {
+    let color = ui.visuals().hyperlink_color;
+    ui.link(text.into().color(color))
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -219,7 +234,7 @@ fn visuals(accent: Accent, dark: bool) -> egui::Visuals {
     v.faint_bg_color = mix(p.accent, bg, 6);
     v.selection.bg_fill = mix(p.accent, panel, if dark { 28 } else { 18 });
     v.selection.stroke = Stroke::new(1.0_f32, p.accent);
-    v.hyperlink_color = p.accent;
+    v.hyperlink_color = p.link;
     v.override_text_color = Some(p.text);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, line);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, line);
@@ -334,6 +349,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn links_are_blue_readable_and_unlike_the_text() {
+        for accent in Accent::ALL {
+            for (dark, bg) in [(false, Color32::WHITE), (true, rgb(18, 22, 27))] {
+                let p = Palette::new(accent, dark);
+                let v = visuals(accent, dark);
+                assert_eq!(v.hyperlink_color, p.link);
+                assert!(contrast(p.link, bg) >= 4.5, "{accent:?} dark={dark}");
+                assert!(p.link.b() > p.link.r() && p.link.b() > p.link.g());
+                assert_ne!(p.link, p.text);
+            }
+        }
+        // `link` draws its words in the link colour, though the theme sets
+        // one colour for all other text
+        let ctx = egui::Context::default();
+        ctx.set_visuals(visuals(Accent::default(), false));
+        let frame = || {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    link(ui, "Index");
+                });
+            })
+        };
+        let _ = frame();
+        let mut color = None;
+        for clipped in &frame().shapes {
+            if let egui::Shape::Text(t) = &clipped.shape {
+                color = t.galley.job.sections.first().map(|s| s.format.color);
+            }
+        }
+        assert_eq!(color, Some(Palette::new(Accent::default(), false).link));
     }
 
     #[test]

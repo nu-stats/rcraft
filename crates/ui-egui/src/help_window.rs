@@ -558,7 +558,7 @@ impl HelpWindow {
         match self.current() {
             None => {
                 ui.add_space(8.0);
-                if ui.link("RCraft manual").clicked() {
+                if crate::look::link(ui, "RCraft manual").clicked() {
                     *manual_page = Some(manual::CONTENTS);
                 }
                 ui.label("Type a topic or some words above. For example: mean, lm, or linear regression.");
@@ -580,7 +580,7 @@ impl HelpWindow {
                     ui.label("Names that contain it:");
                     ui.horizontal_wrapped(|ui| {
                         for s in suggestions {
-                            if ui.link(s).clicked() {
+                            if crate::look::link(ui, s).clicked() {
                                 *next = Some(HelpCommand::Page {
                                     topic: s.clone(),
                                     package: None,
@@ -629,13 +629,15 @@ impl HelpWindow {
                     for f in found {
                         ui.horizontal_wrapped(|ui| match f {
                             Found::Manual(h) => {
-                                if ui.link(RichText::new(h.title).strong()).clicked() {
+                                if crate::look::link(ui, RichText::new(h.title).strong()).clicked()
+                                {
                                     *manual_page = Some(h.slug);
                                 }
                                 ui.label(RichText::new("(RCraft manual)").color(pal.dim));
                             }
                             Found::R(h) => {
-                                if ui.link(RichText::new(&h.topic).strong()).clicked() {
+                                if crate::look::link(ui, RichText::new(&h.topic).strong()).clicked()
+                                {
                                     *next = Some(HelpCommand::Page {
                                         topic: h.topic.clone(),
                                         package: Some(h.package.clone()),
@@ -820,7 +822,7 @@ impl HelpWindow {
                     .collect();
                 for t in shown.iter().take(TOPICS_SHOWN) {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.link(RichText::new(&t.name).strong()).clicked() {
+                        if crate::look::link(ui, RichText::new(&t.name).strong()).clicked() {
                             *next = Some(HelpCommand::Page {
                                 topic: t.name.clone(),
                                 package: Some(doc.package.clone()),
@@ -871,7 +873,7 @@ impl HelpWindow {
                     if package.is_none() && last != Some(v.package.as_str()) {
                         last = Some(v.package.as_str());
                         ui.add_space(6.0);
-                        if ui.link(RichText::new(&v.package).strong()).clicked() {
+                        if crate::look::link(ui, RichText::new(&v.package).strong()).clicked() {
                             *next = Some(HelpCommand::Package {
                                 package: v.package.clone(),
                             });
@@ -1006,7 +1008,7 @@ impl HelpWindow {
                     ui.label(RichText::new("R functions it uses (click for R's help)").strong().color(pal.dim));
                     ui.horizontal_wrapped(|ui| {
                         for f in &page.functions {
-                            if ui.link(f).clicked() {
+                            if crate::look::link(ui, f).clicked() {
                                 *next = page_of(f);
                             }
                         }
@@ -1051,7 +1053,7 @@ impl HelpWindow {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("See also:").small().color(pal.dim));
                 for l in &page.links {
-                    if ui.link(l).clicked() {
+                    if crate::look::link(ui, l).clicked() {
                         *next = Some(HelpCommand::Page {
                             topic: l.clone(),
                             package: None,
@@ -1119,12 +1121,12 @@ fn spans_row(
                 }
                 Span::Link { text, target } => match manual::resolve(target) {
                     Some(Target::Page(slug)) => {
-                        if ui.link(text).clicked() {
+                        if crate::look::link(ui, text).clicked() {
                             *page = Some(slug);
                         }
                     }
                     Some(Target::Help(request)) => {
-                        if ui.link(text).clicked() {
+                        if crate::look::link(ui, text).clicked() {
                             *next = Some(request);
                         }
                     }
@@ -1156,7 +1158,7 @@ fn manual_view(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                if top && ui.link("◀ Contents").clicked() {
+                if top && crate::look::link(ui, "◀ Contents").clicked() {
                     *page = Some(manual::CONTENTS);
                 }
                 // the index, from every page but its own
@@ -1164,8 +1166,7 @@ fn manual_view(
                     if top {
                         ui.label("·");
                     }
-                    if ui
-                        .link("Index")
+                    if crate::look::link(ui, "Index")
                         .on_hover_text("Every term in the manual, by volume and from A to Z, each a link")
                         .clicked()
                     {
@@ -1178,7 +1179,7 @@ fn manual_view(
                     if own != slug {
                         if let Some(p) = manual::page(&own) {
                             ui.label("·");
-                            if ui.link(format!("◀ {}", v.label())).clicked() {
+                            if crate::look::link(ui, format!("◀ {}", v.label())).clicked() {
                                 *page = Some(p.slug);
                             }
                         }
@@ -1357,12 +1358,15 @@ fn stata_page(
                 ui.label(RichText::new("Each command").strong().color(pal.dim));
                 ui.horizontal_wrapped(|ui| {
                     for g in differences::GUIDES.iter().skip(1) {
-                        if ui.link(g.command).on_hover_text(g.about).clicked() {
+                        if crate::look::link(ui, g.command)
+                            .on_hover_text(g.about)
+                            .clicked()
+                        {
                             *guide = Some(g);
                         }
                     }
                 });
-            } else if ui.link("What differs for every command").clicked() {
+            } else if crate::look::link(ui, "What differs for every command").clicked() {
                 *guide = differences::guide("general");
             }
         });

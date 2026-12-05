@@ -22,7 +22,7 @@ A report is built up while you work:
 
 - **Reports > Add plot to report** adds the newest plot, or one you name.
 - **Reports > Add text to report** adds a paragraph under an optional heading.
-- **Add table to report** is on the menu of a data frame in the Objects tab, for a table such as a Model table.
+- **Add table to report** is on the menu of a data frame in the [Objects tab](data-and-properties), for a table such as a Model table.
 - **Reports > Report contents** lists what is in the report so far, and **Clear report** starts it again; files already saved are not touched.
 - **Reports > Save report** writes the report as a Word document (`.docx`) or a web page (`.html`).
 
