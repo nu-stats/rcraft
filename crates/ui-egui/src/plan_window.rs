@@ -90,7 +90,7 @@ impl PlanWindow {
         egui::Window::new("Plan my analysis")
             .open(&mut open)
             .default_width(640.0)
-            .default_height(560.0)
+            .default_height(820.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.plan.is_some() {
