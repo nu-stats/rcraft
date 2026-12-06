@@ -6,7 +6,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 
 | Entries | Verified | Partial | Planned |
 |---:|---:|---:|---:|
-| 158 | 158 | 0 | 0 |
+| 159 | 159 | 0 | 0 |
 
 ## File
 
@@ -205,6 +205,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 | Search help | verified |
 | Vignettes | verified |
 | RCraft manual | verified |
+| Find data | verified |
 
 ## Plugin format
 

@@ -37,6 +37,7 @@ use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
 use crate::project;
 use crate::script_file::ScriptFile;
 use crate::script_tools;
+use crate::sources_window::SourcesWindow;
 use crate::spec_dialog::{self, SpecAction, SpecDialog};
 use crate::stata_mode::{self, After, StataMode};
 
@@ -251,6 +252,8 @@ enum Action {
     OpenFeedback,
     /// Statistics > Plan my analysis (P8.6a).
     OpenPlan,
+    /// Help > Find data, or No data yet? in the plan (P8.6b).
+    OpenFindData,
     /// A step of the plan, opened in its dialog with the plan's values.
     OpenPlanStep(Box<rcraft_catalog::plan::Step>),
     /// Edit > Preferences...
@@ -393,6 +396,7 @@ pub struct App {
     prefs_window: PrefsWindow,
     feedback_window: FeedbackWindow,
     plan_window: PlanWindow,
+    sources_window: SourcesWindow,
     help_window: HelpWindow,
     /// The first-run offer of a portable R, shown when no R is found (P1.2).
     portable: PortableOffer,
@@ -517,6 +521,7 @@ impl App {
             prefs_window: PrefsWindow::default(),
             feedback_window: FeedbackWindow::default(),
             plan_window: PlanWindow::default(),
+            sources_window: SourcesWindow::default(),
             prefs: prefs.clone(),
             help_window: HelpWindow::default(),
             portable: PortableOffer::default(),
@@ -1125,6 +1130,7 @@ impl App {
             Action::OpenPlugins => self.plugins_window.open(plugins_folder().as_deref()),
             Action::OpenPrefs => self.prefs_window.open(&self.prefs),
             Action::OpenPlan => self.plan_window.open(),
+            Action::OpenFindData => self.sources_window.open(),
             Action::OpenPlanStep(step) => {
                 self.perform(ctx, Action::OpenSpec(step.spec));
                 if self
@@ -2324,6 +2330,13 @@ impl App {
             {
                 self.perform(ctx, Action::OpenPlanStep(Box::new(step)));
             }
+            if self.plan_window.take_find_data() {
+                self.perform(ctx, Action::OpenFindData);
+            }
+        }
+
+        if self.sources_window.is_open() {
+            self.sources_window.show(ctx);
         }
 
         if self.prefs_window.is_open() {
@@ -2598,7 +2611,8 @@ impl App {
                 if ui
                     .button("Plan my analysis…")
                     .on_hover_text(
-                        "A few questions about your aim and your data, then a written plan: \n                         the model, the checks, the R",
+                        "A few questions about your aim and your data, then a written plan: \
+                         the model, the checks, the R",
                     )
                     .clicked()
                 {
@@ -2758,6 +2772,17 @@ impl App {
                     out.push(Action::HelpRequest(HelpCommand::Vignettes {
                         package: None,
                     }));
+                    ui.close_menu();
+                }
+                if ui
+                    .button("Find data…")
+                    .on_hover_text(
+                        "Real places to get data, public or restricted, by topic; \
+                         links open in your browser only on a click",
+                    )
+                    .clicked()
+                {
+                    out.push(Action::OpenFindData);
                     ui.close_menu();
                 }
                 if ui.button("Stata and R: what differs…").clicked() {
@@ -4515,6 +4540,36 @@ mod tests {
             },
             |ctx| app.ui(ctx),
         );
+    }
+
+    #[test]
+    fn find_data_opens_from_help_and_from_the_plan() {
+        use rcraft_catalog::sources::{Access, Topic};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        assert!(!app.sources_window.is_open());
+        app.perform(&ctx, Action::OpenFindData);
+        assert!(app.sources_window.is_open());
+        let all = app.sources_window.shown().len();
+        app.sources_window
+            .set_filters(Some(Topic::Health), Some(Access::Open), "");
+        let shown = app.sources_window.shown();
+        assert!(!shown.is_empty() && shown.len() < all);
+        assert!(shown
+            .iter()
+            .all(|s| s.has_topic(Topic::Health) && s.has_access(Access::Open)));
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        app.sources_window.set_filters(None, None, "no such source");
+        assert!(app.sources_window.shown().is_empty());
+        run_frame(&mut app, &ctx, vec![], 700.0);
+
+        // No data yet? in the plan opens it too
+        let mut app = App::new(&ctx);
+        app.perform(&ctx, Action::OpenPlan);
+        app.plan_window.press_find_data();
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        assert!(app.sources_window.is_open());
+        assert!(!app.plan_window.take_find_data());
     }
 
     #[test]

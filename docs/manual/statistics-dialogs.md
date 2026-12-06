@@ -21,6 +21,8 @@ Not sure which test or model fits your question? **Statistics > Plan my analysis
 - **Check first**: what to look at before and after, such as missing values, a box plot, the spread in each group, or the diagnostic plots; most have an **Open** button.
 - **Keep in mind**: cautions drawn from your answers, for example few groups for a mixed model, few rows for each predictor, or what a model can and cannot say about cause.
 
+**No data yet?** opens **Find data** (also on the Help menu): real places to get data, by topic, from world development and health indicators to national surveys, clinical records and finance. Each is marked by how it is reached: an **open download**, a **free sign-up**, an **application** (a project description, often a data use agreement or a short course; usually free), or a **fee** (often paid by your university). Public sources come first, restricted ones after. A source opens in your browser only when you click it; the list is built into RCraft, and terms change, so read each site's terms before you use its data.
+
 In Stata mode the plan also shows the Stata command, where Stata mode translates it. The plan is worked out on this computer from fixed rules; nothing is sent anywhere. It is a starting point, not a verdict: your field's conventions and your own judgement still decide.
 
 ## Descriptives

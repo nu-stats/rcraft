@@ -30,6 +30,7 @@ mod script_file;
 mod script_tools;
 mod softraster;
 mod softwindow;
+mod sources_window;
 mod spec_dialog;
 mod stata_mode;
 
