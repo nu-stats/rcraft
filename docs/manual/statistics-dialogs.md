@@ -10,6 +10,19 @@ A model dialog has a **Save the model as** box (`model` for a linear model): the
 
 Some dialogs need an R package, which the dialog names, for example MASS for the negative binomial and ordinal models, plm for panel models, survey for survey data, lme4 for mixed models and metafor for meta-analysis. If it is not installed, the dialog offers to install it, and waits for your yes; see [Packages](packages).
 
+## Plan my analysis
+
+Not sure which test or model fits your question? **Statistics > Plan my analysis**, at the top of the menu, asks a few questions: what you want to find out (describe, compare groups, relate or predict, explain a cause, change over time), what kind of outcome you have (a number, yes or no, categories, ordered categories, a count, time until an event), how the data was collected (once per person, repeated on the same people, grouped as pupils in schools, a survey with weights, one series over time), and about how many rows and groups there are. With a data frame open, you pick its columns for each role; with none, the plan is still written and you choose the columns later.
+
+**Make my plan** writes the plan:
+
+- **Suggested**: the dialog to use and why, with the R it will run on your columns. **Open dialog** opens it with your columns already filled in; nothing runs until you press **Run**.
+- **Simpler, or if the checks fail**: a second choice, often a rank test or a model with fewer assumptions.
+- **Check first**: what to look at before and after, such as missing values, a box plot, the spread in each group, or the diagnostic plots; most have an **Open** button.
+- **Keep in mind**: cautions drawn from your answers, for example few groups for a mixed model, few rows for each predictor, or what a model can and cannot say about cause.
+
+In Stata mode the plan also shows the Stata command, where Stata mode translates it. The plan is worked out on this computer from fixed rules; nothing is sent anywhere. It is a starting point, not a verdict: your field's conventions and your own judgement still decide.
+
 ## Descriptives
 
 - **Summary statistics**: count, missing values, mean, standard deviation, minimum, quartiles and maximum, all together or split by a group.

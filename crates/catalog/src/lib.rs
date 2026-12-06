@@ -20,6 +20,7 @@ pub mod models;
 pub mod multilevel;
 pub mod multivariate;
 pub mod panel;
+pub mod plan;
 pub mod plot_export;
 pub mod plugin;
 pub mod postest;
@@ -301,6 +302,7 @@ pub const ENTRIES: &[Entry] = &[
     verified("Search help", Area::Help),
     verified("Vignettes", Area::Help),
     verified("RCraft manual", Area::Help),
+    verified("Plan my analysis", Area::Statistics),
 ];
 
 #[cfg(test)]
