@@ -182,6 +182,19 @@ impl SpecDialog {
         }
     }
 
+    /// Sets a widget from Plan my analysis: a name, a list of names or a
+    /// check box.
+    pub fn set_value(&mut self, id: &str, value: &rcraft_catalog::plan::Val) {
+        use rcraft_catalog::plan::Val;
+        if let Some(open) = &mut self.open {
+            match value {
+                Val::Text(t) => open.values.set_text(id, t.clone()),
+                Val::List(l) => open.values.set_list(id, l.clone()),
+                Val::Flag(f) => open.values.set_flag(id, *f),
+            }
+        }
+    }
+
     /// The code Run would hand over now, or why there is none yet.
     #[cfg(test)]
     pub(crate) fn code(&self) -> Option<Result<String, Vec<rcraft_rcodegen::dialog::Problem>>> {

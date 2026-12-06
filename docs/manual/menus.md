@@ -24,7 +24,7 @@ Working on the data frame: new variables, recoding, changing a variable's type, 
 
 ## Statistics
 
-Summaries, tests and models, from a simple table of means to regression, survival, panel data, time series and more. See [the Statistics menu](statistics-dialogs).
+Summaries, tests and models, from a simple table of means to regression, survival, panel data, time series and more. **Plan my analysis**, at the top, asks about your aim and your data and suggests the dialogs to use. See [the Statistics menu](statistics-dialogs).
 
 ## Graphs
 

@@ -30,6 +30,7 @@ use crate::help_window::{HelpOut, HelpWindow};
 use crate::import_dialog::{DialogAction, ImportDialog};
 use crate::look::{self, Accent, Palette, Panel};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
+use crate::plan_window::{PlanData, PlanWindow};
 use crate::plugins_window::{PluginsOut, PluginsWindow};
 use crate::portable_offer::PortableOffer;
 use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
@@ -248,6 +249,10 @@ enum Action {
     OpenPlugins,
     /// Help > Feedback and ideas, or `feedback` typed.
     OpenFeedback,
+    /// Statistics > Plan my analysis (P8.6a).
+    OpenPlan,
+    /// A step of the plan, opened in its dialog with the plan's values.
+    OpenPlanStep(Box<rcraft_catalog::plan::Step>),
     /// Edit > Preferences...
     OpenPrefs,
     /// Read the plugins folder again (Packages > Reload plugins).
@@ -387,6 +392,7 @@ pub struct App {
     prefs: Prefs,
     prefs_window: PrefsWindow,
     feedback_window: FeedbackWindow,
+    plan_window: PlanWindow,
     help_window: HelpWindow,
     /// The first-run offer of a portable R, shown when no R is found (P1.2).
     portable: PortableOffer,
@@ -510,6 +516,7 @@ impl App {
             plugins_window: PluginsWindow::default(),
             prefs_window: PrefsWindow::default(),
             feedback_window: FeedbackWindow::default(),
+            plan_window: PlanWindow::default(),
             prefs: prefs.clone(),
             help_window: HelpWindow::default(),
             portable: PortableOffer::default(),
@@ -1117,6 +1124,19 @@ impl App {
             }
             Action::OpenPlugins => self.plugins_window.open(plugins_folder().as_deref()),
             Action::OpenPrefs => self.prefs_window.open(&self.prefs),
+            Action::OpenPlan => self.plan_window.open(),
+            Action::OpenPlanStep(step) => {
+                self.perform(ctx, Action::OpenSpec(step.spec));
+                if self
+                    .spec_dialog
+                    .menu_path()
+                    .is_some_and(|p| p.ends_with(step.spec.entry))
+                {
+                    for (id, value) in &step.set {
+                        self.spec_dialog.set_value(id, value);
+                    }
+                }
+            }
             Action::OpenFeedback => {
                 let place = self.feedback_place();
                 self.feedback_window
@@ -2287,6 +2307,25 @@ impl App {
             crate::result_table::set_decimals(ctx, n);
         }
 
+        if self.plan_window.is_open() {
+            let dialog_ctx = self
+                .dataset
+                .as_deref()
+                .and_then(|name| self.dialog_context(name));
+            let rows = self
+                .dataset
+                .as_deref()
+                .and_then(|name| self.engine().and_then(|e| e.table(name)))
+                .map_or(0, |t| t.nrow);
+            let data = dialog_ctx.as_ref().map(|c| PlanData { ctx: c, rows });
+            if let Some(step) = self
+                .plan_window
+                .show(ctx, data, self.prefs.style, self.stata.on)
+            {
+                self.perform(ctx, Action::OpenPlanStep(Box::new(step)));
+            }
+        }
+
         if self.prefs_window.is_open() {
             if let Some(PrefsOut::Changed) = self.prefs_window.show(ctx, &mut self.prefs) {
                 self.apply_prefs(ctx);
@@ -2556,6 +2595,17 @@ impl App {
                 plugin_menu(ui, "Data", &self.plugins, has_data, out);
             });
             ui.menu_button("Statistics", |ui| {
+                if ui
+                    .button("Plan my analysis…")
+                    .on_hover_text(
+                        "A few questions about your aim and your data, then a written plan: \n                         the model, the checks, the R",
+                    )
+                    .clicked()
+                {
+                    out.push(Action::OpenPlan);
+                    ui.close_menu();
+                }
+                ui.separator();
                 let has_data = self
                     .dataset
                     .as_deref()
@@ -4465,6 +4515,61 @@ mod tests {
             },
             |ctx| app.ui(ctx),
         );
+    }
+
+    #[test]
+    fn plan_my_analysis_writes_a_plan_and_opens_its_dialog_filled_in() {
+        use rcraft_catalog::plan::{Aim, Design, Outcome};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        // with no data the plan is still written, without R
+        app.perform(&ctx, Action::OpenPlan);
+        assert!(app.plan_window.is_open());
+        app.plan_window.make(None);
+        assert_eq!(
+            app.plan_window.plan().map(|p| p.main.spec.entry),
+            Some("Summary statistics")
+        );
+        run_frame(&mut app, &ctx, vec![], 700.0);
+
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        if !app.is_ready() {
+            eprintln!("skipped: R did not start");
+            return;
+        }
+        app.perform(
+            &ctx,
+            Action::Submit(
+                Source::Typed,
+                "d <- data.frame(score = c(3, 1, 2, 5), school = factor(c('a', 'a', 'b', 'b')), \
+                 gpa = c(2.5, 3, 3.5, 4))"
+                    .into(),
+            ),
+        );
+        assert!(frames_until(&mut app, &ctx, |a| {
+            a.dataset.as_deref() == Some("d") && a.engine().is_some_and(|e| e.table("d").is_some())
+        }));
+        let a = app.plan_window.answers_mut();
+        a.aim = Aim::Relate;
+        a.outcome = Outcome::Number;
+        a.design = Design::Grouped;
+        a.y = "score".into();
+        a.group = "gpa".into();
+        a.cluster = "school".into();
+        let dialog_ctx = app.dialog_context("d");
+        let data = dialog_ctx.as_ref().map(|c| PlanData { ctx: c, rows: 4 });
+        app.plan_window.make(data.as_ref());
+        let step = app.plan_window.plan().map(|p| p.main.clone());
+        let step = step.expect("a plan");
+        assert_eq!(step.spec.entry, "Linear mixed model");
+        app.perform(&ctx, Action::OpenPlanStep(Box::new(step)));
+        let code = app
+            .spec_dialog
+            .code()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        assert!(code.contains("score ~ gpa + (1 | school)"), "{code}");
+        run_frame(&mut app, &ctx, vec![], 700.0);
     }
 
     #[test]

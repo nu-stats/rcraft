@@ -6,7 +6,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 
 | Entries | Verified | Partial | Planned |
 |---:|---:|---:|---:|
-| 157 | 157 | 0 | 0 |
+| 158 | 158 | 0 | 0 |
 
 ## File
 
@@ -143,6 +143,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 | Sums of squares (Type II/III) | verified |
 | Custom contrasts | verified |
 | Average marginal effects | verified |
+| Plan my analysis | verified |
 
 ## Graphs
 
