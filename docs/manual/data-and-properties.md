@@ -2,7 +2,7 @@
 
 The Data tab shows a data frame's rows, and the left side of the window says what is in it: the Variables and Objects tabs, and Current data under them.
 
-![The Data tab showing cars, with the variable mpg picked and Selected column on the left](images/data-tab.png)
+![The Data tab showing cars, with the variable mpg picked and Selected variable on the left](images/data-tab.png)
 
 ## The Data tab
 
@@ -19,7 +19,7 @@ The Data tab is for looking. To change the data, use the [Data menu](data-dialog
 
 The box at the top of the Variables tab chooses the data frame to work on; the Data, Statistics and Graphs menus all use it.
 
-Each line gives a variable's name, how many values are blank, and its label. Hold the mouse over a name for its type, R class, label and value labels. Click it to put the name in the Command line and show the variable under Selected column.
+Each line gives a variable's name, how many values are missing, and its label. Hold the mouse over a name for its type, R class, label and value labels. Click it to put the name in the Command line and show the variable under Selected variable.
 
 A factor has a line under it saying how many levels it has. Open it for each level and how many rows have it, in the factor's own order: the first is the reference level, the one a model compares the others with. Click a level to put it, in quotes, in the Command line.
 
@@ -31,9 +31,9 @@ The Objects tab lists everything in R's workspace, with its class, and the rows 
 
 ## Current data
 
-**Current data**, under Variables, describes the data frame shown; when you click a variable it becomes **Selected column** and describes that variable:
+**Current data**, under Variables, describes the data frame shown; when you click a variable it becomes **Selected variable** and describes that variable:
 
-- **Current data**: its name, rows and columns, how many columns have a label, and the blank cells (how many, of how many, and the share; "none" when there are none).
-- **Selected column**: its name and label, its kind (number, text and so on) and how R stores it, its rows and blanks, how many different values it has, the smallest, largest and average of a number, and the groups of a factor or the codes of labelled values (the first six, and how many more).
+- **Current data**: the data frame (**Data**), its **Observations** and **Variables**, and the **Missing** cells (how many, of how many, and the share; "none" when there are none). The words are Stata's.
+- **Selected variable**: its name and label, its type and R class, its observations and missing values, how many unique values it has, the mean, min and max of a number, and the levels of a factor or the value labels (the first six, and how many more).
 
 The **whole data** button beside the title goes back to Current data. Both are worked out from the table the window already has, so they ask R nothing.
