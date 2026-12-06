@@ -456,13 +456,10 @@ impl DoFileWindow {
             .open(&mut open)
             // never wider or taller than the window (SW22)
             .default_size([
-                960.0_f32.min(ctx.screen_rect().width() - 24.0),
-                600.0_f32.min(ctx.screen_rect().height() - 60.0),
+                960.0_f32.min(crate::look::window_room(ctx).x),
+                600.0_f32.min(crate::look::window_room(ctx).y),
             ])
-            .max_size([
-                ctx.screen_rect().width() - 24.0,
-                ctx.screen_rect().height() - 60.0,
-            ])
+            .max_size(crate::look::window_room(ctx))
             .resizable(true)
             .show(ctx, |ui| {
                 out = self.body(ui, pal, session);

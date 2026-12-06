@@ -456,6 +456,42 @@ pub fn window_title(ctx: &egui::Context, text: &str) -> egui::WidgetText {
     egui::RichText::new(text).font(bold(ctx, 18.0)).into()
 }
 
+/// How wide these buttons are side by side, with the gap before each: what a
+/// text field in the same row must leave free. A fixed guess here lets the
+/// window widen every frame once the buttons outgrow it.
+pub fn buttons_width(ui: &egui::Ui, labels: &[&str]) -> f32 {
+    let font = TextStyle::Button.resolve(ui.style());
+    let spacing = ui.spacing();
+    let per = 2.0 * spacing.button_padding.x + spacing.item_spacing.x;
+    labels
+        .iter()
+        .map(|text| {
+            let width = ui.fonts(|f| {
+                f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            });
+            width + per
+        })
+        .sum::<f32>()
+        + 2.0
+}
+
+/// The width to ask of a one-line text field followed in its row by these
+/// buttons: what is left once they have their room, less the field's own
+/// inner margin (`TextEdit` draws that outside the width it is given).
+pub fn field_width(ui: &egui::Ui, buttons: &[&str]) -> f32 {
+    const FIELD_MARGIN: f32 = 8.0;
+    (ui.available_width() - buttons_width(ui, buttons) - FIELD_MARGIN).max(120.0)
+}
+
+/// The most a window's frame can hold and stay on screen: the screen less a
+/// little room and the frame's own margins.
+pub fn window_room(ctx: &egui::Context) -> egui::Vec2 {
+    let margin = ctx.style().spacing.window_margin.sum();
+    ctx.screen_rect().size() - margin - egui::vec2(24.0, 60.0)
+}
+
 /// A block of code in a dialog: a soft fill, no outline.
 pub fn code_frame(ui: &egui::Ui) -> egui::Frame {
     egui::Frame::none()
@@ -823,5 +859,45 @@ mod tests {
             .cloned()
             .unwrap_or_default();
         assert_eq!(heavier.get(1).map(String::as_str), Some("inter"));
+    }
+
+    #[test]
+    fn a_field_beside_buttons_never_widens_its_window() {
+        // the "Use my file" row: a field, then two buttons; with a fixed guess
+        // for the buttons the window grew a few points every frame
+        let ctx = egui::Context::default();
+        apply_static(&ctx, 14.0);
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let mut text = String::from("cars.csv");
+        let mut widths = Vec::new();
+        for _ in 0..40 {
+            let _ = ctx.run(input(), |ctx| {
+                egui::Window::new("Use my file")
+                    .resizable(true)
+                    .default_width(700.0)
+                    .default_pos(egui::pos2(100.0, 40.0))
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("File:");
+                            let width = field_width(ui, &["Browse…", "Look at file"]);
+                            ui.add(egui::TextEdit::singleline(&mut text).desired_width(width));
+                            let _ = ui.button("Browse…");
+                            let _ = ui.button("Look at file");
+                        });
+                    });
+            });
+            if let Some(rect) = ctx.memory(|m| m.area_rect(egui::Id::new("Use my file"))) {
+                widths.push(rect.width());
+            }
+        }
+        let (first, last) = (widths[5], widths[widths.len() - 1]);
+        assert!(last - first < 1.0, "the window grew from {first} to {last}");
+        assert!(last < 800.0, "the window is {last} wide, not about 700");
     }
 }
