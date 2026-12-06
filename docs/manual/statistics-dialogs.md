@@ -23,6 +23,15 @@ Not sure which test or model fits your question? **Statistics > Plan my analysis
 
 **No data yet?** opens **Find data** (also on the Help menu): real places to get data, by topic, from world development and health indicators to national surveys, clinical records and finance. Each is marked by how it is reached: an **open download**, a **free sign-up**, an **application** (a project description, often a data use agreement or a short course; usually free), or a **fee** (often paid by your university). Public sources come first, restricted ones after. A source opens in your browser only when you click it; the list is built into RCraft, and terms change, so read each site's terms before you use its data.
 
+**Keep this plan**, at the end of the plan, saves it as `plan.md` beside your script (or in R's working folder), as a plain text file anyone can read. Once it is kept:
+
+- **A checklist.** Each step and check gets a **Done** box. A box ticks itself, with the date, when you run that dialog without an error. Tick one by hand for work done another way.
+- **Changes from the plan.** A Statistics dialog you run that is not in the plan is listed here, with the date. Add a line on why with **Add note**, for example "used the log of income: it was very skewed".
+- **Add to report** opens **Add text to report** with the plan in a paragraph: the question, the planned analysis, the fallback, the checks and any changes. Nothing goes in until you press **Run**.
+- **Export as a pre-registration** writes a Markdown file under eight headings: the question and what you expect, the data, the variables, the planned analysis (with its R), the checks and what happens if they fail, how many, the limits, and the changes from the plan. Parts only you can write, such as the expected result and where the data comes from, are left for you to fill in. File it with a registry such as OSF before you analyse.
+
+Plan my analysis opens on the kept plan the next time, and **File > Save project** takes `plan.md` with the project. An existing `plan.md` that RCraft did not write is never written over.
+
 In Stata mode the plan also shows the Stata command, where Stata mode translates it. The plan is worked out on this computer from fixed rules; nothing is sent anywhere. It is a starting point, not a verdict: your field's conventions and your own judgement still decide.
 
 ## Descriptives
