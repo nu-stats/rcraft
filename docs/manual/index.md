@@ -35,7 +35,7 @@ Go straight to the [Index by volume](manual-index) or the [Index A to Z](manual-
 - [The menus](menus): what each menu holds.
 - [How a dialog works](u-dialogs): the parts of every dialog, its checks, and what happens after Run.
 - [Variables, types and labels](u-variables): R's types, variable and value labels, and missing values.
-- [The Data tab and Properties](data-and-properties): looking at the rows, the Variables and Objects tabs, and Properties.
+- [The Data tab and Current data](data-and-properties): looking at the rows, the Variables and Objects tabs, and Current data.
 - [The Command window](command-window): typing commands, history, Tab completion and help.
 - [Stata mode and do-files](u-stata-mode): typing Stata, running a do-file, and where R and Stata differ.
 - [Packages](packages): finding, installing and updating R packages, and keeping a list for a project.

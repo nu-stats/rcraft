@@ -28,7 +28,7 @@ use crate::feedback_window::FeedbackWindow;
 use crate::graph_view::GraphView;
 use crate::help_window::{HelpOut, HelpWindow};
 use crate::import_dialog::{DialogAction, ImportDialog};
-use crate::look::{self, Accent, Palette};
+use crate::look::{self, Accent, Palette, Panel};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
 use crate::plugins_window::{PluginsOut, PluginsWindow};
 use crate::portable_offer::PortableOffer;
@@ -57,8 +57,8 @@ enum SideTab {
 const COMMAND_ID: &str = "command-line";
 /// The Command panel's starting and smallest heights (the smallest still shows both
 /// the Run and Stop buttons, one over the other, whole).
-const COMMAND_PANE_HEIGHT: f32 = 96.0;
-const COMMAND_PANE_MIN_HEIGHT: f32 = 96.0;
+const COMMAND_PANE_HEIGHT: f32 = 100.0;
+const COMMAND_PANE_MIN_HEIGHT: f32 = 100.0;
 /// The Script panel's smallest height, and the least the Results area keeps (its tabs and
 /// a few lines) when the panels above and below it are dragged tall or the window is short.
 const SCRIPT_PANE_MIN_HEIGHT: f32 = 80.0;
@@ -445,6 +445,7 @@ impl App {
         look::apply_static(ctx, prefs.font_size);
         let accent = prefs.accent;
         look::apply_colors(ctx, accent);
+        crate::result_table::set_decimals(ctx, prefs.decimals_shown());
         let theme = prefs.theme.egui();
         ctx.set_theme(theme);
         let recent = Recent::load(&Env::from_process());
@@ -1583,11 +1584,19 @@ impl App {
         };
         ui.separator();
         ui.horizontal(|ui| {
-            pane_title(ui, pal, "Properties");
+            look::section_title(
+                ui,
+                pal,
+                if column.is_some() {
+                    "Selected column"
+                } else {
+                    "Current data"
+                },
+            );
             if column.is_some()
                 && ui
-                    .small_button("data frame")
-                    .on_hover_text("Show the data frame's properties")
+                    .small_button("whole data")
+                    .on_hover_text("Back to the whole data")
                     .clicked()
             {
                 out.push(Action::PickVariable(None));
@@ -1971,43 +1980,67 @@ impl App {
         let mut actions: Vec<Action> = Vec::new();
         let busy = self.engine().is_some_and(Engine::is_busy);
 
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            self.menu_bar(ui, &pal, &mut actions);
-        });
+        // the linen look: a light menu bar, the side panel, and the Script,
+        // Results and Command panes on cards over the backdrop (look.rs)
+        let accent = self.accent;
+        egui::TopBottomPanel::top("menu")
+            .frame(look::panel_frame(&pal, Panel::Menu))
+            .show(ctx, |ui| {
+                self.menu_bar(ui, &pal, &mut actions);
+            });
         egui::TopBottomPanel::bottom("status")
+            .frame(look::panel_frame(&pal, Panel::Status))
+            .show_separator_line(false)
             .show(ctx, |ui| self.status_bar(ui, &pal, &mut actions));
         // the Command and Script panels give way so the Results area keeps its height
         let room = ctx.available_rect().height();
         egui::TopBottomPanel::bottom("command")
             .resizable(true)
+            .frame(look::panel_frame(&pal, Panel::Work))
+            .show_separator_line(false)
             .default_height(COMMAND_PANE_HEIGHT)
             .min_height(COMMAND_PANE_MIN_HEIGHT)
             .max_height(
                 (room - SCRIPT_PANE_MIN_HEIGHT - RESULTS_MIN_HEIGHT).max(COMMAND_PANE_MIN_HEIGHT),
             )
             .show(ctx, |ui| {
-                self.command_pane(ui, &pal, busy, &mut actions);
+                look::card(ui, &pal, |ui| {
+                    self.command_pane(ui, &pal, busy, &mut actions);
+                    let typing = ui.memory(|m| m.has_focus(egui::Id::new(COMMAND_ID)));
+                    look::active_mark(ui, &pal, typing);
+                });
             });
         egui::SidePanel::left("left")
             .resizable(true)
-            .default_width(240.0)
+            .frame(look::panel_frame(&pal, Panel::Side))
+            .show_separator_line(false)
+            .default_width(265.0)
             .width_range(160.0..=480.0)
             .show(ctx, |ui| {
+                *ui.visuals_mut() = look::sidebar_visuals(accent, dark);
                 self.side_panel(ui, &pal, &mut actions);
             });
         egui::TopBottomPanel::top("script")
             .resizable(true)
+            .frame(look::panel_frame(&pal, Panel::Work))
+            .show_separator_line(false)
             .default_height(190.0)
             .min_height(SCRIPT_PANE_MIN_HEIGHT)
             .max_height(
                 (ctx.available_rect().height() - RESULTS_MIN_HEIGHT).max(SCRIPT_PANE_MIN_HEIGHT),
             )
             .show(ctx, |ui| {
-                self.script_pane(ui, &pal, busy, &mut actions);
+                look::card(ui, &pal, |ui| {
+                    self.script_pane(ui, &pal, busy, &mut actions);
+                    let typing = ui.memory(|m| m.has_focus(egui::Id::new(SCRIPT_ID)));
+                    look::active_mark(ui, &pal, typing);
+                });
             });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            self.results_pane(ui, &pal, &mut actions);
-        });
+        egui::CentralPanel::default()
+            .frame(look::panel_frame(&pal, Panel::Work))
+            .show(ctx, |ui| {
+                look::card(ui, &pal, |ui| self.results_pane(ui, &pal, &mut actions));
+            });
 
         // a file dropped on the window opens the dialog on it (a do-file, the do-file window)
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
@@ -2247,6 +2280,13 @@ impl App {
             self.feedback_window.show(ctx, feedback_file());
         }
 
+        // asked once, on the first run that keeps settings: how many decimals
+        // Results shows (the slider moves the tables behind it at once)
+        if self.keep_settings && self.prefs.is_kept() && self.prefs.decimals.is_none() {
+            let (n, _answered) = crate::prefs::decimals_question(ctx, &mut self.prefs);
+            crate::result_table::set_decimals(ctx, n);
+        }
+
         if self.prefs_window.is_open() {
             if let Some(PrefsOut::Changed) = self.prefs_window.show(ctx, &mut self.prefs) {
                 self.apply_prefs(ctx);
@@ -2345,14 +2385,23 @@ impl App {
 impl App {
     fn menu_bar(&self, ui: &mut egui::Ui, pal: &Palette, out: &mut Vec<Action>) {
         egui::menu::bar(ui, |ui| {
-            ui.label(
-                RichText::new("R")
-                    .strong()
-                    .color(pal.on_accent)
-                    .background_color(pal.accent),
+            // the mark: a rounded square drawn in code, then the name
+            let (mark, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(mark, egui::Rounding::same(7.0), pal.text);
+            ui.painter().text(
+                mark.center(),
+                egui::Align2::CENTER_CENTER,
+                "R",
+                look::bold(ui.ctx(), 15.0),
+                pal.canvas,
             );
-            ui.label(RichText::new("RCraft").strong());
-            ui.add_space(6.0);
+            ui.label(
+                RichText::new("RCraft")
+                    .font(look::bold(ui.ctx(), 16.5))
+                    .color(pal.text),
+            );
+            ui.add_space(14.0);
             ui.menu_button("File", |ui| {
                 if ui.button("Use my file…").clicked() {
                     out.push(Action::OpenImport);
@@ -2703,11 +2752,18 @@ impl App {
                 EngineState::Ready(e) if e.is_busy() => ("Running…".to_string(), pal.accent),
                 EngineState::Ready(_) => ("R ready".to_string(), pal.accent),
             };
-            ui.label(RichText::new(text).strong().color(color));
-            ui.separator();
+            // R's state and the data in memory as small chips; room, not divider lines
+            look::chip(
+                ui,
+                &text,
+                pal.text,
+                look::mix(color, pal.canvas, 14),
+                Some(color),
+            );
+            ui.add_space(6.0);
             if self.sessions.len() > 1 {
                 ui.label(RichText::new(format!("Session {}", self.session_name)).color(pal.dim));
-                ui.separator();
+                ui.add_space(6.0);
             }
             let data_note = match (&self.dataset, self.engine()) {
                 (Some(name), Some(engine)) => match engine.table(name) {
@@ -2716,9 +2772,15 @@ impl App {
                 },
                 _ => "No data in memory".to_string(),
             };
-            ui.label(RichText::new(data_note).color(pal.dim));
+            look::chip(
+                ui,
+                &data_note,
+                pal.text,
+                look::mix(pal.dim, pal.canvas, 12),
+                None,
+            );
             if let Some(message) = &self.message {
-                ui.separator();
+                ui.add_space(6.0);
                 ui.label(RichText::new(message).color(pal.error));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2750,22 +2812,18 @@ Click to choose another folder"
     fn side_panel(&self, ui: &mut egui::Ui, pal: &Palette, out: &mut Vec<Action>) {
         let total = ui.available_height();
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = look::TAB_GAP;
             for (tab, label) in [
                 (SideTab::Variables, "Variables"),
                 (SideTab::Objects, "Objects"),
             ] {
                 let chosen = self.side_tab == tab;
-                let text = RichText::new(label).strong();
-                let text = if chosen {
-                    text.color(pal.accent)
-                } else {
-                    text.color(pal.dim)
-                };
-                if ui.selectable_label(chosen, text).clicked() && !chosen {
+                if look::tab(ui, pal, chosen, label).clicked() && !chosen {
                     out.push(Action::SetSideTab(tab));
                 }
             }
         });
+        ui.add_space(look::AFTER_TABS);
         let frames: Vec<String> = self
             .engine()
             .map(|e| {
@@ -2778,6 +2836,7 @@ Click to choose another folder"
             .unwrap_or_default();
         if self.side_tab == SideTab::Variables && !frames.is_empty() {
             let shown = self.dataset.clone().unwrap_or_else(|| "(none)".into());
+            let saved = look::dropdown_begin(ui, pal);
             egui::ComboBox::from_id_salt("dataset")
                 .selected_text(RichText::new(shown).monospace())
                 .width(ui.available_width() - 8.0)
@@ -2793,17 +2852,8 @@ Click to choose another folder"
                         }
                     }
                 });
-            egui::ComboBox::from_id_salt("type-filter")
-                .selected_text(self.type_filter.label())
-                .width(ui.available_width() - 8.0)
-                .show_ui(ui, |ui| {
-                    for choice in TypeFilter::ALL {
-                        let chosen = self.type_filter == choice;
-                        if ui.selectable_label(chosen, choice.label()).clicked() && !chosen {
-                            out.push(Action::SetTypeFilter(choice));
-                        }
-                    }
-                });
+            look::dropdown_end(ui, saved);
+            // no type filter: every variable is listed (the owner, 2026-12-05)
         }
         egui::ScrollArea::vertical()
             .id_salt("variables")
@@ -2867,7 +2917,7 @@ Click to choose another folder"
         self.properties_pane(ui, pal, out);
         ui.separator();
         let count = self.engine().map_or(0, |e| e.history().len());
-        pane_title(ui, pal, &format!("History  ({count})"));
+        look::section_title(ui, pal, &format!("History  {count}"));
         egui::ScrollArea::vertical()
             .id_salt("history")
             .auto_shrink([false, false])
@@ -2897,13 +2947,13 @@ Click to choose another folder"
         }
         ui.horizontal(|ui| {
             let title = self.script_file.title(&self.script);
-            let label = ui.label(RichText::new(&title).strong().color(pal.dim));
+            let label = look::pane_heading(ui, pal, &title);
             if let Some(path) = self.script_file.path() {
                 label.on_hover_text(path.display().to_string());
             }
             stata_switch(ui, stata, out);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let run_all = ui.add_enabled(!busy, egui::Button::new("Run all"));
+                let run_all = ui.add_enabled(!busy, look::run_all_button(pal));
                 if run_all.clicked() {
                     let script = self.script.clone();
                     out.push(if stata {
@@ -2989,6 +3039,8 @@ Click to choose another folder"
         let draw_editor = |ui: &mut egui::Ui, script: &mut String| {
             egui::ScrollArea::vertical()
                 .id_salt("script")
+                // a short window shrinks the box rather than the Results area
+                .min_scrolled_height(18.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::TextEdit::multiline(script)
@@ -3017,6 +3069,7 @@ Click to choose another folder"
                 let t = self.stata.translation(&self.script);
                 egui::ScrollArea::both()
                     .id_salt("script-r")
+                    .min_scrolled_height(18.0)
                     .auto_shrink([false, false])
                     .show(right, |ui| {
                         picked = stata_mode::translation_pane(ui, pal, t, cursor_line);
@@ -3083,24 +3136,20 @@ Click to choose another folder"
 
     fn results_pane(&mut self, ui: &mut egui::Ui, pal: &Palette, out: &mut Vec<Action>) {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = look::TAB_GAP;
             for (view, label) in [
                 (View::Results, "Results"),
                 (View::Data, "Data"),
                 (View::Graph, "Graph"),
             ] {
                 let chosen = self.view == view;
-                let text = RichText::new(label).strong();
-                let text = if chosen {
-                    text.color(pal.accent)
-                } else {
-                    text.color(pal.dim)
-                };
-                if ui.selectable_label(chosen, text).clicked() && !chosen {
+                if look::tab(ui, pal, chosen, label).clicked() && !chosen {
                     out.push(Action::SetView(view));
                 }
             }
             if self.view == View::Data {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let saved = look::dropdown_begin(ui, pal);
                     egui::ComboBox::from_id_salt("label-view")
                         .selected_text(self.label_view.label())
                         .show_ui(ui, |ui| {
@@ -3108,6 +3157,7 @@ Click to choose another folder"
                                 ui.selectable_value(&mut self.label_view, choice, choice.label());
                             }
                         });
+                    look::dropdown_end(ui, saved);
                     ui.label(
                         RichText::new("Show labelled values as")
                             .small()
@@ -3116,6 +3166,7 @@ Click to choose another folder"
                 });
             }
         });
+        ui.add_space(look::AFTER_TABS);
         if self.view == View::Data {
             self.data_pane(ui, pal, out);
             return;
@@ -3211,23 +3262,6 @@ Click to choose another folder"
         busy: bool,
         out: &mut Vec<Action>,
     ) {
-        ui.horizontal(|ui| {
-            pane_title(ui, pal, "Command");
-            stata_switch(ui, self.stata.on, out);
-            ui.label(
-                RichText::new("Page Up / Page Down: earlier commands")
-                    .small()
-                    .color(pal.dim),
-            );
-        });
-        if !self.completions.is_empty() {
-            ui.label(
-                RichText::new(self.completions.join("   "))
-                    .monospace()
-                    .small()
-                    .color(pal.accent),
-            );
-        }
         let id = egui::Id::new(COMMAND_ID);
         // the recall keys, taken before the text box can use them
         let has_focus = ui.memory(|m| m.has_focus(id));
@@ -3348,17 +3382,40 @@ Click to choose another folder"
         if submit {
             self.focus_command = true;
         }
-        // (a little under the panel's height, so the box's own border is not cut off)
-        let height = (ui.available_height() - 6.0).max(24.0);
+        // Run and Stop stand on the right from the top, beside the title, so a
+        // short panel still shows them whole
+        let panel_height = ui.available_height();
         ui.horizontal_top(|ui| {
             let button_width = 64.0;
             let field_width = (ui.available_width() - button_width - 16.0).max(80.0);
             // the box fills the panel, so it follows the panel's edge; it is given its
             // width, or the scroll area would take all of it and push Run and Stop out
             ui.allocate_ui_with_layout(
-                egui::vec2(field_width, height),
+                egui::vec2(field_width, panel_height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
+                    ui.horizontal(|ui| {
+                        pane_title(ui, pal, "Command");
+                        stata_switch(ui, self.stata.on, out);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new("Page Up / Page Down: earlier commands")
+                                    .small()
+                                    .color(pal.dim),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    if !self.completions.is_empty() {
+                        ui.label(
+                            RichText::new(self.completions.join("   "))
+                                .monospace()
+                                .small()
+                                .color(pal.accent),
+                        );
+                    }
+                    // (a little under the room left, so the box's own border is not cut off)
+                    let height = (ui.available_height() - 6.0).max(24.0);
                     egui::ScrollArea::vertical()
                         .id_salt("command-scroll")
                         .max_height(height)
@@ -3387,9 +3444,7 @@ Click to choose another folder"
                 if ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new(RichText::new("Run").strong().color(pal.on_accent))
-                            .fill(pal.accent)
-                            .min_size(egui::vec2(button_width, 0.0)),
+                        look::primary_button(pal, "Run").min_size(egui::vec2(button_width, 0.0)),
                     )
                     .clicked()
                 {
@@ -3458,7 +3513,7 @@ fn stata_switch(ui: &mut egui::Ui, on: bool, out: &mut Vec<Action>) {
 }
 
 fn pane_title(ui: &mut egui::Ui, pal: &Palette, text: &str) {
-    ui.label(RichText::new(text).strong().color(pal.dim));
+    look::pane_heading(ui, pal, text);
 }
 
 /// In Stata mode a click puts back a Stata line (the `# Stata:` comment its R starts
@@ -4065,6 +4120,7 @@ impl App {
         self.theme = self.prefs.theme.egui();
         ctx.set_theme(self.theme);
         look::apply_font_size(ctx, self.prefs.font_size);
+        crate::result_table::set_decimals(ctx, self.prefs.decimals_shown());
         // a snapshot that is no date cannot get here; the mirror is the fallback
         let _ = self
             .package_index
@@ -6505,7 +6561,7 @@ display sw7b * 10";
                 .unwrap_or_default()
         };
         assert_eq!(get(&whole, "Rows"), "5");
-        assert_eq!(get(&whole, "Missing cells"), "2 of 10 (20%)");
+        assert_eq!(get(&whole, "Blanks"), "2 of 10 (20%)");
         app.perform(&ctx, Action::PickVariable(Some("x".into())));
         assert_eq!(app.picked_variable.as_deref(), Some("x"));
         let col = table.columns.iter().find(|c| c.name == "x").cloned();
@@ -6527,9 +6583,9 @@ display sw7b * 10";
         let r: Vec<&str> = r.trim().split('|').collect();
         assert_eq!(
             vec![
-                get(&p, "Mean"),
-                get(&p, "Distinct"),
-                get(&p, "Missing")
+                get(&p, "Average"),
+                get(&p, "Different values"),
+                get(&p, "Blanks")
                     .split(' ')
                     .next()
                     .unwrap_or("")
@@ -6547,7 +6603,7 @@ display sw7b * 10";
             .find(|c| c.name == "g")
             .map(crate::properties::of_column);
         assert_eq!(
-            g.as_ref().map(|p| get(p, "Levels")),
+            g.as_ref().map(|p| get(p, "Groups")),
             Some("3: a, b, c".to_string())
         );
         // another data frame: its own properties

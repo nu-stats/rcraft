@@ -220,7 +220,7 @@ impl SpecDialog {
         let mut help = false;
         let title = open.spec.entry().to_string();
         let spec = open.spec.clone();
-        egui::Window::new(title)
+        egui::Window::new(crate::look::window_title(ctx, &title))
             .open(&mut keep)
             .collapsible(false)
             .resizable(true)
@@ -229,7 +229,7 @@ impl SpecDialog {
             // stays reachable (SW19)
             .default_height((ctx.screen_rect().height() - 110.0).max(240.0))
             .max_height((ctx.screen_rect().height() - 90.0).max(240.0))
-            .default_width(560.0)
+            .default_width(600.0)
             .default_pos(egui::pos2(280.0, 60.0))
             .show(ctx, |ui| {
                 ui.label(RichText::new(open.spec.about()).color(pal.dim));
@@ -257,6 +257,7 @@ impl SpecDialog {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label("Code style");
+                        let saved_look = crate::look::dropdown_begin(ui, pal);
                         egui::ComboBox::from_id_salt("spec-style")
                             .selected_text(open.style.label())
                             .show_ui(ui, |ui| {
@@ -264,6 +265,7 @@ impl SpecDialog {
                                     ui.selectable_value(&mut open.style, *s, s.label());
                                 }
                             });
+                        crate::look::dropdown_end(ui, saved_look);
                         let packages = open.spec.packages(open.style);
                         if !packages.is_empty() {
                             ui.label(
@@ -292,7 +294,7 @@ impl SpecDialog {
                 ui.add_space(6.0);
                 ui.label(RichText::new("R that will run").strong().color(pal.dim));
                 let code = open.spec.generate(&open.ctx, &open.values, open.style);
-                egui::Frame::group(ui.style()).show(ui, |ui| {
+                crate::look::code_frame(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     match &code {
                         Ok(code) => {
@@ -306,34 +308,41 @@ impl SpecDialog {
                         }
                     }
                 });
-                ui.separator();
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(code.is_ok() && can_run, egui::Button::new("Run"))
-                        .clicked()
-                    {
-                        if let Ok(code) = &code {
-                            let result = open.values.text("result").trim().to_string();
-                            let result = if result.is_empty() {
-                                open.ctx.dataset.clone()
-                            } else {
-                                result
-                            };
-                            run = Some(RunRequest {
-                                menu: open.spec.menu().to_string(),
-                                code: code.clone(),
-                                replaces: result == open.ctx.dataset,
-                                result,
-                                dataset: open.ctx.dataset.clone(),
-                            });
-                        }
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel = true;
-                    }
                     if ui.button("Help").clicked() {
                         help = true;
                     }
+                    // Run on the right, in the accent; Cancel beside it
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                code.is_ok() && can_run,
+                                crate::look::primary_button(pal, "Run")
+                                    .min_size(egui::vec2(72.0, 0.0)),
+                            )
+                            .clicked()
+                        {
+                            if let Ok(code) = &code {
+                                let result = open.values.text("result").trim().to_string();
+                                let result = if result.is_empty() {
+                                    open.ctx.dataset.clone()
+                                } else {
+                                    result
+                                };
+                                run = Some(RunRequest {
+                                    menu: open.spec.menu().to_string(),
+                                    code: code.clone(),
+                                    replaces: result == open.ctx.dataset,
+                                    result,
+                                    dataset: open.ctx.dataset.clone(),
+                                });
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
                 });
             });
         if !keep || cancel || run.is_some() {
@@ -433,6 +442,7 @@ fn widget_row(
                     .into_iter()
                     .map(|c| (c.name.clone(), c.kind.label()))
                     .collect();
+                let saved_look = crate::look::dropdown_begin(ui, pal);
                 egui::ComboBox::from_id_salt(("spec-var", id))
                     .selected_text(RichText::new(shown).monospace())
                     .width(240.0)
@@ -448,6 +458,7 @@ fn widget_row(
                             }
                         }
                     });
+                crate::look::dropdown_end(ui, saved_look);
             }
             Widget::Variables { id, min, .. } => {
                 let choices: Vec<(String, &'static str)> = open
@@ -561,6 +572,7 @@ fn widget_row(
                     .iter()
                     .find(|o| o.value == current)
                     .map_or("", |o| o.label);
+                let saved_look = crate::look::dropdown_begin(ui, pal);
                 egui::ComboBox::from_id_salt(("spec-choice", id))
                     .selected_text(shown)
                     .width(240.0)
@@ -571,6 +583,7 @@ fn widget_row(
                             }
                         }
                     });
+                crate::look::dropdown_end(ui, saved_look);
             }
             Widget::Check { id, label, .. } => {
                 ui.checkbox(open.values.flag_mut(id), label);
@@ -588,6 +601,7 @@ fn widget_row(
                     } else {
                         current.as_str()
                     };
+                    let saved_look = crate::look::dropdown_begin(ui, pal);
                     egui::ComboBox::from_id_salt(("spec-frame", id))
                         .selected_text(shown)
                         .width(240.0)
@@ -598,6 +612,7 @@ fn widget_row(
                                 }
                             }
                         });
+                    crate::look::dropdown_end(ui, saved_look);
                 }
             }
         }

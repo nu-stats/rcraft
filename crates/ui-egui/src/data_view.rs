@@ -272,7 +272,7 @@ pub fn variable_list(
         let response = ui
             .horizontal(|ui| {
                 let name = ui.selectable_label(false, RichText::new(&col.name).monospace());
-                ui.label(RichText::new(col.data.kind_name()).small().color(pal.dim));
+                // the type is in the hover hint and under Properties, not in the list
                 if missing > 0 {
                     ui.label(
                         RichText::new(format!("{missing} missing"))

@@ -388,10 +388,10 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_the_window_size_and_teal() {
+    fn defaults_are_the_window_size_and_orange() {
         let o = HeadlessOptions::new(PathBuf::from("x.png"));
         assert_eq!(o.size, [1240, 780]);
-        assert_eq!(o.accent, Accent::Teal);
+        assert_eq!(o.accent, Accent::Orange);
         assert!(!o.dark);
     }
 }

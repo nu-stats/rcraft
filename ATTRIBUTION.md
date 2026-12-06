@@ -13,6 +13,9 @@ redistribution. Prefer art drawn in code over image files.
 | `assets/fonts/noto/NotoSans-Italic.ttf` | The Noto Project Authors | github.com/notofonts/latin-greek-cyrillic, unmodified | SIL Open Font License 1.1 |
 | `assets/fonts/noto/NotoSansMono-Regular.ttf` | The Noto Project Authors | github.com/notofonts/latin-greek-cyrillic, unmodified | SIL Open Font License 1.1 |
 | `assets/fonts/noto/OFL.txt` | The Noto Project Authors | the licence that comes with the fonts | SIL Open Font License 1.1 |
+| `assets/fonts/inter/Inter-Regular.ttf` | The Inter Project Authors (Rasmus Andersson) | github.com/rsms/inter release v4.1 (`extras/ttf`), unmodified | SIL Open Font License 1.1 (`assets/fonts/inter/OFL.txt`) |
+| `assets/fonts/inter/Inter-SemiBold.ttf` | The Inter Project Authors (Rasmus Andersson) | github.com/rsms/inter release v4.1 (`extras/ttf`), unmodified | SIL Open Font License 1.1 |
+| `assets/fonts/inter/OFL.txt` | The Inter Project Authors | the licence that comes with the fonts | SIL Open Font License 1.1 |
 
 ## Rust libraries for compressed data files
 
@@ -39,3 +42,12 @@ Noto files above and embeds each one it uses, whole and unchanged, in every PDF
 it writes, as the Open Font License allows (the fonts may be bundled and
 embedded in documents; they are not sold on their own). The licence text is
 `assets/fonts/noto/OFL.txt`. The owner said yes to the download on 2026-12-01.
+
+## The window's font
+
+The window (`crates/ui-egui/src/look.rs`) compiles in Inter Regular and
+SemiBold, whole and unchanged, and draws its menus, labels and buttons in them,
+so RCraft looks the same on Windows, macOS and Linux. The Open Font License
+allows bundling the fonts with software; they are not sold on their own. The
+licence text is `assets/fonts/inter/OFL.txt`. The owner chose Inter and said
+yes to bundling it on 2026-12-05.

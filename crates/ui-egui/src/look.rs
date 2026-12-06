@@ -1,19 +1,31 @@
-//! How the window looks: accent colours, light and dark, fonts and sizes.
+//! How the window looks: the linen look, accent colours, light and dark,
+//! fonts and sizes.
 //!
-//! The accent is the one colour RCraft adds to an otherwise neutral window:
-//! the logo, selections, the command line's outline, the Run button and the
-//! echo of each command in Results. Seven are offered under Edit > Accent;
-//! Teal is the default. Each has a light-mode and a dark-mode shade, checked
-//! for contrast against white and against the dark window (`design/layouts.html`).
-//! Fonts are the computer's own where they exist; nothing is bundled.
+//! The linen look (chosen by the owner on 2026-12-05): the Script, Results
+//! and Command panes sit on soft rounded cards over a warm backdrop, beside a
+//! light side panel; words are a warm taupe; buttons and fields are flat
+//! fills with no outline; tabs are words with a line under the chosen one.
+//!
+//! The accent is the one bright colour: the Run buttons, the arrows of the
+//! drop-down boxes, the short bars before section titles, the mark beside the
+//! pane being typed in, selections and the echo of each command in Results.
+//! Eight are offered under Edit > Preferences; Orange is the default. Each has
+//! a light-mode and a dark-mode shade, checked for contrast as text and under
+//! the Run button's words.
+//!
+//! The interface font is Inter (SIL Open Font License, `assets/fonts/inter/`),
+//! compiled in so the window looks the same everywhere; the computer's own
+//! interface font stands behind it for characters Inter lacks. Code uses the
+//! computer's fixed-width font.
 
 use eframe::egui::{self, Color32, FontFamily, FontId, Rounding, Stroke, TextStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Accent {
+    #[default]
+    Orange,
     Blue,
     Indigo,
-    #[default]
     Teal,
     Plum,
     Forest,
@@ -22,7 +34,8 @@ pub enum Accent {
 }
 
 impl Accent {
-    pub const ALL: [Accent; 7] = [
+    pub const ALL: [Accent; 8] = [
+        Accent::Orange,
         Accent::Blue,
         Accent::Indigo,
         Accent::Teal,
@@ -34,6 +47,7 @@ impl Accent {
 
     pub fn name(self) -> &'static str {
         match self {
+            Accent::Orange => "Orange",
             Accent::Blue => "Blue",
             Accent::Indigo => "Indigo",
             Accent::Teal => "Teal",
@@ -47,6 +61,7 @@ impl Accent {
     /// The word kept in `preferences.txt`.
     pub fn key(self) -> &'static str {
         match self {
+            Accent::Orange => "orange",
             Accent::Blue => "blue",
             Accent::Indigo => "indigo",
             Accent::Teal => "teal",
@@ -65,6 +80,7 @@ impl Accent {
     /// The accent for a light window.
     pub fn light(self) -> Color32 {
         let (r, g, b) = match self {
+            Accent::Orange => (0xc0, 0x50, 0x10),
             Accent::Blue => (0x1f, 0x5f, 0x99),
             Accent::Indigo => (0x4b, 0x4d, 0xa8),
             Accent::Teal => (0x0e, 0x76, 0x6e),
@@ -79,6 +95,7 @@ impl Accent {
     /// The accent for a dark window.
     pub fn dark(self) -> Color32 {
         let (r, g, b) = match self {
+            Accent::Orange => (0xf0, 0x96, 0x5a),
             Accent::Blue => (0x7f, 0xb3, 0xe6),
             Accent::Indigo => (0xa5, 0xa8, 0xf0),
             Accent::Teal => (0x5f, 0xcb, 0xbe),
@@ -99,7 +116,7 @@ impl Accent {
     }
 }
 
-/// Colours for the Results window and the panes, for one mode.
+/// Colours for the window, for one mode.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub dark: bool,
@@ -113,49 +130,56 @@ pub struct Palette {
     /// Links: blue, as in a web page and RCraft's PDF manuals, apart from
     /// the accent that code is shown in.
     pub link: Color32,
+    /// The cards the panes sit on, and dialogs.
+    pub canvas: Color32,
+    /// Behind the cards: the window's own colour.
+    pub backdrop: Color32,
+    /// The side panel (Variables, Properties, History).
+    pub sidebar: Color32,
+    /// Text boxes, code and plain buttons: a soft fill with no outline.
+    pub field: Color32,
 }
 
 impl Palette {
     pub fn new(accent: Accent, dark: bool) -> Palette {
-        Palette {
-            dark,
-            accent: accent.color(dark),
-            text: if dark {
-                rgb(227, 232, 238)
-            } else {
-                rgb(29, 39, 51)
-            },
-            dim: if dark {
-                rgb(154, 166, 178)
-            } else {
-                rgb(86, 98, 112)
-            },
-            command: if dark {
-                rgb(250, 250, 250)
-            } else {
-                rgb(16, 20, 26)
-            },
-            error: if dark {
-                rgb(255, 112, 112)
-            } else {
-                rgb(196, 40, 40)
-            },
-            warning: if dark {
-                rgb(240, 179, 90)
-            } else {
-                rgb(156, 90, 0)
-            },
-            on_accent: if dark {
-                rgb(16, 20, 24)
-            } else {
-                Color32::WHITE
-            },
-            link: if dark {
-                rgb(122, 176, 255)
-            } else {
-                rgb(13, 77, 179)
-            },
+        if dark {
+            Palette {
+                dark,
+                accent: accent.dark(),
+                text: rgb(236, 229, 220),
+                dim: rgb(172, 160, 148),
+                command: rgb(250, 248, 245),
+                error: rgb(255, 112, 112),
+                warning: rgb(240, 179, 90),
+                on_accent: rgb(16, 20, 24),
+                link: rgb(122, 176, 255),
+                canvas: rgb(38, 34, 31),
+                backdrop: rgb(27, 24, 22),
+                sidebar: rgb(32, 29, 26),
+                field: rgb(50, 45, 41),
+            }
+        } else {
+            Palette {
+                dark,
+                accent: accent.light(),
+                text: rgb(84, 71, 60),
+                dim: rgb(118, 104, 90),
+                command: rgb(59, 50, 42),
+                error: rgb(196, 40, 40),
+                warning: rgb(156, 90, 0),
+                on_accent: Color32::WHITE,
+                link: rgb(13, 77, 179),
+                canvas: rgb(253, 251, 247),
+                backdrop: rgb(240, 234, 225),
+                sidebar: rgb(231, 227, 221),
+                field: rgb(244, 239, 231),
+            }
         }
+    }
+
+    /// The thin lines that remain (separators, a dialog's edge).
+    pub fn line(&self) -> Color32 {
+        mix(self.text, self.canvas, if self.dark { 14 } else { 10 })
     }
 }
 
@@ -177,33 +201,342 @@ pub fn mix(a: Color32, b: Color32, percent: u8) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
-/// Sets fonts and sizes once, when the window opens, at body size `font_size`
-/// points (Edit > Preferences; 14 is the standard).
-pub fn apply_static(ctx: &egui::Context, font_size: f32) {
-    system_fonts(ctx);
-    apply_font_size(ctx, font_size);
-    ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        style.spacing.button_padding = egui::vec2(10.0, 4.0);
-        style.spacing.menu_margin = egui::Margin::same(6.0);
-        style.spacing.interact_size.y = 24.0;
+/// The family of the heavier interface face (Inter SemiBold), for titles,
+/// tabs and the Run buttons.
+const BOLD: &str = "rcraft-bold";
+
+/// The heavier interface face at `size` points; the plain face where `ctx`
+/// has not got RCraft's fonts (egui would stop on a family it does not know).
+pub fn bold(ctx: &egui::Context, size: f32) -> FontId {
+    let family = FontFamily::Name(BOLD.into());
+    if ctx.fonts(|f| f.families().contains(&family)) {
+        FontId::new(size, family)
+    } else {
+        FontId::proportional(size)
+    }
+}
+
+/// The panels of the main window, for their frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Menu,
+    Status,
+    Side,
+    /// Script, Results and Command: the backdrop around a card.
+    Work,
+}
+
+/// The frame of one panel of the main window.
+pub fn panel_frame(pal: &Palette, panel: Panel) -> egui::Frame {
+    use egui::Margin;
+    let (fill, margin) = match panel {
+        Panel::Menu => (pal.canvas, Margin::symmetric(18.0, 6.0)),
+        Panel::Status => (pal.backdrop, Margin::symmetric(24.0, 7.0)),
+        Panel::Side => (pal.sidebar, Margin::symmetric(20.0, 18.0)),
+        Panel::Work => (pal.backdrop, Margin::same(6.0)),
+    };
+    egui::Frame::none().fill(fill).inner_margin(margin)
+}
+
+/// A pane's contents on a soft rounded card with a warm shadow.
+pub fn card<R>(ui: &mut egui::Ui, pal: &Palette, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let shadow = egui::epaint::Shadow {
+        offset: egui::vec2(0.0, 4.0),
+        blur: 18.0,
+        spread: 0.0,
+        color: if pal.dark {
+            Color32::from_black_alpha(90)
+        } else {
+            Color32::from_rgba_unmultiplied(110, 80, 50, 34)
+        },
+    };
+    egui::Frame::none()
+        .fill(pal.canvas)
+        .rounding(Rounding::same(16.0))
+        .inner_margin(egui::Margin::symmetric(20.0, 10.0))
+        .shadow(shadow)
+        .show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            add(ui)
+        })
+        .inner
+}
+
+/// A short line in the accent down the left edge of the card being typed in.
+pub fn active_mark(ui: &egui::Ui, pal: &Palette, active: bool) {
+    if !active {
+        return;
+    }
+    let r = ui.max_rect();
+    let x = r.left() - 11.0;
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(x - 1.5, r.top() + 2.0),
+        egui::pos2(x + 1.5, r.bottom() - 2.0),
+    );
+    ui.painter()
+        .rect_filled(bar, Rounding::same(1.5), pal.accent);
+}
+
+/// A small rounded chip in the status bar, with a coloured dot when given.
+pub fn chip(
+    ui: &mut egui::Ui,
+    text: &str,
+    words: Color32,
+    fill: Color32,
+    dot: Option<Color32>,
+) -> egui::Response {
+    let galley = egui::WidgetText::from(egui::RichText::new(text).small().color(words))
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            TextStyle::Small,
+        );
+    let dot_room = if dot.is_some() { 14.0 } else { 0.0 };
+    let pad = egui::vec2(11.0, 4.0);
+    let (rect, response) = ui.allocate_exact_size(
+        galley.size() + 2.0 * pad + egui::vec2(dot_room, 0.0),
+        egui::Sense::hover(),
+    );
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, Rounding::same(rect.height() / 2.0), fill);
+        if let Some(c) = dot {
+            painter.circle_filled(
+                egui::pos2(rect.left() + pad.x + 3.5, rect.center().y),
+                3.5,
+                c,
+            );
+        }
+        painter.galley(rect.min + pad + egui::vec2(dot_room, 0.0), galley, words);
+    }
+    response
+}
+
+/// A button that runs code: a flat fill in the accent, its words in the
+/// heavier face.
+pub struct RunButton {
+    text: String,
+    pal: Palette,
+    min: egui::Vec2,
+}
+
+impl RunButton {
+    pub fn min_size(mut self, min: egui::Vec2) -> RunButton {
+        self.min = min;
+        self
+    }
+}
+
+impl egui::Widget for RunButton {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let pal = self.pal;
+        let enabled = ui.is_enabled();
+        let words = if enabled {
+            pal.on_accent
+        } else {
+            mix(pal.on_accent, pal.accent, 60)
+        };
+        let size = ui.text_style_height(&TextStyle::Button);
+        let galley = egui::WidgetText::from(
+            egui::RichText::new(self.text)
+                .font(bold(ui.ctx(), size))
+                .color(words),
+        )
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            TextStyle::Button,
+        );
+        let pad = egui::vec2(16.0, 6.0);
+        let (rect, response) = ui.allocate_exact_size(
+            (galley.size() + 2.0 * pad).max(self.min),
+            egui::Sense::click(),
+        );
+        if ui.is_rect_visible(rect) {
+            let hovered = enabled && response.hovered();
+            let fill = match (enabled, hovered) {
+                (false, _) => mix(pal.accent, pal.canvas, 45),
+                (true, true) => mix(pal.accent, Color32::BLACK, 88),
+                (true, false) => pal.accent,
+            };
+            let painter = ui.painter();
+            painter.rect_filled(rect, Rounding::same(7.0), fill);
+            painter.galley(rect.center() - galley.size() / 2.0, galley, words);
+        }
+        if enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        }
+    }
+}
+
+/// The main button of a dialog or pane (Run), filled with the accent.
+pub fn primary_button(pal: &Palette, text: &str) -> RunButton {
+    RunButton {
+        text: text.to_string(),
+        pal: *pal,
+        min: egui::Vec2::ZERO,
+    }
+}
+
+/// Run all, on the Script pane.
+pub fn run_all_button(pal: &Palette) -> RunButton {
+    primary_button(pal, "▶  Run all")
+}
+
+/// A tab of the side panel or of Results / Data / Graph: a word in the
+/// heavier face, with a line under the chosen one.
+pub fn tab(ui: &mut egui::Ui, pal: &Palette, chosen: bool, label: &str) -> egui::Response {
+    let size = ui.text_style_height(&TextStyle::Heading);
+    let color = if chosen { pal.text } else { pal.dim };
+    let text = egui::RichText::new(label)
+        .font(bold(ui.ctx(), size))
+        .color(color);
+    let response = ui
+        .add(egui::Label::new(text).sense(egui::Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let rect = response.rect;
+    let y = rect.bottom() + 6.0;
+    let bar = if chosen {
+        Some(pal.text)
+    } else if response.hovered() {
+        Some(mix(pal.dim, pal.canvas, 35))
+    } else {
+        None
+    };
+    if let Some(c) = bar {
+        ui.painter().line_segment(
+            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+            Stroke::new(3.0_f32, c),
+        );
+    }
+    response
+}
+
+/// The room under a row of tabs.
+pub const AFTER_TABS: f32 = 16.0;
+
+/// The space between tabs.
+pub const TAB_GAP: f32 = 24.0;
+
+/// A section heading in the side panel: a short accent bar, then the words
+/// in small spaced capitals.
+pub fn section_title(ui: &mut egui::Ui, pal: &Palette, text: &str) {
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 13.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect, Rounding::same(2.0), pal.accent);
+        ui.add_space(2.0);
+        let size = ui.text_style_height(&TextStyle::Small);
+        ui.label(
+            egui::RichText::new(text.to_uppercase())
+                .font(bold(ui.ctx(), size))
+                .extra_letter_spacing(1.4)
+                .color(pal.text),
+        );
     });
 }
 
-/// Sets the text sizes from the body size, keeping their proportions.
+/// The title of the Script and Command panes.
+pub fn pane_heading(ui: &mut egui::Ui, pal: &Palette, text: &str) -> egui::Response {
+    let size = ui.text_style_height(&TextStyle::Heading);
+    ui.label(
+        egui::RichText::new(text)
+            .font(bold(ui.ctx(), size))
+            .color(pal.text),
+    )
+}
+
+/// A dialog's title, in the heavier face.
+pub fn window_title(ctx: &egui::Context, text: &str) -> egui::WidgetText {
+    egui::RichText::new(text).font(bold(ctx, 18.0)).into()
+}
+
+/// A block of code in a dialog: a soft fill, no outline.
+pub fn code_frame(ui: &egui::Ui) -> egui::Frame {
+    egui::Frame::none()
+        .fill(ui.visuals().extreme_bg_color)
+        .rounding(Rounding::same(8.0))
+        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+}
+
+/// Drop-down boxes in a tint of the accent, with the arrow in the accent.
+/// Returns the colours to put back with `dropdown_end`.
+pub fn dropdown_begin(ui: &mut egui::Ui, pal: &Palette) -> egui::Visuals {
+    let saved = ui.visuals().clone();
+    let accent = pal.accent;
+    let under = ui.visuals().panel_fill;
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(pal.text);
+    v.widgets.inactive.weak_bg_fill = mix(accent, under, 14);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.5_f32, accent);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, mix(accent, under, 40));
+    v.widgets.hovered.weak_bg_fill = mix(accent, under, 24);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.5_f32, accent);
+    v.widgets.active.weak_bg_fill = mix(accent, under, 32);
+    v.widgets.open.weak_bg_fill = mix(accent, under, 24);
+    v.widgets.open.fg_stroke = Stroke::new(1.5_f32, accent);
+    saved
+}
+
+pub fn dropdown_end(ui: &mut egui::Ui, saved: egui::Visuals) {
+    *ui.visuals_mut() = saved;
+}
+
+/// The colours of the side panel: its own fill, and fields a little lighter.
+pub fn sidebar_visuals(accent: Accent, dark: bool) -> egui::Visuals {
+    let p = Palette::new(accent, dark);
+    let mut v = visuals(accent, dark);
+    let field = if dark {
+        mix(Color32::WHITE, p.sidebar, 9)
+    } else {
+        mix(Color32::WHITE, p.sidebar, 55)
+    };
+    v.panel_fill = p.sidebar;
+    v.extreme_bg_color = field;
+    v.widgets.inactive.weak_bg_fill = field;
+    v.selection.bg_fill = mix(p.accent, p.sidebar, 24);
+    v.widgets.hovered.weak_bg_fill = mix(p.text, p.sidebar, 10);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, mix(p.text, p.sidebar, 12));
+    v
+}
+
+/// Sets fonts and sizes once, when the window opens, at body size `font_size`
+/// points (Edit > Preferences; 14 is the standard).
+pub fn apply_static(ctx: &egui::Context, font_size: f32) {
+    fonts(ctx);
+    apply_font_size(ctx, font_size);
+    ctx.all_styles_mut(|style| {
+        style.spacing.item_spacing = egui::vec2(10.0, 7.0);
+        style.spacing.button_padding = egui::vec2(16.0, 6.0);
+        style.spacing.icon_width = 16.0;
+        style.spacing.icon_width_inner = 9.0;
+        style.spacing.menu_margin = egui::Margin::same(8.0);
+        style.spacing.window_margin = egui::Margin::same(22.0);
+        style.spacing.interact_size.y = 30.0;
+    });
+}
+
+/// Sets the text sizes from the body size, keeping their proportions. The
+/// standard 14 points draws Inter at 15.5, as it runs a little small.
 pub fn apply_font_size(ctx: &egui::Context, body: f32) {
     let scale = if body.is_finite() {
         body.clamp(10.0, 24.0) / 14.0
     } else {
         1.0
-    };
+    } * (15.5 / 14.0);
     ctx.all_styles_mut(|style| {
         use FontFamily::{Monospace, Proportional};
         style.text_styles = [
             (TextStyle::Small, FontId::new(11.5 * scale, Proportional)),
             (TextStyle::Body, FontId::new(14.0 * scale, Proportional)),
             (TextStyle::Button, FontId::new(14.0 * scale, Proportional)),
-            (TextStyle::Heading, FontId::new(15.5 * scale, Proportional)),
+            (TextStyle::Heading, FontId::new(15.0 * scale, Proportional)),
             (TextStyle::Monospace, FontId::new(13.5 * scale, Monospace)),
         ]
         .into();
@@ -223,41 +556,70 @@ fn visuals(accent: Accent, dark: bool) -> egui::Visuals {
     } else {
         egui::Visuals::light()
     };
-    let (bg, panel, line) = if dark {
-        (rgb(18, 22, 27), rgb(26, 32, 39), rgb(44, 53, 63))
-    } else {
-        (Color32::WHITE, rgb(244, 246, 248), rgb(214, 219, 224))
-    };
-    v.panel_fill = panel;
+    let bg = p.canvas;
+    let line = p.line();
+    v.panel_fill = p.backdrop;
     v.window_fill = bg;
-    v.extreme_bg_color = bg;
-    v.faint_bg_color = mix(p.accent, bg, 6);
-    v.selection.bg_fill = mix(p.accent, panel, if dark { 28 } else { 18 });
-    v.selection.stroke = Stroke::new(1.0_f32, p.accent);
+    v.extreme_bg_color = p.field;
+    v.faint_bg_color = mix(p.text, bg, 5);
+    v.selection.bg_fill = mix(p.accent, bg, if dark { 26 } else { 14 });
+    v.selection.stroke = Stroke::new(1.5_f32, p.accent);
     v.hyperlink_color = p.link;
     v.override_text_color = Some(p.text);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, line);
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, line);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
+    v.widgets.inactive.bg_stroke = Stroke::NONE;
     v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
-    v.widgets.inactive.weak_bg_fill = mix(p.text, panel, 6);
-    v.widgets.hovered.weak_bg_fill = mix(p.accent, panel, 20);
+    v.widgets.inactive.weak_bg_fill = p.field;
+    v.widgets.inactive.bg_fill = mix(p.text, bg, if dark { 22 } else { 16 });
+    v.widgets.hovered.weak_bg_fill = mix(p.text, bg, if dark { 16 } else { 10 });
+    v.widgets.hovered.bg_fill = mix(p.accent, bg, 30);
     v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.command);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, mix(p.accent, bg, 45));
+    v.widgets.hovered.expansion = 0.0;
+    v.widgets.active.weak_bg_fill = mix(p.text, bg, if dark { 24 } else { 16 });
+    v.widgets.active.bg_stroke = Stroke::NONE;
+    v.widgets.active.expansion = 0.0;
     v.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.command);
-    let r = Rounding::same(5.0);
+    v.widgets.open.weak_bg_fill = mix(p.text, bg, if dark { 16 } else { 10 });
+    v.widgets.open.bg_stroke = Stroke::NONE;
+    let r = Rounding::same(8.0);
     v.widgets.noninteractive.rounding = r;
     v.widgets.inactive.rounding = r;
     v.widgets.hovered.rounding = r;
     v.widgets.active.rounding = r;
     v.widgets.open.rounding = r;
-    v.window_rounding = Rounding::same(8.0);
-    v.menu_rounding = Rounding::same(6.0);
+    v.window_rounding = Rounding::same(16.0);
+    v.menu_rounding = Rounding::same(10.0);
+    v.window_stroke = Stroke::new(1.0_f32, line);
+    v.window_highlight_topmost = false;
+    v.window_shadow = egui::epaint::Shadow {
+        offset: egui::vec2(0.0, 10.0),
+        blur: 32.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(if dark { 110 } else { 38 }),
+    };
+    v.popup_shadow = egui::epaint::Shadow {
+        offset: egui::vec2(0.0, 6.0),
+        blur: 18.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
+    };
     v
 }
 
-/// Puts the computer's interface and fixed-width fonts in front of egui's.
-fn system_fonts(ctx: &egui::Context) {
+/// Inter, compiled in (`assets/fonts/inter/`, SIL Open Font License 1.1).
+const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/inter/Inter-SemiBold.ttf");
+
+/// Inter for the interface, in front of the computer's own interface font
+/// (for characters Inter lacks) and egui's; the computer's fixed-width font
+/// for code.
+fn fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+}
+
+fn font_definitions() -> egui::FontDefinitions {
     const PROPORTIONAL: &[&str] = &[
         "C:/Windows/Fonts/segoeui.ttf",
         "/System/Library/Fonts/Helvetica.ttc",
@@ -267,6 +629,7 @@ fn system_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     ];
     const MONOSPACE: &[&str] = &[
+        "C:/Windows/Fonts/CascadiaMono.ttf",
         "C:/Windows/Fonts/consola.ttf",
         "/System/Library/Fonts/Menlo.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
@@ -274,33 +637,54 @@ fn system_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
     ];
-    let mut fonts = egui::FontDefinitions::default();
-    let mut changed = false;
-    for (family, list, key) in [
-        (FontFamily::Proportional, PROPORTIONAL, "system-ui"),
-        (FontFamily::Monospace, MONOSPACE, "system-mono"),
-    ] {
-        // a font file is read whole; skip anything unreasonably large
-        let found = list.iter().find_map(|path| {
+    // a font file is read whole; skip anything unreasonably large
+    let first_found = |list: &[&str]| {
+        list.iter().find_map(|path| {
             let meta = std::fs::metadata(path).ok()?;
             if meta.len() > 64 * 1024 * 1024 {
                 return None;
             }
             std::fs::read(path).ok()
-        });
-        if let Some(bytes) = found {
-            fonts
-                .font_data
-                .insert(key.to_string(), egui::FontData::from_owned(bytes));
-            if let Some(names) = fonts.families.get_mut(&family) {
-                names.insert(0, key.to_string());
-            }
-            changed = true;
+        })
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter".to_string(),
+        egui::FontData::from_static(INTER_REGULAR),
+    );
+    fonts.font_data.insert(
+        "inter-semibold".to_string(),
+        egui::FontData::from_static(INTER_SEMIBOLD),
+    );
+    let mut proportional = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(bytes) = first_found(PROPORTIONAL) {
+        fonts
+            .font_data
+            .insert("system-ui".to_string(), egui::FontData::from_owned(bytes));
+        proportional.insert(0, "system-ui".to_string());
+    }
+    proportional.insert(0, "inter".to_string());
+    let mut heavier = proportional.clone();
+    heavier.insert(0, "inter-semibold".to_string());
+    fonts
+        .families
+        .insert(FontFamily::Proportional, proportional);
+    fonts
+        .families
+        .insert(FontFamily::Name(BOLD.into()), heavier);
+    if let Some(bytes) = first_found(MONOSPACE) {
+        fonts
+            .font_data
+            .insert("system-mono".to_string(), egui::FontData::from_owned(bytes));
+        if let Some(names) = fonts.families.get_mut(&FontFamily::Monospace) {
+            names.insert(0, "system-mono".to_string());
         }
     }
-    if changed {
-        ctx.set_fonts(fonts);
-    }
+    fonts
 }
 
 #[cfg(test)]
@@ -327,14 +711,13 @@ mod tests {
     #[test]
     fn every_accent_reads_as_text_in_both_modes() {
         for accent in Accent::ALL {
-            assert!(
-                contrast(accent.light(), Color32::WHITE) >= 4.5,
-                "{accent:?} light"
-            );
-            assert!(
-                contrast(accent.dark(), rgb(18, 22, 27)) >= 4.5,
-                "{accent:?} dark"
-            );
+            for dark in [false, true] {
+                let p = Palette::new(accent, dark);
+                assert!(
+                    contrast(p.accent, p.canvas) >= 4.5,
+                    "{accent:?} dark={dark}"
+                );
+            }
         }
     }
 
@@ -352,13 +735,28 @@ mod tests {
     }
 
     #[test]
+    fn words_read_on_every_surface() {
+        for dark in [false, true] {
+            let p = Palette::new(Accent::default(), dark);
+            for surface in [p.canvas, p.backdrop, p.sidebar, p.field] {
+                assert!(contrast(p.text, surface) >= 6.0, "text dark={dark}");
+                assert!(contrast(p.dim, surface) >= 4.0, "dim dark={dark}");
+            }
+            assert!(
+                contrast(p.dim, p.canvas) >= 4.5,
+                "dim on a card dark={dark}"
+            );
+        }
+    }
+
+    #[test]
     fn links_are_blue_readable_and_unlike_the_text() {
         for accent in Accent::ALL {
-            for (dark, bg) in [(false, Color32::WHITE), (true, rgb(18, 22, 27))] {
+            for dark in [false, true] {
                 let p = Palette::new(accent, dark);
                 let v = visuals(accent, dark);
                 assert_eq!(v.hyperlink_color, p.link);
-                assert!(contrast(p.link, bg) >= 4.5, "{accent:?} dark={dark}");
+                assert!(contrast(p.link, p.canvas) >= 4.5, "{accent:?} dark={dark}");
                 assert!(p.link.b() > p.link.r() && p.link.b() > p.link.g());
                 assert_ne!(p.link, p.text);
             }
@@ -395,8 +793,35 @@ mod tests {
     }
 
     #[test]
-    fn teal_is_the_default() {
-        assert_eq!(Accent::default(), Accent::Teal);
-        assert_eq!(Accent::ALL.len(), 7);
+    fn orange_is_the_default() {
+        assert_eq!(Accent::default(), Accent::Orange);
+        assert_eq!(Accent::ALL.len(), 8);
+        for a in Accent::ALL {
+            assert_eq!(Accent::from_key(a.key()), Some(a));
+        }
+    }
+
+    #[test]
+    fn inter_is_compiled_in_and_comes_first() {
+        // both faces are whole TrueType files
+        for bytes in [INTER_REGULAR, INTER_SEMIBOLD] {
+            assert!(bytes.len() > 100_000);
+            assert_eq!(bytes.get(..4), Some(&[0u8, 1, 0, 0][..]));
+        }
+        let defs = font_definitions();
+        let first =
+            |family: &FontFamily| defs.families.get(family).and_then(|n| n.first().cloned());
+        assert_eq!(first(&FontFamily::Proportional).as_deref(), Some("inter"));
+        assert_eq!(
+            first(&FontFamily::Name(BOLD.into())).as_deref(),
+            Some("inter-semibold")
+        );
+        // the bold family falls back on the regular face, then the others
+        let heavier = defs
+            .families
+            .get(&FontFamily::Name(BOLD.into()))
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(heavier.get(1).map(String::as_str), Some("inter"));
     }
 }

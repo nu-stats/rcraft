@@ -1,4 +1,4 @@
-//! The Properties pane (P8.1): what the data frame shown is, or the variable
+//! The "Current data" pane (P8.1, once "Properties"): what the data frame shown is, or the variable
 //! picked in Variables is, as name and value pairs, worked out from the table
 //! the window already has (no question to R).
 
@@ -9,21 +9,25 @@ use rcraft_rdata::{is_na, Column, Data, Table, INT_NA};
 /// Most levels or value labels listed.
 const LISTED: usize = 6;
 
-/// The data frame's properties.
+/// The data frame's properties, in plain words.
 pub fn of_table(name: &str, table: &Table) -> Vec<(String, String)> {
     let labelled = table.columns.iter().filter(|c| c.label().is_some()).count();
     let missing: usize = table.columns.iter().map(|c| c.data.missing()).sum();
     let cells = table.nrow.saturating_mul(table.columns.len());
     let mut out = vec![
-        ("Data frame".to_string(), name.to_string()),
+        ("Name".to_string(), name.to_string()),
         ("Rows".to_string(), table.nrow.to_string()),
-        ("Variables".to_string(), table.columns.len().to_string()),
-        ("With a label".to_string(), labelled.to_string()),
+        ("Columns".to_string(), table.columns.len().to_string()),
+        ("Labelled".to_string(), labelled.to_string()),
     ];
     if cells > 0 {
         out.push((
-            "Missing cells".to_string(),
-            format!("{missing} of {cells} ({})", percent(missing, cells)),
+            "Blanks".to_string(),
+            if missing == 0 {
+                "none".to_string()
+            } else {
+                format!("{missing} of {cells} ({})", percent(missing, cells))
+            },
         ));
     }
     out
@@ -33,22 +37,25 @@ pub fn of_table(name: &str, table: &Table) -> Vec<(String, String)> {
 pub fn of_column(col: &Column) -> Vec<(String, String)> {
     let n = col.data.len();
     let missing = col.data.missing();
-    let mut out = vec![("Variable".to_string(), col.name.clone())];
+    let mut out = vec![("Name".to_string(), col.name.clone())];
     if let Some(label) = col.label() {
         out.push(("Label".to_string(), label.to_string()));
     }
-    out.push(("Type".to_string(), col.data.kind_name().to_string()));
-    out.push(("R class".to_string(), col.class.clone()));
-    out.push(("Values".to_string(), n.to_string()));
+    out.push(("Kind".to_string(), col.data.kind_name().to_string()));
+    out.push(("In R".to_string(), col.class.clone()));
+    out.push(("Rows".to_string(), n.to_string()));
     out.push((
-        "Missing".to_string(),
-        if n == 0 {
-            "0".to_string()
+        "Blanks".to_string(),
+        if missing == 0 {
+            "none".to_string()
         } else {
             format!("{missing} ({})", percent(missing, n))
         },
     ));
-    out.push(("Distinct".to_string(), distinct(&col.data).to_string()));
+    out.push((
+        "Different values".to_string(),
+        distinct(&col.data).to_string(),
+    ));
     match &col.data {
         Data::Int(_) | Data::Double(_) => {
             let v = numbers(&col.data);
@@ -59,7 +66,7 @@ pub fn of_column(col: &Column) -> Vec<(String, String)> {
                 out.push(("Smallest".to_string(), number(lo)));
                 out.push(("Largest".to_string(), number(hi)));
                 out.push((
-                    "Mean".to_string(),
+                    "Average".to_string(),
                     number(v.iter().sum::<f64>() / v.len() as f64),
                 ));
             }
@@ -75,9 +82,9 @@ pub fn of_column(col: &Column) -> Vec<(String, String)> {
             let more = levels.len().saturating_sub(LISTED);
             out.push((
                 if *ordered {
-                    "Levels (in order)"
+                    "Groups (in order)"
                 } else {
-                    "Levels"
+                    "Groups"
                 }
                 .to_string(),
                 format!(
@@ -103,7 +110,7 @@ pub fn of_column(col: &Column) -> Vec<(String, String)> {
             .collect();
         let more = labels.len().saturating_sub(LISTED);
         out.push((
-            "Value labels".to_string(),
+            "Codes".to_string(),
             format!(
                 "{}{}",
                 shown.join("; "),
@@ -229,13 +236,13 @@ mod tests {
         );
         let p = of_column(&c);
         assert_eq!(get(&p, "Label"), Some("Test score"));
-        assert_eq!(get(&p, "Values"), Some("5"));
-        assert_eq!(get(&p, "Missing"), Some("1 (20%)"));
-        assert_eq!(get(&p, "Distinct"), Some("3"));
+        assert_eq!(get(&p, "Rows"), Some("5"));
+        assert_eq!(get(&p, "Blanks"), Some("1 (20%)"));
+        assert_eq!(get(&p, "Different values"), Some("3"));
         assert_eq!(get(&p, "Smallest"), Some("1"));
         assert_eq!(get(&p, "Largest"), Some("9.5"));
-        assert_eq!(get(&p, "Mean"), Some("3.625"));
-        assert_eq!(get(&p, "Value labels"), Some("1 = Low; 2 = High"));
+        assert_eq!(get(&p, "Average"), Some("3.625"));
+        assert_eq!(get(&p, "Codes"), Some("1 = Low; 2 = High"));
     }
 
     #[test]
@@ -251,9 +258,9 @@ mod tests {
             Vec::new(),
         );
         let p = of_column(&f);
-        assert_eq!(get(&p, "Distinct"), Some("3"));
+        assert_eq!(get(&p, "Different values"), Some("3"));
         assert_eq!(
-            get(&p, "Levels (in order)"),
+            get(&p, "Groups (in order)"),
             Some("8: g1, g2, g3, g4, g5, g6, and 2 more")
         );
         assert_eq!(get(&p, "Smallest"), None);
@@ -268,15 +275,15 @@ mod tests {
             ]),
             Vec::new(),
         );
-        assert_eq!(get(&of_column(&t), "Distinct"), Some("2"));
+        assert_eq!(get(&of_column(&t), "Different values"), Some("2"));
         let table = Table {
             nrow: 5,
             columns: vec![f, t],
         };
         let p = of_table("d", &table);
         assert_eq!(get(&p, "Rows"), Some("5"));
-        assert_eq!(get(&p, "Variables"), Some("2"));
-        assert_eq!(get(&p, "Missing cells"), Some("3 of 10 (30%)"));
+        assert_eq!(get(&p, "Columns"), Some("2"));
+        assert_eq!(get(&p, "Blanks"), Some("3 of 10 (30%)"));
         assert_eq!(number(0.000123456789), "0.000123457");
         assert_eq!(number(1234567.0), "1234567");
         assert_eq!(percent(1, 5000), "under 0.1%");

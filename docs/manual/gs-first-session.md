@@ -12,10 +12,10 @@ The [Variables tab](data-and-properties) now lists the eleven columns of `mtcars
 ## 2. Look at it
 
 1. Choose **Data** beside Results. The grid shows the 32 rows; scroll it, and hold the mouse over a column's name for its type.
-2. Click `mpg` in the Variables tab. [Properties](data-and-properties), under it, now describes `mpg`: 32 values, none missing, the smallest 10.4, the largest 33.9.
+2. Click `mpg` in the Variables tab. [Selected column](data-and-properties), under it, now describes `mpg`: 32 rows, no blanks, the smallest 10.4, the largest 33.9.
 3. Choose **Results** again to go back.
 
-Looking costs nothing in R: the grid and Properties work from the table RCraft already has.
+Looking costs nothing in R: the grid and Current data work from the table RCraft already has.
 
 ## 3. Summarise it
 
