@@ -23,6 +23,8 @@ pub struct PlanWindow {
     plan: Option<Plan>,
     /// The data frame the row count was last filled in from.
     filled_from: Option<String>,
+    /// No data yet? was pressed: the app opens Find data.
+    find_data: bool,
 }
 
 impl PlanWindow {
@@ -34,9 +36,19 @@ impl PlanWindow {
         self.open
     }
 
+    /// Whether No data yet? was pressed since the last call.
+    pub fn take_find_data(&mut self) -> bool {
+        std::mem::take(&mut self.find_data)
+    }
+
     #[cfg(test)]
     pub fn answers_mut(&mut self) -> &mut Answers {
         &mut self.answers
+    }
+
+    #[cfg(test)]
+    pub fn press_find_data(&mut self) {
+        self.find_data = true;
     }
 
     #[cfg(test)]
@@ -161,6 +173,13 @@ impl PlanWindow {
                 );
                 ui.label(RichText::new("To practise first: File > Example data.").weak());
             }
+        }
+        if ui
+            .button("No data yet? Find data…")
+            .on_hover_text("Real places to get data, public or restricted, by topic")
+            .clicked()
+        {
+            self.find_data = true;
         }
         ui.horizontal(|ui| {
             ui.label("About how many rows (people or cases)?");
