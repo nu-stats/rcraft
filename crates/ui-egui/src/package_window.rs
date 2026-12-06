@@ -1330,6 +1330,11 @@ installation of package 'fixest' had non-zero exit status"
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, pal: &Palette, index: &mut PackageIndexService) {
+        // what Help and Refresh need beside the tabs; with less, they take a row of their own
+        // instead of drawing over the last tab
+        let right = crate::look::buttons_width(ui, &["Refresh list", "Help"]) + 24.0;
+        let mut own_row = false;
+        let wants_help = &mut self.wants_help;
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Find, "Find on CRAN");
             ui.selectable_value(&mut self.tab, Tab::Browse, "Task views");
@@ -1337,50 +1342,22 @@ installation of package 'fixest' had non-zero exit status"
             ui.selectable_value(&mut self.tab, Tab::Sources, "Other sources");
             ui.selectable_value(&mut self.tab, Tab::List, "Project list");
             ui.selectable_value(&mut self.tab, Tab::OtherR, "From another R");
-            let wants_help = &mut self.wants_help;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // first in a right-to-left row is the far right: Help stays clear of
-                // the package count and the Refresh button
-                if ui.small_button("Help").clicked() {
-                    *wants_help = true;
-                }
-                match index.status().clone() {
-                    IndexStatus::Refreshing { progress } => {
-                        if ui.button("Cancel").clicked() {
-                            index.cancel();
-                        }
-                        let what = match progress.map(|p| p.stage) {
-                            Some(Stage::Details) => "Downloading titles and descriptions",
-                            _ => "Downloading the package list",
-                        };
-                        let frac = progress
-                            .and_then(|p| p.total.map(|t| p.done as f32 / t.max(1) as f32))
-                            .unwrap_or(0.0);
-                        ui.add(
-                            egui::ProgressBar::new(frac.clamp(0.0, 1.0))
-                                .desired_width(160.0)
-                                .text(what),
-                        );
-                    }
-                    IndexStatus::Loading => {
-                        ui.label(RichText::new("Reading the saved package list…").color(pal.dim));
-                    }
-                    _ => {
-                        let host = host_of(index.mirror()).to_string();
-                        if ui
-                            .button("Refresh list")
-                            .on_hover_text(format!(
-                                "Downloads the CRAN package list (about 15 MB) from {host}. \
-                                 Nothing else is sent."
-                            ))
-                            .clicked()
-                        {
-                            index.refresh();
-                        }
-                    }
-                }
-            });
+            if ui.available_width() < right {
+                own_row = true;
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    toolbar_right(ui, pal, index, wants_help);
+                });
+            }
         });
+        if own_row {
+            // in a row of its own height, not the rest of the window
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    toolbar_right(ui, pal, index, wants_help);
+                });
+            });
+        }
         if !matches!(
             index.status(),
             IndexStatus::Refreshing { .. } | IndexStatus::Loading
@@ -3913,6 +3890,55 @@ impl PackagesWindow {
             self.auto_confirm = false;
             self.source_selected = Some(package.name.clone());
             self.begin_source_install(index, provider, &package);
+        }
+    }
+}
+
+/// The Packages toolbar's right end: Help, then Refresh list or the download's progress.
+fn toolbar_right(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    index: &mut PackageIndexService,
+    wants_help: &mut bool,
+) {
+    // first in a right-to-left row is the far right: Help stays clear of
+    // the package count and the Refresh button
+    if ui.small_button("Help").clicked() {
+        *wants_help = true;
+    }
+    match index.status().clone() {
+        IndexStatus::Refreshing { progress } => {
+            if ui.button("Cancel").clicked() {
+                index.cancel();
+            }
+            let what = match progress.map(|p| p.stage) {
+                Some(Stage::Details) => "Downloading titles and descriptions",
+                _ => "Downloading the package list",
+            };
+            let frac = progress
+                .and_then(|p| p.total.map(|t| p.done as f32 / t.max(1) as f32))
+                .unwrap_or(0.0);
+            ui.add(
+                egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+                    .desired_width(160.0)
+                    .text(what),
+            );
+        }
+        IndexStatus::Loading => {
+            ui.label(RichText::new("Reading the saved package list…").color(pal.dim));
+        }
+        _ => {
+            let host = host_of(index.mirror()).to_string();
+            if ui
+                .button("Refresh list")
+                .on_hover_text(format!(
+                    "Downloads the CRAN package list (about 15 MB) from {host}. \
+                         Nothing else is sent."
+                ))
+                .clicked()
+            {
+                index.refresh();
+            }
         }
     }
 }

@@ -523,7 +523,7 @@ impl HelpWindow {
             ui.separator();
             let field = egui::TextEdit::singleline(&mut self.query)
                 .hint_text("Topic or words, e.g. lm, or linear regression")
-                .desired_width(ui.available_width() - 150.0);
+                .desired_width(crate::look::field_width(ui, &["Search"]));
             let response = ui.add(field);
             if self.focus_query {
                 response.request_focus();
@@ -955,7 +955,8 @@ impl HelpWindow {
                         .show(ui, |ui| {
                             for o in &page.options {
                                 ui.label(RichText::new(&o.label).strong());
-                                ui.label(&o.text);
+                                // wraps, so a long line never sets the window's width
+                                ui.add(egui::Label::new(&o.text).wrap());
                                 ui.end_row();
                             }
                         });

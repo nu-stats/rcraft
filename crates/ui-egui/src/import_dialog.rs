@@ -429,10 +429,11 @@ impl ImportDialog {
     ) {
         ui.horizontal(|ui| {
             ui.label("File:");
+            let room = crate::look::field_width(ui, &["Browse…", "Look at file"]);
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.path)
                     .hint_text("Type or paste a file path, or drop a file on the window")
-                    .desired_width(ui.available_width() - 200.0),
+                    .desired_width(room),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if ui.button("Browse…").clicked() {
