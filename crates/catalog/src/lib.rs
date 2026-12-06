@@ -21,6 +21,7 @@ pub mod multilevel;
 pub mod multivariate;
 pub mod panel;
 pub mod plan;
+pub mod plan_file;
 pub mod plot_export;
 pub mod plugin;
 pub mod postest;
@@ -28,6 +29,7 @@ pub mod report;
 pub mod resampling;
 pub mod save;
 pub mod sem;
+pub mod sources;
 pub mod stats;
 pub mod survey;
 pub mod survival;
@@ -303,6 +305,10 @@ pub const ENTRIES: &[Entry] = &[
     verified("Vignettes", Area::Help),
     verified("RCraft manual", Area::Help),
     verified("Plan my analysis", Area::Statistics),
+    verified("Save the plan", Area::Statistics),
+    verified("Add the plan to the report", Area::Statistics),
+    verified("Export the plan as a pre-registration", Area::Statistics),
+    verified("Find data", Area::Help),
 ];
 
 #[cfg(test)]

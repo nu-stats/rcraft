@@ -17,5 +17,8 @@ confirmed against the service's public documentation when its task is built.
 | Dated package snapshot | only when the user types a snapshot date in Edit > Preferences: R installs from `https://packagemanager.posit.co/cran/<date>` instead of the CRAN mirror, and the package index refresh reads `src/contrib/PACKAGES.gz` there (Posit Package Manager serves CRAN as it was on that day; nothing is sent beyond the package names of an install). A date after today is refused. An older version of one package is still read from CRAN's Archive on the chosen mirror, which a snapshot may not hold | P9.3 |
 | Portable R download | only after the user says yes to the first-run offer (shown when no R is found): the one pinned file in `ENVIRONMENT` for this system, from CRAN's cloud mirror `cloud.r-project.org` (Windows `bin/windows/base/old/<ver>/R-<ver>-win.exe`, macOS `bin/macosx/big-sur-<arch>/base/R-<ver>-<arch>.pkg`) or, on Linux, Posit's prebuilt R `cdn.posit.co/r/<distro>/R-<ver>-<distro>.tar.gz`; nothing else is sent (all nine exist, checked 2026-11-30) | P1.2 |
 
+Help > Find data (P8.6b) is a list built into RCraft; RCraft contacts none of
+its sites, and a source opens in the user's browser only when clicked.
+
 Help (Phase 2A) works offline from installed packages. Online links open in
 the user's browser only on click.

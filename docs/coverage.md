@@ -6,7 +6,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 
 | Entries | Verified | Partial | Planned |
 |---:|---:|---:|---:|
-| 158 | 158 | 0 | 0 |
+| 162 | 162 | 0 | 0 |
 
 ## File
 
@@ -144,6 +144,9 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 | Custom contrasts | verified |
 | Average marginal effects | verified |
 | Plan my analysis | verified |
+| Save the plan | verified |
+| Add the plan to the report | verified |
+| Export the plan as a pre-registration | verified |
 
 ## Graphs
 
@@ -205,6 +208,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 | Search help | verified |
 | Vignettes | verified |
 | RCraft manual | verified |
+| Find data | verified |
 
 ## Plugin format
 
