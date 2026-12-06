@@ -1588,7 +1588,7 @@ impl App {
                 ui,
                 pal,
                 if column.is_some() {
-                    "Selected column"
+                    "Selected variable"
                 } else {
                     "Current data"
                 },
@@ -2767,7 +2767,11 @@ impl App {
             }
             let data_note = match (&self.dataset, self.engine()) {
                 (Some(name), Some(engine)) => match engine.table(name) {
-                    Some(t) => format!("{name}: {} rows × {} columns", t.nrow, t.columns.len()),
+                    Some(t) => format!(
+                        "{name}: {} observations × {} variables",
+                        t.nrow,
+                        t.columns.len()
+                    ),
                     None => name.clone(),
                 },
                 _ => "No data in memory".to_string(),
@@ -6560,8 +6564,8 @@ display sw7b * 10";
                 .map(|(_, v)| v.clone())
                 .unwrap_or_default()
         };
-        assert_eq!(get(&whole, "Rows"), "5");
-        assert_eq!(get(&whole, "Blanks"), "2 of 10 (20%)");
+        assert_eq!(get(&whole, "Observations"), "5");
+        assert_eq!(get(&whole, "Missing"), "2 of 10 (20%)");
         app.perform(&ctx, Action::PickVariable(Some("x".into())));
         assert_eq!(app.picked_variable.as_deref(), Some("x"));
         let col = table.columns.iter().find(|c| c.name == "x").cloned();
@@ -6583,15 +6587,15 @@ display sw7b * 10";
         let r: Vec<&str> = r.trim().split('|').collect();
         assert_eq!(
             vec![
-                get(&p, "Average"),
-                get(&p, "Different values"),
-                get(&p, "Blanks")
+                get(&p, "Mean"),
+                get(&p, "Unique values"),
+                get(&p, "Missing")
                     .split(' ')
                     .next()
                     .unwrap_or("")
                     .to_string(),
-                get(&p, "Smallest"),
-                get(&p, "Largest"),
+                get(&p, "Min"),
+                get(&p, "Max"),
             ],
             r,
             "{p:?}"
@@ -6603,7 +6607,7 @@ display sw7b * 10";
             .find(|c| c.name == "g")
             .map(crate::properties::of_column);
         assert_eq!(
-            g.as_ref().map(|p| get(p, "Groups")),
+            g.as_ref().map(|p| get(p, "Levels")),
             Some("3: a, b, c".to_string())
         );
         // another data frame: its own properties
