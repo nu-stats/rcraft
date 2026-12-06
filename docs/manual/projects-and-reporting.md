@@ -2,7 +2,7 @@
 
 ## Save project and Open project
 
-**File > Save project** writes a folder holding four things together: your script, R's objects, the session's log and the package list, with a small `.rcraft` file naming them. If the folder already holds a project, its file names are kept.
+**File > Save project** writes a folder holding four things together: your script, R's objects, the session's log and the package list, with a small `.rcraft` file naming them. If the folder already holds a project, its file names are kept. A plan kept from [Plan my analysis](statistics-dialogs) goes in too, as `plan.md`, and comes back with the project.
 
 **File > Open project** opens that file, on this or another computer: the script comes back in the editor, the objects are loaded into R, the working folder moves to the project's folder, and the package list waits in the [Packages](packages) window to install what is missing. Recent projects are listed under **Open recent project**.
 
