@@ -3492,6 +3492,22 @@ Click to choose another folder"
         if let Some(slug) = crate::model_results::card_window(ui.ctx(), pal) {
             out.push(Action::OpenManualPage(slug));
         }
+        // a model check's "you could" step or Try link (P8.7.2)
+        match crate::model_results::take_step(ui.ctx()) {
+            Some(rcraft_engine::explain::Step::Run { what, code, show }) => {
+                out.push(Action::Submit(Source::Menu(what), code));
+                if let Some(name) = show {
+                    out.push(Action::ShowWhenListed(name));
+                }
+            }
+            Some(rcraft_engine::explain::Step::RobustDialog(model)) => {
+                out.push(Action::OpenObjectSpec(
+                    &rcraft_catalog::postest::ROBUST,
+                    model,
+                ));
+            }
+            None => {}
+        }
     }
 
     fn data_pane(&mut self, ui: &mut egui::Ui, pal: &Palette, out: &mut Vec<Action>) {

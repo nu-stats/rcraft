@@ -9,9 +9,18 @@
 //! what was clicked, which stays in view with a ring round it. R's printout
 //! opens R's own table and text, with Copy and Save as CSV; Copy table takes
 //! R's own cells.
+//!
+//! P8.7.2: under the tiles a "Model checks" line sums up the checks (fine,
+//! worth a look, comes from the design); a click opens a strip of chips, one
+//! per check with its test and number, and the assumptions table. A chip
+//! opens its card, whose "You could" buttons, like the table's Try links,
+//! hand a [`Step`] to the app ([`take_step`]).
 
 use eframe::egui::{self, RichText};
-use rcraft_engine::explain::{self, Card, LmFacts, Measure, Note, TermFacts, Tone, Topic};
+use rcraft_engine::checks::{self, Check, CheckStatus};
+use rcraft_engine::explain::{
+    self, Card, LmFacts, Measure, Note, Picture, PictureKind, Step, TermFacts, Tone, Topic,
+};
 use rcraft_engine::ResultTable;
 
 use crate::look::{self, Palette};
@@ -53,6 +62,301 @@ fn close(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp::<Option<Open>>(card_id(), None));
 }
 
+/// Where a step asked for (a card's "You could" button, a Try link) waits
+/// for the app.
+fn step_id() -> egui::Id {
+    egui::Id::new("rcraft-model-check-step")
+}
+
+fn request(ctx: &egui::Context, step: Step) {
+    ctx.data_mut(|d| d.insert_temp(step_id(), Some(step)));
+}
+
+/// The step asked for since the last call, if any: R to run, or a dialog to
+/// open.
+pub fn take_step(ctx: &egui::Context) -> Option<Step> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Step>>(step_id()))
+        .flatten()
+}
+
+/// A status's color: green when fine, the accent when worth a look, dim
+/// when it comes from the design.
+fn status_color(pal: &Palette, status: CheckStatus) -> egui::Color32 {
+    match status {
+        CheckStatus::Fine => GOOD,
+        CheckStatus::Look => pal.accent,
+        CheckStatus::Design => pal.dim,
+    }
+}
+
+/// A dot in `color`, the height of a line of text.
+fn dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 14.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+/// The "Model checks" line and, when opened, the chips and the assumptions
+/// table (P8.7.2).
+fn checks_section(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    facts: &LmFacts,
+    id: egui::Id,
+    clicked: &mut Option<(Topic, egui::Rect)>,
+) {
+    let Some(summary) = checks::summary(facts) else {
+        return;
+    };
+    let open_id = id.with("checks-open");
+    let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let worst = if facts.checks.iter().any(|c| c.status == CheckStatus::Look) {
+        CheckStatus::Look
+    } else if facts.checks.iter().any(|c| c.status == CheckStatus::Design) {
+        CheckStatus::Design
+    } else {
+        CheckStatus::Fine
+    };
+    ui.add_space(12.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        dot(ui, status_color(pal, worst));
+        ui.label(
+            RichText::new("Model checks")
+                .font(look::bold(ui.ctx(), 15.0))
+                .color(pal.text),
+        );
+        let words = format!("{summary} {}", if open { "‹" } else { "›" });
+        let hover = if open {
+            "Hide the checks"
+        } else {
+            "Open the full checks: each test, its number, and the assumptions table"
+        };
+        if hot(ui, RichText::new(words).color(pal.link), true, hover).clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(open_id, open));
+        }
+    });
+    if !open {
+        return;
+    }
+    ui.add_space(8.0);
+    // wrapped at the visible pane's right (Results scrolls sideways, so its
+    // own width is no guide)
+    let room = ui.clip_rect().right() - ui.cursor().left() - 12.0;
+    let per_row = ((room + CHIP_GAP) / (CHIP_WIDTH + 24.0 + CHIP_GAP)).floor();
+    let per_row = if per_row.is_finite() && per_row >= 1.0 {
+        (per_row as usize).min(facts.checks.len().max(1))
+    } else {
+        1
+    };
+    for row in facts.checks.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = CHIP_GAP;
+            for c in row {
+                let r = check_chip(ui, pal, c);
+                if r.clicked() {
+                    *clicked = Some((Topic::Check(c.kind), r.rect));
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new(
+            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and what you could do",
+        )
+        .small()
+        .color(pal.dim),
+    );
+    ui.add_space(10.0);
+    assumptions_table(ui, pal, facts, id, clicked);
+}
+
+/// A chip's width inside its margins, and the gap between chips.
+const CHIP_WIDTH: f32 = 212.0;
+const CHIP_GAP: f32 = 10.0;
+
+/// A check's chip: a dot in its status's color and its name, over its test
+/// and number.
+fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check) -> egui::Response {
+    let frame = egui::Frame::none()
+        .fill(pal.field)
+        .rounding(egui::Rounding::same(10.0))
+        .inner_margin(egui::Margin::symmetric(12.0, 7.0))
+        .show(ui, |ui| {
+            ui.set_width(CHIP_WIDTH);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    dot(ui, status_color(pal, c.status));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(checks::name(c.kind))
+                                .small()
+                                .underline()
+                                .color(pal.link),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                });
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{} · {}", checks::test(c.kind), checks::verdict(c)))
+                            .small()
+                            .color(pal.text),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
+                );
+            });
+        });
+    ui.interact(
+        frame.response.rect,
+        ui.id().with(("check-chip", c.kind)),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(format!(
+        "{}: {}",
+        checks::name(c.kind),
+        checks::status_words(c.status)
+    ))
+}
+
+/// The assumptions table (P8.7k): for each assumption its check and result,
+/// why it was flagged (a link to its card), what a failure does to the estimates and to the
+/// p-values, and a Try link to the usual remedy.
+fn assumptions_table(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    facts: &LmFacts,
+    id: egui::Id,
+    clicked: &mut Option<(Topic, egui::Rect)>,
+) {
+    let rows = checks::assumptions(facts);
+    if rows.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new("Assumptions")
+            .font(look::bold(ui.ctx(), 14.0))
+            .color(pal.text),
+    );
+    ui.add_space(4.0);
+    let cell = |ui: &mut egui::Ui, width: f32, text: RichText| {
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            ui.add(egui::Label::new(text).wrap());
+        });
+    };
+    const WIDTHS: [f32; 6] = [160.0, 135.0, 125.0, 115.0, 115.0, 155.0];
+    egui::ScrollArea::horizontal()
+        .id_salt(id.with("assumptions"))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            egui::Grid::new(id.with("assumptions-grid"))
+                .striped(true)
+                .spacing([14.0, 8.0])
+                .show(ui, |ui| {
+                    for (head, width) in [
+                        "Assumption",
+                        "Check and result",
+                        "Why flagged",
+                        "If it fails: the estimates",
+                        "If it fails: the p-values",
+                        "Try",
+                    ]
+                    .into_iter()
+                    .zip(WIDTHS)
+                    {
+                        cell(
+                            ui,
+                            width,
+                            RichText::new(head).small().strong().color(pal.dim),
+                        );
+                    }
+                    ui.end_row();
+                    for row in &rows {
+                        ui.horizontal(|ui| {
+                            ui.set_width(WIDTHS[0]);
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            dot(ui, status_color(pal, row.status));
+                            match row.kind {
+                                Some(kind) => {
+                                    let r = hot(
+                                        ui,
+                                        RichText::new(row.name).color(pal.link),
+                                        true,
+                                        "What this check means in this model",
+                                    );
+                                    if r.clicked() {
+                                        *clicked = Some((Topic::Check(kind), r.rect));
+                                    }
+                                }
+                                None => {
+                                    ui.label(RichText::new(row.name).color(pal.text));
+                                }
+                            }
+                        });
+                        cell(ui, WIDTHS[1], RichText::new(&row.result).color(pal.text));
+                        // why it was flagged, a link to the card with the
+                        // test's numbers, its picture and what they show
+                        ui.vertical(|ui| {
+                            ui.set_width(WIDTHS[2]);
+                            match row.kind {
+                                Some(kind) => {
+                                    let r = ui
+                                        .add(
+                                            egui::Label::new(
+                                                RichText::new(&row.why).color(pal.link),
+                                            )
+                                            .wrap()
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(
+                                            "The test's results, its picture and what they show",
+                                        );
+                                    if r.clicked() {
+                                        *clicked = Some((Topic::Check(kind), r.rect));
+                                    }
+                                }
+                                None => {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&row.why).color(pal.text))
+                                            .wrap(),
+                                    );
+                                }
+                            }
+                        });
+                        cell(ui, WIDTHS[3], RichText::new(row.estimates).color(pal.text));
+                        cell(ui, WIDTHS[4], RichText::new(row.p_values).color(pal.text));
+                        ui.vertical(|ui| {
+                            ui.set_width(WIDTHS[5]);
+                            match &row.try_it {
+                                Some(remedy) => {
+                                    let r = hot(
+                                        ui,
+                                        RichText::new(&remedy.label).color(pal.link),
+                                        true,
+                                        &remedy.hover,
+                                    );
+                                    if r.clicked() {
+                                        request(ui.ctx(), remedy.step.clone());
+                                    }
+                                }
+                                None => {
+                                    ui.label(RichText::new("—").color(pal.dim));
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
 /// The green of a note that says all is well.
 const GOOD: egui::Color32 = egui::Color32::from_rgb(106, 160, 90);
 
@@ -81,6 +385,21 @@ fn hot(ui: &mut egui::Ui, text: RichText, underline: bool, hover: &str) -> egui:
         );
     }
     r
+}
+
+/// A grid cell exactly `width` wide, its content starting `lead` points in.
+fn block<R>(ui: &mut egui::Ui, width: f32, lead: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 22.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(lead.clamp(0.0, width));
+            add(ui)
+        },
+    )
+    .inner
 }
 
 /// A cell aligned to the right.
@@ -176,19 +495,83 @@ pub fn show(
 
     let faded = look::mix(pal.text, pal.canvas, 45);
     let faded_link = look::mix(pal.link, pal.canvas, 45);
+    let cell = |cells: &[String], i: usize| {
+        cut_cell(cells.get(i).map_or("", String::as_str), places).to_string()
+    };
+    let interval = |t: &TermFacts| {
+        format!(
+            "{} to {}",
+            grid_num(t.low, places),
+            grid_num(t.high, places)
+        )
+    };
+    let stars_of = |cells: &[String]| cells.get(4).map_or(String::new(), |s| s.trim().to_string());
+    // Each column is a block of fixed width: its title centered at the top,
+    // its numbers right-aligned (decimal points under each other) in a block
+    // centered under the title. The numbers are monospaced, so their widths
+    // come from their characters.
+    let mono = egui::TextStyle::Monospace.resolve(ui.style());
+    let glyph = ui.fonts(|f| f.glyph_width(&mono, '0')).max(1.0);
+    let len = |s: &str| s.chars().count();
+    let mut chars = [0usize; 4];
+    let mut star_chars = 0usize;
+    for (name, cells) in table.rows.iter().take(SHOWN_ROWS) {
+        let shown = match facts.term(name) {
+            Some(t) => [cell(cells, 0), cell(cells, 1), cell(cells, 2), interval(t)],
+            None => [
+                cells.first().cloned().unwrap_or_default(),
+                cells.get(1).cloned().unwrap_or_default(),
+                cells.get(2).cloned().unwrap_or_default(),
+                String::new(),
+            ],
+        };
+        for (most, text) in chars.iter_mut().zip(&shown) {
+            *most = (*most).max(len(text));
+        }
+        star_chars = star_chars.max(len(&stars_of(cells)));
+    }
+    const TITLES: [&str; 4] = ["Coefficient", "SE", "t", "95% CI"];
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let title_widths = TITLES.map(|t| {
+        ui.fonts(|f| {
+            f.layout_no_wrap(t.to_string(), small.clone(), pal.dim)
+                .size()
+                .x
+        })
+    });
+    // the numbers' block in each column, and the column's width
+    let body = [
+        glyph * chars[0] as f32,
+        glyph * (chars[1] + star_chars) as f32,
+        glyph * chars[2] as f32,
+        glyph * chars[3] as f32,
+    ];
+    let widths: Vec<f32> = body
+        .iter()
+        .zip(title_widths)
+        .map(|(b, t)| b.max(t).max(64.0))
+        .collect();
+    let width = |j: usize| widths.get(j).copied().unwrap_or(64.0);
+    let body_of = |j: usize| body.get(j).copied().unwrap_or(0.0);
+    // where a number of `n` characters starts in column `j` (`room`: the
+    // characters the block keeps for the numbers, without the stars)
+    let lead = |j: usize, room: usize, n: usize| {
+        (width(j) - body_of(j)) / 2.0 + glyph * room.saturating_sub(n) as f32
+    };
     egui::ScrollArea::horizontal()
         .id_salt(id)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             egui::Grid::new(id.with("grid"))
                 .striped(true)
-                .spacing([34.0, 10.0])
+                .spacing([30.0, 10.0])
                 .min_row_height(22.0)
                 .show(ui, |ui| {
                     ui.label("");
-                    for name in ["Estimate", "Std. error", "t", "95% interval"] {
-                        right(ui, |ui| {
-                            ui.label(RichText::new(name).small().strong().color(pal.dim))
+                    for (j, title) in TITLES.iter().enumerate() {
+                        let w = title_widths.get(j).copied().unwrap_or(0.0);
+                        block(ui, width(j), (width(j) - w) / 2.0, |ui| {
+                            ui.label(RichText::new(*title).small().strong().color(pal.dim))
                         });
                     }
                     ui.end_row();
@@ -196,10 +579,11 @@ pub fn show(
                         let Some(t) = facts.term(name) else {
                             // a coefficient R left out: its NAs, as R printed them
                             ui.label(RichText::new(name).monospace().color(pal.dim));
-                            for i in 0..3 {
-                                let cell = cells.get(i).map_or("", String::as_str);
-                                right(ui, |ui| {
-                                    ui.label(RichText::new(cell).monospace().color(pal.dim))
+                            for j in 0..3 {
+                                let text = cells.get(j).map_or("", String::as_str);
+                                let room = chars.get(j).copied().unwrap_or(0);
+                                block(ui, width(j), lead(j, room, len(text)), |ui| {
+                                    ui.label(RichText::new(text).monospace().color(pal.dim))
                                 });
                             }
                             ui.label("");
@@ -224,16 +608,21 @@ pub fn show(
                                 "What this number means in this model",
                             )
                         };
-                        let cell =
-                            |i: usize| cut_cell(cells.get(i).map_or("", String::as_str), places);
-                        let r = right(ui, |ui| number(ui, &cell(0)));
+                        let estimate = cell(cells, 0);
+                        let r = block(ui, width(0), lead(0, chars[0], len(&estimate)), |ui| {
+                            number(ui, &estimate)
+                        });
                         if r.clicked() {
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
                         // the standard error, with R's stars after it as a link
-                        right(ui, |ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            let star = cells.get(4).map_or("", |s| s.trim());
+                        let se = cell(cells, 1);
+                        block(ui, width(1), lead(1, chars[1], len(&se)), |ui| {
+                            let r = number(ui, &se);
+                            if r.clicked() {
+                                clicked = Some((Topic::Term(t.name.clone()), r.rect));
+                            }
+                            let star = stars_of(cells);
                             if !star.is_empty() {
                                 let r = hot(
                                     ui,
@@ -245,21 +634,18 @@ pub fn show(
                                     clicked = Some((Topic::Stars(t.name.clone()), r.rect));
                                 }
                             }
-                            let r = number(ui, &cell(1));
-                            if r.clicked() {
-                                clicked = Some((Topic::Term(t.name.clone()), r.rect));
-                            }
                         });
-                        let r = right(ui, |ui| number(ui, &cell(2)));
+                        let tv = cell(cells, 2);
+                        let r = block(ui, width(2), lead(2, chars[2], len(&tv)), |ui| {
+                            number(ui, &tv)
+                        });
                         if r.clicked() {
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
-                        let interval = format!(
-                            "{} to {}",
-                            grid_num(t.low, places),
-                            grid_num(t.high, places)
-                        );
-                        let r = right(ui, |ui| number(ui, &interval));
+                        let ci = interval(t);
+                        let r = block(ui, width(3), lead(3, chars[3], len(&ci)), |ui| {
+                            number(ui, &ci)
+                        });
                         if r.clicked() {
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
@@ -296,6 +682,7 @@ pub fn show(
             }
         }
     });
+    checks_section(ui, pal, facts, id, &mut clicked);
     if printout {
         ui.add_space(10.0);
         egui::Frame::none()
@@ -417,20 +804,35 @@ pub fn card_window(ctx: &egui::Context, pal: &Palette) -> Option<&'static str> {
                 .show(ui, |ui| {
                     ui.set_width(inner_width);
                     title_line(ui, pal, &open.card);
-                    card_body(ui, pal, &open.card, &mut manual, &mut shut);
+                    // a tall card (a check's, with its picture) scrolls
+                    // inside the window; the area's room is last frame's
+                    // size, so the scroll area may grow past it to the
+                    // screen's
+                    let tallest = (screen.height() - 110.0).max(200.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("explain-card-body")
+                        .max_height(tallest)
+                        .min_scrolled_height(tallest)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            card_body(ui, pal, &open.card, &mut manual, &mut shut);
+                        });
                 });
         });
-    // a ring round what was clicked, which stays in view
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("rcraft-explain-ring"),
-    ))
-    .rect_stroke(
-        open.anchor.expand(4.0),
-        egui::Rounding::same(7.0),
-        egui::Stroke::new(1.5_f32, pal.accent),
-    );
     let card_rect = shown.response.rect;
+    // a ring round what was clicked, which stays in view, unless a tall card
+    // covers it
+    if !card_rect.intersects(open.anchor.expand(4.0)) {
+        ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("rcraft-explain-ring"),
+        ))
+        .rect_stroke(
+            open.anchor.expand(4.0),
+            egui::Rounding::same(7.0),
+            egui::Stroke::new(1.5_f32, pal.accent),
+        );
+    }
     let (pressed, at_pointer, scrolled) = ctx.input(|i| {
         (
             i.pointer.any_pressed(),
@@ -495,6 +897,260 @@ fn note(ui: &mut egui::Ui, pal: &Palette, n: &Note) {
         );
         ui.add(egui::Label::new(job).wrap());
     });
+}
+
+/// A number on a picture's axis, with as many decimals as its range needs.
+fn tick(value: f64, span: f64) -> String {
+    let places = if span >= 50.0 {
+        0
+    } else if span >= 5.0 {
+        1
+    } else if span >= 0.5 {
+        2
+    } else {
+        3
+    };
+    let text = format!("{value:.places$}");
+    if text
+        .trim_start_matches('-')
+        .chars()
+        .all(|c| c == '0' || c == '.')
+    {
+        format!("{:.places$}", 0.0)
+    } else {
+        text.replace('-', "−")
+    }
+}
+
+/// A check's picture (P8.7.2): its points or bars on a field, with its
+/// level line, its dashed Q–Q line, its smooth curve, and the marked points
+/// named. Drawn here from R's numbers; nothing is run again.
+fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
+    let width = ui.available_width().min(520.0);
+    let (outer, _) = ui.allocate_exact_size(egui::vec2(width, 240.0), egui::Sense::hover());
+    let painter = ui.painter_at(outer);
+    painter.rect_filled(outer, egui::Rounding::same(8.0), pal.field);
+    let small = egui::FontId::proportional(11.0);
+    let ink = pal.dim;
+    let bars = pic.kind == PictureKind::Bars;
+    let plot = egui::Rect::from_min_max(
+        egui::pos2(outer.left() + 48.0, outer.top() + 24.0),
+        egui::pos2(outer.right() - 14.0, outer.bottom() - 34.0),
+    );
+    // the ranges: every point, line and label, a little padded
+    let xs = pic
+        .points
+        .iter()
+        .chain(&pic.curve)
+        .map(|p| p[0])
+        .filter(|x| x.is_finite());
+    let (mut x0, mut x1) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+        (a.min(x), b.max(x))
+    });
+    let ys = pic
+        .points
+        .iter()
+        .chain(&pic.curve)
+        .map(|p| p[1])
+        .chain(pic.level.as_ref().map(|l| l.0))
+        .filter(|y| y.is_finite());
+    let (mut y0, mut y1) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), y| {
+        (a.min(y), b.max(y))
+    });
+    if !(x0.is_finite() && x1.is_finite() && y0.is_finite() && y1.is_finite()) {
+        return;
+    }
+    if bars {
+        x0 -= 0.6;
+        x1 += 0.6;
+        y0 = 0.0;
+        // room over the tallest bar for the marked bars' names
+        y1 += (y1 - y0).max(1e-9) * if pic.marked.is_empty() { 0.08 } else { 0.35 };
+    } else {
+        let pad = (x1 - x0).max(1e-9) * 0.05;
+        x0 -= pad;
+        x1 += pad;
+        let pad = (y1 - y0).max(1e-9) * 0.08;
+        y0 -= pad;
+        y1 += pad;
+    }
+    if x1 - x0 <= 0.0 {
+        x0 -= 1.0;
+        x1 += 1.0;
+    }
+    if y1 - y0 <= 0.0 {
+        y0 -= 1.0;
+        y1 += 1.0;
+    }
+    let at = |x: f64, y: f64| {
+        egui::pos2(
+            plot.left() + ((x - x0) / (x1 - x0)) as f32 * plot.width(),
+            plot.bottom() - ((y - y0) / (y1 - y0)) as f32 * plot.height(),
+        )
+    };
+    let clip = painter.with_clip_rect(plot.expand(2.0));
+    // the axes and their numbers
+    let axis = egui::Stroke::new(1.0_f32, look::mix(ink, pal.field, 55));
+    painter.line_segment([plot.left_bottom(), plot.right_bottom()], axis);
+    painter.line_segment([plot.left_top(), plot.left_bottom()], axis);
+    for y in [y0, (y0 + y1) / 2.0, y1] {
+        painter.text(
+            egui::pos2(plot.left() - 6.0, at(x0, y).y),
+            egui::Align2::RIGHT_CENTER,
+            tick(y, y1 - y0),
+            small.clone(),
+            ink,
+        );
+    }
+    if pic.names.is_empty() {
+        let (a, b) = if bars { (x0 + 0.6, x1 - 0.6) } else { (x0, x1) };
+        for (x, align) in [
+            (a, egui::Align2::LEFT_TOP),
+            ((a + b) / 2.0, egui::Align2::CENTER_TOP),
+            (b, egui::Align2::RIGHT_TOP),
+        ] {
+            let text = if bars {
+                format!("{x:.0}")
+            } else {
+                tick(x, x1 - x0)
+            };
+            painter.text(
+                egui::pos2(at(x, y0).x, plot.bottom() + 4.0),
+                align,
+                text,
+                small.clone(),
+                ink,
+            );
+        }
+    } else {
+        for (i, name) in pic.names.iter().enumerate() {
+            painter.text(
+                egui::pos2(at(i as f64 + 1.0, y0).x, plot.bottom() + 4.0),
+                egui::Align2::CENTER_TOP,
+                name,
+                small.clone(),
+                ink,
+            );
+        }
+    }
+    painter.text(
+        egui::pos2(plot.center().x, outer.bottom() - 6.0),
+        egui::Align2::CENTER_BOTTOM,
+        &pic.x_label,
+        small.clone(),
+        ink,
+    );
+    painter.text(
+        egui::pos2(outer.left() + 10.0, outer.top() + 7.0),
+        egui::Align2::LEFT_TOP,
+        &pic.y_label,
+        small.clone(),
+        ink,
+    );
+    // the level line (0, 4/n, a VIF of 5) and the dashed Q–Q line
+    if let Some((y, label)) = &pic.level {
+        let left = at(x0, *y);
+        let right = at(x1, *y);
+        clip.extend(egui::Shape::dashed_line(
+            &[left, right],
+            egui::Stroke::new(1.0_f32, ink),
+            5.0,
+            4.0,
+        ));
+        painter.text(
+            egui::pos2(plot.right() - 2.0, left.y - 2.0),
+            egui::Align2::RIGHT_BOTTOM,
+            label,
+            small.clone(),
+            ink,
+        );
+    }
+    if let Some((a, b)) = pic.line {
+        clip.extend(egui::Shape::dashed_line(
+            &[at(x0, a + b * x0), at(x1, a + b * x1)],
+            egui::Stroke::new(1.2_f32, ink),
+            6.0,
+            4.0,
+        ));
+    }
+    let plain = look::mix(pal.link, pal.field, 25);
+    if bars {
+        let slot = plot.width() / ((x1 - x0) as f32).max(1.0);
+        let wide = (slot * 0.6).clamp(1.0, 34.0);
+        for p in &pic.points {
+            let top = at(p[0], p[1].max(0.0));
+            let base = at(p[0], 0.0);
+            clip.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(top.x - wide / 2.0, top.y),
+                    egui::pos2(top.x + wide / 2.0, base.y),
+                ),
+                egui::Rounding::same(if wide > 6.0 { 2.0 } else { 0.0 }),
+                plain,
+            );
+        }
+        for (p, _) in &pic.marked {
+            let top = at(p[0], p[1].max(0.0));
+            let base = at(p[0], 0.0);
+            clip.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(top.x - wide / 2.0, top.y),
+                    egui::pos2(top.x + wide / 2.0, base.y),
+                ),
+                egui::Rounding::same(if wide > 6.0 { 2.0 } else { 0.0 }),
+                pal.accent,
+            );
+        }
+    } else {
+        let r = if pic.points.len() > 400 { 1.6 } else { 2.6 };
+        for p in &pic.points {
+            clip.circle_filled(at(p[0], p[1]), r, plain);
+        }
+        for (p, _) in &pic.marked {
+            clip.circle_filled(at(p[0], p[1]), r + 0.6, pal.accent);
+        }
+    }
+    if pic.curve.len() >= 2 {
+        let line: Vec<egui::Pos2> = pic.curve.iter().map(|p| at(p[0], p[1])).collect();
+        clip.add(egui::Shape::line(
+            line,
+            egui::Stroke::new(2.0_f32, pal.accent),
+        ));
+    }
+    // the marked points' names, each over its point, moved up clear of the
+    // names already placed
+    let mut placed: Vec<egui::Rect> = Vec::new();
+    let mut marked: Vec<&([f64; 2], String)> = pic.marked.iter().collect();
+    marked.sort_by(|a, b| b.0[1].total_cmp(&a.0[1]));
+    for (p, name) in marked {
+        let galley = painter.layout_no_wrap(name.clone(), small.clone(), pal.text);
+        let size = galley.size() + egui::vec2(6.0, 2.0);
+        let point = at(p[0], p[1]);
+        let mut left =
+            (point.x - size.x / 2.0).clamp(plot.left(), (plot.right() - size.x).max(plot.left()));
+        let mut top = point.y - 4.0 - size.y;
+        let mut tries = 0;
+        while tries < 12
+            && placed
+                .iter()
+                .any(|r| r.intersects(egui::Rect::from_min_size(egui::pos2(left, top), size)))
+        {
+            top -= size.y + 1.0;
+            if top < outer.top() + 2.0 {
+                top = point.y - 4.0 - size.y;
+                left = (left + size.x * 0.6).min((plot.right() - size.x).max(plot.left()));
+            }
+            tries += 1;
+        }
+        let rect = egui::Rect::from_min_size(egui::pos2(left, top.max(outer.top() + 2.0)), size);
+        painter.rect_filled(
+            rect,
+            egui::Rounding::same(3.0),
+            look::mix(pal.field, pal.canvas, 50),
+        );
+        painter.galley(rect.min + egui::vec2(3.0, 1.0), galley, pal.text);
+        placed.push(rect);
+    }
 }
 
 /// A link that leaves the card, underlined at rest.
@@ -567,11 +1223,27 @@ fn card_body(
                 }
             });
     }
+    if let Some(pic) = &card.picture {
+        ui.add_space(8.0);
+        draw_picture(ui, pal, pic);
+    }
     if !card.notes.is_empty() {
         ui.add_space(8.0);
         for n in &card.notes {
             note(ui, pal, n);
         }
+    }
+    if !card.actions.is_empty() {
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("You could").strong().color(pal.dim));
+            for a in &card.actions {
+                if ui.button(&a.label).on_hover_text(&a.hover).clicked() {
+                    request(ui.ctx(), a.step.clone());
+                    *shut = true;
+                }
+            }
+        });
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {

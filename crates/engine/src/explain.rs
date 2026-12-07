@@ -9,7 +9,7 @@
 //! notation; below 0.00001 they read "p-value: < .00001" (the owner's rule,
 //! 2026-12-07).
 
-pub use rcraft_rproto::model::{LmFacts, TermFacts};
+pub use rcraft_rproto::model::{CheckKind, LmFacts, TermFacts};
 
 /// The manual page the cards' Read more opens.
 pub const MANUAL_PAGE: &str = "u-reading-a-model";
@@ -28,6 +28,8 @@ pub enum Topic {
     /// A coefficient's significance stars: its exact p.
     Stars(String),
     Measure(Measure),
+    /// One of the model checks (P8.7.2).
+    Check(CheckKind),
 }
 
 /// The fit measures shown as tiles under the table.
@@ -119,6 +121,68 @@ pub struct Card {
     pub read_more: ManualLink,
     pub elsewhere: Elsewhere,
     pub sources: Vec<&'static str>,
+    /// "You could" steps, run from the card (P8.7.2).
+    pub actions: Vec<Remedy>,
+    /// A check's picture, drawn over the notes (P8.7.2).
+    pub picture: Option<Picture>,
+}
+
+/// What a check's picture draws (P8.7.2): points or bars, and the lines a
+/// reader judges them by. The numbers are R's, sent with the summary.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picture {
+    pub kind: PictureKind,
+    /// Each point's x and y, or each bar's place and height.
+    pub points: Vec<[f64; 2]>,
+    /// Points or bars drawn in the accent color, with their names.
+    pub marked: Vec<([f64; 2], String)>,
+    /// A dashed line, its intercept and slope (the Q–Q line).
+    pub line: Option<(f64, f64)>,
+    /// A level line and its label ("0", "4/n = 0.125", "VIF 5").
+    pub level: Option<(f64, String)>,
+    /// A smooth curve through the points.
+    pub curve: Vec<[f64; 2]>,
+    /// The bars' names, under them.
+    pub names: Vec<String>,
+    pub x_label: String,
+    pub y_label: String,
+}
+
+// R's numbers are finite here (NA and Inf are left out), so equality is
+// reflexive, as `Eq` asks.
+impl Eq for Picture {}
+
+/// How a picture draws its numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureKind {
+    #[default]
+    Points,
+    Bars,
+}
+
+/// A step a card or the assumptions table offers (P8.7.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remedy {
+    /// The button's words.
+    pub label: String,
+    /// What it does, on hover.
+    pub hover: String,
+    pub step: Step,
+}
+
+/// What a remedy does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Run this R as a command (`what` names it in History), then show the
+    /// data frame `show` in Data, when there is one.
+    Run {
+        what: String,
+        code: String,
+        show: Option<String>,
+    },
+    /// Open Objects > Model > Robust standard errors on this model object,
+    /// where a cluster variable can be named.
+    RobustDialog(String),
 }
 
 impl Card {
@@ -128,7 +192,7 @@ impl Card {
     }
 }
 
-const FOX: &str =
+pub(crate) const FOX: &str =
     "Fox, J. (2016). Applied Regression Analysis and Generalized Linear Models (3rd ed.). Sage.";
 const ASA: &str = "Wasserstein, R. L., & Lazar, N. A. (2016). The ASA statement on p-values: Context, process, and purpose. The American Statistician, 70(2), 129–133.";
 const GELMAN_HILL: &str = "Gelman, A., & Hill, J. (2007). Data Analysis Using Regression and Multilevel/Hierarchical Models. Cambridge University Press.";
@@ -144,7 +208,7 @@ const ELSEWHERE: Elsewhere = Elsewhere {
     label: "UCLA statistics pages › regression output, annotated",
 };
 
-fn manual(section: &str) -> ManualLink {
+pub(crate) fn manual(section: &str) -> ManualLink {
     ManualLink {
         slug: MANUAL_PAGE,
         label: format!("Reading a linear model › {section}"),
@@ -383,7 +447,7 @@ fn rows(f: &LmFacts) -> String {
 }
 
 /// "in mpg ~ wt + hp + drat".
-fn in_model(f: &LmFacts) -> String {
+pub(crate) fn in_model(f: &LmFacts) -> String {
     if f.formula.is_empty() {
         "in this linear model".into()
     } else {
@@ -433,6 +497,7 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
         }
         Topic::Stars(name) => f.term(name).map(|t| stars_card(f, t)),
         Topic::Measure(m) => measure_card(f, *m, places),
+        Topic::Check(kind) => crate::checks::card(f, *kind, places),
     }
 }
 
@@ -513,7 +578,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     };
     let mut readings = vec![Reading {
         value: num(t.estimate, places),
-        caption: "Estimate".into(),
+        caption: "Coefficient".into(),
         text: size,
     }];
     if let Some(beta) = t.beta {
@@ -532,7 +597,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let (low, high) = (fixed(t.low, places), fixed(t.high, places));
     readings.push(Reading {
         value: num(t.se, places),
-        caption: "Std. error".into(),
+        caption: "SE".into(),
         text: if null {
             format!("Large next to the estimate: the 95% interval, {low} to {high}, includes zero.")
         } else {
@@ -611,6 +676,8 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         } else {
             vec![GELMAN_HILL, ASA]
         },
+        actions: Vec::new(),
+        picture: None,
     }
 }
 
@@ -663,12 +730,12 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         readings: vec![
             Reading {
                 value: num(t.estimate, places),
-                caption: "Estimate".into(),
+                caption: "Coefficient".into(),
                 text: estimate,
             },
             Reading {
                 value: num(t.se, places),
-                caption: "Std. error".into(),
+                caption: "SE".into(),
                 text: format!(
                     "How far it would move from sample to sample. 95% interval: {} to {}.",
                     fixed(t.low, places),
@@ -691,6 +758,8 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         read_more: manual("The intercept"),
         elsewhere: ELSEWHERE,
         sources: vec![AIKEN_WEST, GELMAN_HILL],
+        actions: Vec::new(),
+        picture: None,
     }
 }
 
@@ -761,6 +830,8 @@ fn stars_card(f: &LmFacts, t: &TermFacts) -> Card {
         read_more: manual("Stars and p-values"),
         elsewhere: ELSEWHERE,
         sources: vec![ASA, APA],
+        actions: Vec::new(),
+        picture: None,
     }
 }
 
@@ -1038,6 +1109,8 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         read_more: manual(section),
         elsewhere: ELSEWHERE,
         sources,
+        actions: Vec::new(),
+        picture: None,
     })
 }
 
@@ -1155,9 +1228,9 @@ mod tests {
         assert_eq!(c.badge, None);
         let text = all_text(&c);
         for want in [
-            "−3.23 Estimate Each extra 1,000 lb goes with 3.23 fewer miles per gallon on average, holding hp and drat fixed.",
+            "−3.23 Coefficient Each extra 1,000 lb goes with 3.23 fewer miles per gallon on average, holding hp and drat fixed.",
             "−0.52 Standardized (β) One SD more weight goes with 0.52 SD fewer mpg. Weight matters most in this model (hp β −0.37).",
-            "0.80 Std. error How far the estimate would move from sample to sample. 95% interval: −4.86 to −1.60.",
+            "0.80 SE How far the estimate would move from sample to sample. 95% interval: −4.86 to −1.60.",
             "The estimate is 4.05 standard errors below zero, far more than chance alone tends to give.",
             "p-value: 0.00036  If weight had no link with mpg, an estimate this far from zero would turn up about once in 2,745 samples.",
             "Warn: These 32 rows show an association, not proof that weight causes lower mpg.",

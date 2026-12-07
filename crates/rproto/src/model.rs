@@ -18,7 +18,16 @@
 //! resid    <residuals' 1st quartile>  <median>  <3rd quartile>
 //! biggest  <the residual furthest from 0>  <its row's name>
 //! term     <name> <estimate> <se> <t> <p> <low> <high> <beta> <sd> <mean> <label>
+//! object   <the model object `summary()` was given, or empty>     (P8.7.2)
+//! call     <the model's call, when it may be run again, or empty>
+//! check    <kind> <status> <number> <p> <df1> <df2> <cut> <word>
+//! vif      <term> <VIF, or GVIF^(1/df)> <df>
+//! case     <row name> <Cook's distance>
 //! ```
+//!
+//! The `check` lines are the model checks (P8.7.2): `kind` is `spread`,
+//! `normal`, `form`, `tangle` or `pull`, and `status` is `fine`, `look` or
+//! `design`; see [`Check`].
 //!
 //! Numbers are R's to 15 significant digits, `NA` when R had none. A term
 //! whose own numbers are missing is left out (it gets no card), and anything
@@ -29,6 +38,15 @@
 pub const MAX_TERMS: usize = 500;
 /// Longest name or label kept, in characters.
 const MAX_WORDS: usize = 200;
+/// Longest model call kept, in characters; a longer one is dropped.
+const MAX_CALL: usize = 1000;
+/// Most cases that pull the line read.
+pub const MAX_CASES: usize = 20;
+/// Most rows, normal Q–Q points and smooth points read for the checks'
+/// pictures.
+pub const MAX_POINTS: usize = 2000;
+pub const MAX_QQ: usize = 500;
+pub const MAX_SMOOTH: usize = 100;
 
 /// What a linear model's summary says, as numbers.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -68,6 +86,131 @@ pub struct LmFacts {
     pub biggest: Option<f64>,
     pub biggest_row: String,
     pub terms: Vec<TermFacts>,
+    /// The model object `summary()` was given (`fit`), or empty.
+    pub object: String,
+    /// The model's call as R deparses it, when it may be run again, or empty.
+    pub call: String,
+    /// The model checks, in the order R sent them (P8.7.2).
+    pub checks: Vec<Check>,
+    /// Each term's variance inflation factor.
+    pub vifs: Vec<Vif>,
+    /// The cases that pull the line, the largest Cook's distance first.
+    pub cases: Vec<Case>,
+    /// What the checks' pictures draw: rows (2000 at most, evenly spread),
+    /// the normal Q–Q points (theoretical, sample), the Q–Q line's intercept
+    /// and slope, and a lowess smooth of the standardized residuals on the
+    /// fitted values.
+    pub points: Vec<Point>,
+    pub qq: Vec<[f64; 2]>,
+    pub qq_line: Option<(f64, f64)>,
+    pub smooth: Vec<[f64; 2]>,
+    /// The residuals' shape.
+    pub shape: Option<Shape>,
+}
+
+/// One row as the checks' pictures draw it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Point {
+    /// Its row number among the rows the model used, from 1.
+    pub row: usize,
+    pub fitted: f64,
+    /// The standardized residual.
+    pub resid: f64,
+    pub cooks: Option<f64>,
+}
+
+/// The residuals' shape, for the words under the pictures.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    /// Skewness: over 0 for a long upper tail.
+    pub skew: f64,
+    /// Excess kurtosis: over 0 for heavier tails than a normal curve.
+    pub kurtosis: f64,
+    /// The spread of the residuals in the top third of the fitted values
+    /// over that in the bottom third.
+    pub spread_ratio: Option<f64>,
+}
+
+/// What a model check looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CheckKind {
+    /// The spread of the residuals: Breusch–Pagan.
+    Spread,
+    /// Normal residuals: Shapiro–Wilk.
+    Normal,
+    /// The functional form: Ramsey's RESET.
+    Form,
+    /// Predictors not tangled: the variance inflation factors.
+    Tangle,
+    /// Cases that pull the line: Cook's distance.
+    Pull,
+}
+
+impl CheckKind {
+    pub const ALL: [CheckKind; 5] = [
+        CheckKind::Spread,
+        CheckKind::Normal,
+        CheckKind::Form,
+        CheckKind::Tangle,
+        CheckKind::Pull,
+    ];
+
+    fn from_word(word: &str) -> Option<CheckKind> {
+        Some(match word {
+            "spread" => CheckKind::Spread,
+            "normal" => CheckKind::Normal,
+            "form" => CheckKind::Form,
+            "tangle" => CheckKind::Tangle,
+            "pull" => CheckKind::Pull,
+            _ => return None,
+        })
+    }
+}
+
+/// What a check found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CheckStatus {
+    Fine,
+    /// Worth a look.
+    Look,
+    /// Flagged, but it comes from the design (x beside its square).
+    Design,
+}
+
+/// One model check's numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    pub kind: CheckKind,
+    pub status: CheckStatus,
+    /// The test's number: BP, W, F, the largest VIF or the largest Cook's D.
+    pub number: f64,
+    pub p: Option<f64>,
+    /// Degrees of freedom (BP's, RESET's two); for `pull`, how many cases
+    /// are over the cut.
+    pub df1: Option<f64>,
+    pub df2: Option<f64>,
+    /// The cut a number is judged by (4/n for Cook's distance).
+    pub cut: Option<f64>,
+    /// The term with the largest VIF, or the row with the largest Cook's D.
+    pub word: String,
+}
+
+/// A term's variance inflation factor (GVIF^(1/df) for a term of several
+/// columns).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vif {
+    pub term: String,
+    pub value: f64,
+    pub df: f64,
+}
+
+/// A case that pulls the line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Case {
+    pub row: String,
+    pub cooks: f64,
+    /// Its row number among the rows the model used, from 1.
+    pub index: Option<usize>,
 }
 
 // R's numbers are never NaN here (NA reads as `None`), so equality is
@@ -117,10 +260,22 @@ impl LmFacts {
     pub fn slopes(&self) -> impl Iterator<Item = &TermFacts> {
         self.terms.iter().filter(|t| !t.is_intercept())
     }
+
+    /// The check of `kind`, when R sent one.
+    pub fn check(&self, kind: CheckKind) -> Option<&Check> {
+        self.checks.iter().find(|c| c.kind == kind)
+    }
 }
 
 fn number(field: Option<&str>) -> Option<f64> {
     field?.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// A row number from 1, as R sent it.
+fn row_number(field: Option<&str>) -> Option<usize> {
+    number(field)
+        .filter(|r| *r >= 1.0 && *r <= 1e12 && r.fract() == 0.0)
+        .map(|r| r as usize)
 }
 
 fn words(field: Option<&str>) -> String {
@@ -175,6 +330,90 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             "biggest" => {
                 facts.biggest = number(next());
                 facts.biggest_row = words(next());
+            }
+            "object" => facts.object = words(next()),
+            "call" => {
+                let call = next().unwrap_or_default().trim();
+                if call.chars().count() <= MAX_CALL && !call.chars().any(char::is_control) {
+                    facts.call = call.to_string();
+                }
+            }
+            "check" if facts.checks.len() < CheckKind::ALL.len() => {
+                let kind = next().and_then(CheckKind::from_word);
+                let status = match next() {
+                    Some("fine") => Some(CheckStatus::Fine),
+                    Some("look") => Some(CheckStatus::Look),
+                    Some("design") => Some(CheckStatus::Design),
+                    _ => None,
+                };
+                let mut n = || number(next());
+                let (value, p, df1, df2, cut) = (n(), n(), n(), n(), n());
+                let word = words(next());
+                if let (Some(kind), Some(status), Some(value)) = (kind, status, value) {
+                    if facts.check(kind).is_none() {
+                        facts.checks.push(Check {
+                            kind,
+                            status,
+                            number: value,
+                            p: p.filter(|p| (0.0..=1.0).contains(p)),
+                            df1,
+                            df2,
+                            cut,
+                            word,
+                        });
+                    }
+                }
+            }
+            "vif" if facts.vifs.len() < MAX_TERMS => {
+                let term = words(next());
+                let (value, df) = (number(next()), number(next()));
+                if let (false, Some(value), Some(df)) = (term.is_empty(), value, df) {
+                    facts.vifs.push(Vif { term, value, df });
+                }
+            }
+            "case" if facts.cases.len() < MAX_CASES => {
+                let row = words(next());
+                let cooks = number(next());
+                let index = row_number(next());
+                if let (false, Some(cooks)) = (row.is_empty(), cooks) {
+                    facts.cases.push(Case { row, cooks, index });
+                }
+            }
+            "pt" if facts.points.len() < MAX_POINTS => {
+                let row = row_number(next());
+                let (fitted, resid, cooks) = (number(next()), number(next()), number(next()));
+                if let (Some(row), Some(fitted), Some(resid)) = (row, fitted, resid) {
+                    facts.points.push(Point {
+                        row,
+                        fitted,
+                        resid,
+                        cooks,
+                    });
+                }
+            }
+            "qq" if facts.qq.len() < MAX_QQ => {
+                if let (Some(x), Some(y)) = (number(next()), number(next())) {
+                    facts.qq.push([x, y]);
+                }
+            }
+            "qqline" => {
+                if let (Some(a), Some(b)) = (number(next()), number(next())) {
+                    facts.qq_line = Some((a, b));
+                }
+            }
+            "smooth" if facts.smooth.len() < MAX_SMOOTH => {
+                if let (Some(x), Some(y)) = (number(next()), number(next())) {
+                    facts.smooth.push([x, y]);
+                }
+            }
+            "shape" => {
+                if let (Some(skew), Some(kurtosis)) = (number(next()), number(next())) {
+                    facts.shape = Some(Shape {
+                        skew,
+                        kurtosis,
+                        spread_ratio: number(next()).filter(|r| *r > 0.0),
+                    });
+                }
             }
             "term" if facts.terms.len() < MAX_TERMS => {
                 let name = words(next());
@@ -231,7 +470,114 @@ mod tests {
         term\t(Intercept)\t29.3949344581365\t6.15630336511379\t4.77477029879816\t5.13367815303997e-05\t16.7843186779793\t42.0055502382936\tNA\tNA\tNA\t\n\
         term\twt\t-3.22795405462965\t0.796398311619574\t-4.05319047960462\t0.00036429613462881\t-4.85930204386486\t-1.59660606539444\t-0.524048928758645\t0.978457442989742\t3.21725\tWeight (1,000 lb)\n\
         term\thp\t-0.0322304032498208\t0.00892454338118451\t-3.61143443123059\t0.00117841456578498\t-0.0505115016491007\t-0.013949304850541\t-0.366654711518428\t68.5628684893219\t146.6875\t\n\
-        term\tdrat\t1.61504853615887\t1.22698265641299\t1.31627658118686\t0.198755387404911\t-0.898311500096409\t4.12840857241414\t0.143278505562619\t0.534678736071075\t3.5965625\t\n";
+        term\tdrat\t1.61504853615887\t1.22698265641299\t1.31627658118686\t0.198755387404911\t-0.898311500096409\t4.12840857241414\t0.143278505562619\t0.534678736071075\t3.5965625\t\n\
+        object\tfit\n\
+        call\tlm(formula = mpg ~ wt + hp + drat, data = cars)\n\
+        check\tspread\tfine\t1.59869410024249\t0.659685959976301\t3\tNA\tNA\t\n\
+        check\tnormal\tlook\t0.91717652739393\t0.017441982094882\tNA\tNA\tNA\t\n\
+        check\tform\tlook\t4.95544015668624\t0.0150215536902512\t2\t26\tNA\t\n\
+        vif\twt\t2.86944521411761\t1\n\
+        vif\thp\t1.76930767523933\t1\n\
+        vif\tdrat\t2.03383663985139\t1\n\
+        check\ttangle\tfine\t2.86944521411761\tNA\tNA\tNA\tNA\twt\n\
+        check\tpull\tlook\t0.349146804639623\tNA\t4\tNA\t0.125\tChrysler Imperial\n\
+        case\tChrysler Imperial\t0.349146804639623\n\
+        case\tMaserati Bora\t0.19999111991147\n\
+        case\tToyota Corolla\t0.155869909443778\n\
+        case\tLotus Europa\t0.153787555490393\n";
+
+    /// The mtcars model's numbers and checks, as R 4.4.3 sends them.
+    fn mtcars() -> LmFacts {
+        parse_lm(MTCARS).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_models_checks_read_back() {
+        let f = mtcars();
+        assert_eq!(f.object, "fit");
+        assert_eq!(f.call, "lm(formula = mpg ~ wt + hp + drat, data = cars)");
+        assert_eq!(f.checks.len(), 5);
+        let spread = f.check(CheckKind::Spread).cloned();
+        let spread = spread.unwrap_or_else(|| panic!("no spread check"));
+        assert_eq!(spread.status, CheckStatus::Fine);
+        assert_eq!(spread.df1, Some(3.0));
+        assert!(spread.p.is_some_and(|p| (p - 0.6597).abs() < 1e-4));
+        assert_eq!(
+            f.check(CheckKind::Form).map(|c| (c.status, c.df2)),
+            Some((CheckStatus::Look, Some(26.0)))
+        );
+        assert_eq!(
+            f.check(CheckKind::Tangle).map(|c| c.word.as_str()),
+            Some("wt")
+        );
+        assert_eq!(f.vifs.len(), 3);
+        let pull = f.check(CheckKind::Pull).cloned();
+        let pull = pull.unwrap_or_else(|| panic!("no pull check"));
+        assert_eq!((pull.df1, pull.cut), (Some(4.0), Some(0.125)));
+        let rows: Vec<&str> = f.cases.iter().map(|c| c.row.as_str()).collect();
+        assert_eq!(
+            rows,
+            [
+                "Chrysler Imperial",
+                "Maserati Bora",
+                "Toyota Corolla",
+                "Lotus Europa"
+            ]
+        );
+    }
+
+    #[test]
+    fn odd_checks_are_left_out() {
+        let base = "kind\tlm\nterm\tx\t1\t1\t1\t0.5\t0\t2\n";
+        let f = parse_lm(&format!(
+            "{base}check\tnope\tfine\t1\ncheck\tspread\tmaybe\t1\ncheck\tform\tlook\tNA\n\
+             check\tnormal\tlook\t0.9\t7\ncheck\tnormal\tfine\t0.9\t0.5\n\
+             vif\t\t2\t1\nvif\tx\tInf\t1\ncase\t\t0.3\ncase\ta\tabc\n\
+             call\t{}\n",
+            "x".repeat(MAX_CALL + 1)
+        ))
+        .unwrap_or_default();
+        // one normal check (the first), its p of 7 dropped
+        assert_eq!(f.checks.len(), 1);
+        assert_eq!(f.checks.first().map(|c| c.p), Some(None));
+        assert!(f.vifs.is_empty() && f.cases.is_empty());
+        assert!(f.call.is_empty(), "a call too long to trust");
+        let many: String = std::iter::once(base.to_string())
+            .chain((0..100).map(|i| format!("case\tr{i}\t0.5\n")))
+            .collect();
+        assert_eq!(parse_lm(&many).unwrap_or_default().cases.len(), MAX_CASES);
+    }
+
+    #[test]
+    fn the_pictures_numbers_read_back_and_odd_ones_are_left_out() {
+        let text = concat!(
+            "kind\tlm\n",
+            "term\tx\t1\t1\t1\t0.5\t0\t2\n",
+            "case\tChrysler Imperial\t0.35\t17\n",
+            "case\tOdd\t0.2\t1.5\n",
+            "pt\t1\t22.1\t-0.4\t0.01\n",
+            "pt\t2\t21.0\t0.3\tNA\n",
+            "pt\t0\t20\t0.1\t0.1\n",
+            "pt\t3\tNA\t0.1\t0.1\n",
+            "qq\t-1.2\t-1.5\n",
+            "qqline\t-0.19\t0.86\n",
+            "smooth\t9.8\t0.88\n",
+            "shape\t0.9\t0.08\t1.56\n",
+        );
+        let f = parse_lm(text).unwrap_or_default();
+        assert_eq!(f.cases.first().and_then(|c| c.index), Some(17));
+        assert_eq!(f.cases.get(1).map(|c| c.index), Some(None));
+        assert_eq!(f.points.len(), 2);
+        assert_eq!(f.points.get(1).map(|p| p.cooks), Some(None));
+        assert_eq!((f.qq.len(), f.smooth.len()), (1, 1));
+        assert_eq!(f.qq_line, Some((-0.19, 0.86)));
+        assert_eq!(f.shape.map(|s| s.spread_ratio), Some(Some(1.56)));
+        let mut many = String::from("kind\tlm\nterm\tx\t1\t1\t1\t0.5\t0\t2\n");
+        for i in 1..=MAX_POINTS + 5 {
+            many.push_str(&format!("pt\t{i}\t1\t1\t1\n"));
+        }
+        assert_eq!(parse_lm(&many).unwrap_or_default().points.len(), MAX_POINTS);
+    }
 
     #[test]
     fn a_linear_models_numbers_read_back() {

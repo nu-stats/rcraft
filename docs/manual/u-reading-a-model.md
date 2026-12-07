@@ -9,8 +9,8 @@ The links come with the summary of a model fitted by `lm()`, from **Statistics >
 ## The table
 
 - **The term**: the predictor's variable label when it has one (set with **Data > Variable label**), with R's name beside it; **(Intercept)** for the intercept.
-- **Estimate**, **Std. error** and **t** as R printed them, cut to the decimals chosen in [Preferences](u-preferences). R's significance stars follow the standard error: click them for the exact p.
-- **95% interval**: where the estimate is likely to be, as `confint()` gives it.
+- **Coefficient** (the estimate), **SE** (its standard error) and **t** as R printed them, cut to the decimals chosen in [Preferences](u-preferences). R's significance stars follow the standard error: click them for the exact p.
+- **95% CI**: the 95% confidence interval, where the estimate is likely to be, as `confint()` gives it.
 
 A term whose 95% interval reaches zero is drawn faded: a null finding at the 5% level. R², adjusted R², the residual standard error and the F test sit under the table as tiles.
 
@@ -36,7 +36,7 @@ An exact p is written as a plain decimal, for example "p-value: 0.00036", never 
 A slope is the change in the outcome that goes with one unit more of the predictor, on average, with the other predictors held fixed. The card also gives:
 
 - **Standardized β**: the slope when both are measured in standard deviations, so predictors in different units can be compared. It is given for numeric predictors of a model with an intercept and no weights.
-- **Std. error**: how far the estimate would move from sample to sample, and the 95% interval.
+- **SE**: the standard error, how far the estimate would move from sample to sample, and the 95% interval.
 - **t value**: how many standard errors the estimate is from zero.
 - **p-value**: how often an estimate this far from zero would turn up if there were no link. It is not the chance the finding is wrong, nor how big the effect is.
 
@@ -65,3 +65,37 @@ A high R² does not mean the model is right or causal; look at the residuals too
 ## The F test
 
 The F test asks whether all the slopes are zero together. A small p says the predictors together tell you something about the outcome, but not which one. It is almost always small with real predictors, so it is rarely the finding a paper reports. To test one model against a larger one, use **Objects > Model > Compare models**.
+
+## Model checks
+
+Under the fit measures a **Model checks** line sums up how the model stands up to five checks: how many are fine, how many are worth a look, and how many come from the design. Click it for the full checks. They are worked out by R from fixed rules on the model you fitted (base R only, nothing installed); nothing is sent anywhere. They come with a model fitted by `lm()` without weights, when RCraft can find the model: the object you gave `summary()`, or the `lm()` call, which is run again only when all its arguments are plain names, formulas or numbers.
+
+Each check is a chip with its test and what it found, in the same words for every check: fine, worth a look (with how many cases, for Cook's D), or comes from the design. Click a chip for its card. The card gives the test's full results: its statistic and degrees of freedom, the exact p ("p-value: 0.01744", or "p-value: < .00001" below that) and the rows used, or each term's VIF, or each case's Cook's distance. It reads the p in plain words: what the test assumes, how often a result this far out turns up by chance if that holds, and what a significant result (p below .05) means for this model. VIF and Cook's D are measures read against a cut, not tests, so they have no p.
+
+Each card also shows the test's picture, drawn from the model you fitted (nothing is run again), and says what is in it and what that means:
+
+- **Spread** and **Functional form**: the standardized residuals against the fitted values, with a line at 0. Look for a funnel (spread) or, for the form, the smooth curve drawn through the residuals: a U or an arch is a curve the straight line misses.
+- **Normal residuals**: the normal Q–Q plot, the sorted residuals against what a normal curve gives, with a dashed line through their quartiles. Points that climb above the line at the upper right are a long upper tail; points that bend away at both ends are heavy tails.
+- **Predictors not tangled**: a bar for each term's VIF, with the line at 5.
+- **Cases that pull the line**: a bar for each row's Cook's distance, with the line at 4/n and the cases over it named.
+
+The card ends with what to look for and what a failure does to the estimates and to the p-values.
+
+- **Spread**: Breusch–Pagan, in Koenker's studentized form. A small p says the residuals spread out more for some fitted values than others.
+- **Normal residuals**: Shapiro–Wilk (for 3 to 5,000 rows). A small p says the residuals stray from a normal curve.
+- **Functional form**: Ramsey's RESET, with the squares and cubes of the fitted values. A small p says a straight line may be the wrong shape.
+- **Predictors not tangled**: the variance inflation factor (VIF) of each term; for a term of several columns, such as a factor, the generalized VIF on the same scale. Over 5 is worth a look. When each term over 5 shares a variable with another (x beside its square, or x in an interaction), the tangle comes from the design.
+- **Cases that pull the line**: Cook's distance, with the cases over 4/n named, the largest first.
+
+A p below .05 is worth a look. The card reads the check for this model, and a check that is worth a look offers what **you could** do, each a command Results runs and shows with its R code:
+
+- **Robust HC3 errors**: the same coefficients with standard errors that do not assume a constant spread (MacKinnon and White's HC3, written out in base R).
+- **Bootstrap intervals**: 95% intervals from 2,000 resamples of the rows (seed 1), which do not assume normal residuals.
+- **Try a curve**: the model with a square of each numeric predictor added, and the F test of the curve.
+- **See how they correlate**: the correlations between the predictors.
+- **Refit without them**: the model again without the cases that pull the line, beside the model with them.
+- **Show them in Data**: a new data frame of those rows (named after the data, for example `mtcars_cases`), shown in Data.
+
+Under the chips, the **Assumptions** table has a row for each assumption: the check and its result, **why flagged** (a short phrase from this model's results, such as "a long upper tail" or "4 cases pull hard", or why not; click it for the card), what a failure does to the estimates and to the p-values, and a **Try** link to the usual remedy. Its last row, independent rows, comes from the design (how the rows were collected), so no test on the residuals settles it: its Try link opens **Objects > Model > Robust standard errors**, where you name the variable whose groups hold related rows. A mixed model is the other usual answer.
+
+A check is a prompt to look, not a verdict: with many rows a test flags departures too small to matter, and with few it can miss real ones. The cards draw up to 2,000 rows, evenly spread; **Objects > Model > Diagnostic plots** draws R's own plots of every row.
