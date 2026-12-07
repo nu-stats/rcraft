@@ -382,6 +382,47 @@ fn a_linear_models_checks_come_with_its_summary_and_their_steps_run() {
             "Toyota Corolla"
         ]
     );
+    // what the cards draw, from the same fit: every row, the normal Q-Q
+    // points and line, the smooth, and the residuals' shape (R 4.4.3)
+    assert_eq!((f.points.len(), f.qq.len()), (32, 32));
+    let chrysler = f.cases.iter().find(|c| c.row == "Chrysler Imperial");
+    assert_eq!(chrysler.and_then(|c| c.index), Some(17), "{:?}", f.cases);
+    assert!(
+        f.qq_line
+            .is_some_and(|(a, b)| (a + 0.185603).abs() < 1e-4 && (b - 0.860860).abs() < 1e-4),
+        "qqline's: {:?}",
+        f.qq_line
+    );
+    let shape = f.shape.clone().unwrap_or_else(|| panic!("no shape: {f:?}"));
+    assert!((shape.skew - 0.895872).abs() < 1e-4, "{shape:?}");
+    assert!(
+        shape
+            .spread_ratio
+            .is_some_and(|r| (r - 1.559145).abs() < 1e-4),
+        "{shape:?}"
+    );
+    assert!(
+        f.smooth
+            .first()
+            .is_some_and(|p| (p[1] - 0.876408).abs() < 1e-4),
+        "lowess's: {:?}",
+        f.smooth
+    );
+    use rcraft_engine::checks;
+    assert_eq!(checks::why(&f, CheckKind::Normal), "a long upper tail");
+    assert_eq!(
+        checks::why(&f, CheckKind::Form),
+        "a U-shaped curve the line misses"
+    );
+    assert_eq!(checks::why(&f, CheckKind::Pull), "4 cases pull hard");
+    assert_eq!(
+        checks::why(&f, CheckKind::Spread),
+        "not flagged: no clear funnel"
+    );
+    let qq = checks::card(&f, CheckKind::Normal, 2).and_then(|c| c.picture);
+    assert!(qq.is_some_and(|p| p.points.len() == 32 && p.line.is_some()));
+    let cooks = checks::card(&f, CheckKind::Pull, 2).and_then(|c| c.picture);
+    assert_eq!(cooks.map(|p| p.marked.len()), Some(4));
 
     // summary(lm(...)) typed: the call, all plain, is run again
     let f2 = facts(&mut e, "summary(lm(mpg ~ wt + hp + drat, mtcars))");

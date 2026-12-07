@@ -16,8 +16,8 @@ use rcraft_catalog::model_checks::{self, Fit};
 pub use rcraft_rproto::model::{Case, Check, CheckKind, CheckStatus, Vif};
 
 use crate::explain::{
-    in_model, manual, num, p_label, Card, Elsewhere, LmFacts, Note, Reading, Remedy, Step, Tone,
-    FOX,
+    in_model, manual, num, p_label, Card, Elsewhere, LmFacts, Note, Picture, PictureKind, Reading,
+    Remedy, Step, Tone, FOX,
 };
 
 /// UCLA OARC's chapter on regression diagnostics (checked 2026-12-07; listed
@@ -267,8 +267,12 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
     let p = || Reading {
         value: c.p.map_or_else(|| "NA".into(), p_label),
         caption: String::new(),
-        text: "How often a result this far out would turn up by chance if the assumption held."
-            .into(),
+        text: p_meaning(kind, c.p),
+    };
+    let rows = || Reading {
+        value: f.n.map_or_else(|| "NA".into(), |n| format!("{n:.0}")),
+        caption: "rows".into(),
+        text: "The rows the model used.".into(),
     };
     let df = |x: Option<f64>| x.map_or_else(|| "NA".into(), |d| format!("{d:.0}"));
     let look = c.status == CheckStatus::Look;
@@ -288,11 +292,6 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                     text: format!("nothing says the spread changes with the predictors ({}).", p_side(c.p)),
                 }
             });
-            notes.push(Note {
-                tone: Tone::Plain,
-                lead: "A test, not a picture:".into(),
-                text: "the residuals against the fitted values (Objects > Model > Diagnostic plots) show the funnel, if there is one.".into(),
-            });
             (
                 "Does the spread of the residuals stay the same across the fitted values? The usual standard errors assume it does.",
                 vec![
@@ -302,6 +301,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                         text: "Koenker's form of Breusch–Pagan: the rows times the R² of the squared residuals on the predictors.".into(),
                     },
                     p(),
+                    rows(),
                 ],
                 "Model checks",
                 vec![BREUSCH_PAGAN, KOENKER, MACKINNON_WHITE],
@@ -337,6 +337,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                         text: "Shapiro–Wilk's W: 1 for residuals exactly on a normal curve, lower the further they stray.".into(),
                     },
                     p(),
+                    rows(),
                 ],
                 "Model checks",
                 vec![SHAPIRO_WILK, EFRON_TIBSHIRANI],
@@ -365,6 +366,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                         text: "What the squares and cubes add, against the noise left over.".into(),
                     },
                     p(),
+                    rows(),
                 ],
                 "Model checks",
                 vec![RAMSEY, FOX],
@@ -457,7 +459,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                     ),
                 });
             }
-            readings.extend(f.cases.iter().take(6).map(|case| Reading {
+            readings.extend(f.cases.iter().map(|case| Reading {
                 value: num(case.cooks, places),
                 caption: "Cook's D".into(),
                 text: case.row.clone(),
@@ -470,6 +472,43 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
             )
         }
     };
+    if let Some(text) = seen(f, kind, places) {
+        notes.push(Note {
+            tone: Tone::Plain,
+            lead: "In the picture:".into(),
+            text,
+        });
+    }
+    if matches!(kind, CheckKind::Tangle | CheckKind::Pull) {
+        notes.push(Note {
+            tone: Tone::Plain,
+            lead: "No p-value:".into(),
+            text: format!(
+                "{} is a measure read against a cut ({}), not a test, so it has no p.",
+                test(kind),
+                if kind == CheckKind::Tangle {
+                    "5, or 10 for some"
+                } else {
+                    "4/n"
+                }
+            ),
+        });
+    }
+    let words = words(kind);
+    notes.push(Note {
+        tone: Tone::Plain,
+        lead: "What to look for:".into(),
+        text: lower(words.look_for),
+    });
+    notes.push(Note {
+        tone: Tone::Plain,
+        lead: "If it fails:".into(),
+        text: format!(
+            "the estimates: {}. The p-values: {}.",
+            lower(words.estimates),
+            lower(words.p_values)
+        ),
+    });
     Some(Card {
         title: name(kind).into(),
         context: format!("{} · {}", test(kind), in_model(f)),
@@ -482,7 +521,381 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         elsewhere: ELSEWHERE,
         sources,
         actions: if look { remedies(f, kind) } else { Vec::new() },
+        picture: picture(f, kind),
     })
+}
+
+/// What a test's p says, in plain words: what the test assumes, how often
+/// a result this far out turns up by chance then, and what a significant
+/// one means here.
+pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
+    let (holds, means, test_of) = match kind {
+        CheckKind::Spread => (
+            "the spread of the residuals stays the same across the predictors",
+            "the spread likely changes with the predictors (heteroscedasticity), so the usual standard errors and p-values may be off",
+            "Breusch–Pagan",
+        ),
+        CheckKind::Normal => (
+            "the residuals follow a normal curve",
+            "the residuals likely stray from a normal curve, so the p-values and intervals, which lean on it, may be off in a sample this size",
+            "Shapiro–Wilk",
+        ),
+        CheckKind::Form => (
+            "a straight line is the right shape",
+            "the line likely misses a curve or a term, so the slopes average over it and can mislead",
+            "RESET",
+        ),
+        CheckKind::Tangle | CheckKind::Pull => return String::new(),
+    };
+    let Some(p) = p else {
+        return format!("R gave no p for {test_of} here.");
+    };
+    let often = if p < 0.001 {
+        "less than once in 1,000 samples".to_string()
+    } else {
+        let pct = p * 100.0;
+        let pct = if pct < 10.0 {
+            format!("{pct:.1}")
+        } else {
+            format!("{pct:.0}")
+        };
+        format!("in about {pct}% of samples")
+    };
+    let verdict = if p < 0.05 {
+        format!("Here p is under .05, so the result is significant: {means}.")
+    } else {
+        format!("Here p is .05 or more, so the result is not significant: the test gives no reason to doubt that {holds}. That is not proof it holds; with few rows the test misses small departures.")
+    };
+    format!("{test_of} starts from the idea that {holds}. If it does, a result this far out turns up {often}. {verdict}")
+}
+
+/// "A curve in the residuals", from "A curve in the residuals".
+fn lower(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+}
+
+/// A check's words in the assumptions table and its card.
+struct Words {
+    assumption: &'static str,
+    look_for: &'static str,
+    estimates: &'static str,
+    p_values: &'static str,
+}
+
+fn words(kind: CheckKind) -> Words {
+    let (assumption, look_for, estimates, p_values) = match kind {
+        CheckKind::Form => (
+            "A straight line",
+            "A curve in the residuals against the fitted values",
+            "Slopes average over a curve, so they can mislead",
+            "Can mislead, as the curve sits in the errors",
+        ),
+        CheckKind::Spread => (
+            "Constant spread",
+            "A funnel in the residuals against the fitted values",
+            "Still unbiased, but less precise",
+            "Standard errors and p-values can be off",
+        ),
+        CheckKind::Normal => (
+            "Normal residuals",
+            "Points off the line in a normal Q–Q plot",
+            "Not biased",
+            "Can be off in small samples; fine in large ones",
+        ),
+        CheckKind::Tangle => (
+            "Predictors not tangled",
+            "A VIF over 5 (some use 10)",
+            "Unbiased, but they swing from sample to sample",
+            "Standard errors grow, so p-values rise",
+        ),
+        CheckKind::Pull => (
+            "No case pulls the line",
+            "A case far from the rest in its predictors and its outcome",
+            "One case can move a slope",
+            "Can move with it",
+        ),
+    };
+    Words {
+        assumption,
+        look_for,
+        estimates,
+        p_values,
+    }
+}
+
+/// How far the residuals' smooth curve bends: its ends' mean less its
+/// middle's, in standardized residuals (over 0 for a U, under for an arch).
+fn bend(f: &LmFacts) -> Option<f64> {
+    let k = f.smooth.len();
+    if k < 6 {
+        return None;
+    }
+    let mean = |ys: &[[f64; 2]]| ys.iter().map(|p| p[1]).sum::<f64>() / ys.len().max(1) as f64;
+    let edge = (k * 15 / 100).max(1);
+    let ends = (mean(f.smooth.get(..edge)?) + mean(f.smooth.get(k - edge..)?)) / 2.0;
+    let middle = mean(
+        f.smooth
+            .get(k * 35 / 100..(k * 65 / 100).max(k * 35 / 100 + 1))?,
+    );
+    Some(ends - middle)
+}
+
+/// A bend this size is a curve.
+const BEND: f64 = 0.25;
+/// A band this many times wider at one end is a funnel.
+const FUNNEL: f64 = 1.5;
+/// Skewness and excess kurtosis this far from 0 show in a Q–Q plot.
+const SKEW: f64 = 0.5;
+const KURTOSIS: f64 = 1.0;
+
+/// Why the check was flagged, or not, in a short phrase for the
+/// assumptions table: a link to its card.
+pub fn why(f: &LmFacts, kind: CheckKind) -> String {
+    let Some(c) = f.check(kind) else {
+        return String::new();
+    };
+    let look = c.status == CheckStatus::Look;
+    let ratio = f.shape.as_ref().and_then(|s| s.spread_ratio);
+    let skew = f.shape.as_ref().map_or(0.0, |s| s.skew);
+    let kurtosis = f.shape.as_ref().map_or(0.0, |s| s.kurtosis);
+    let phrase = match kind {
+        CheckKind::Spread => match (look, ratio) {
+            (true, Some(r)) if r >= FUNNEL => "the band fans out",
+            (true, Some(r)) if r <= 1.0 / FUNNEL => "the band narrows",
+            (true, _) => "the spread changes",
+            (false, Some(r)) if !(1.0 / FUNNEL..FUNNEL).contains(&r) => {
+                "not flagged: no clear funnel"
+            }
+            (false, _) => "not flagged: an even band",
+        },
+        CheckKind::Normal => match look {
+            true if skew > SKEW => "a long upper tail",
+            true if skew < -SKEW => "a long lower tail",
+            true if kurtosis > KURTOSIS => "heavy tails",
+            true => "points off the line",
+            false => "not flagged: points near the line",
+        },
+        CheckKind::Form => match (look, bend(f)) {
+            (true, Some(b)) if b > BEND => "a U-shaped curve the line misses",
+            (true, Some(b)) if b < -BEND => "an arch the line misses",
+            (true, _) => "a curve the line misses",
+            (false, _) => "not flagged: no clear curve",
+        },
+        CheckKind::Tangle => {
+            return match c.status {
+                CheckStatus::Look => format!("{} over 5", over_five(f).join(", ")),
+                CheckStatus::Design => "over 5 by design (a square or interaction)".into(),
+                CheckStatus::Fine => "not flagged: every VIF under 5".into(),
+            }
+        }
+        CheckKind::Pull => {
+            let over = c.df1.map_or(0, |k| k.clamp(0.0, 1e9) as usize);
+            return match over {
+                0 => "not flagged: no case over 4/n".into(),
+                1 => "1 case pulls hard".into(),
+                k => format!("{k} cases pull hard"),
+            };
+        }
+    };
+    phrase.into()
+}
+
+fn over_five(f: &LmFacts) -> Vec<&str> {
+    f.vifs
+        .iter()
+        .filter(|v| v.value > VIF_CUT)
+        .map(|v| v.term.as_str())
+        .collect()
+}
+
+/// What the check's picture shows, and what that means for the model.
+fn seen(f: &LmFacts, kind: CheckKind, places: usize) -> Option<String> {
+    let c = f.check(kind)?;
+    let look = c.status == CheckStatus::Look;
+    Some(match kind {
+        CheckKind::Spread => {
+            f.points.first()?;
+            let ratio = f.shape.as_ref().and_then(|s| s.spread_ratio);
+            let (wide, mut text) = match ratio {
+                Some(r) if r >= FUNNEL => (true, format!("the band of residuals widens toward the higher fitted values, a funnel: about {} times as wide in the top third as in the bottom third. The model is surer of some predictions than the usual standard errors allow.", num(r, 1))),
+                Some(r) if r <= 1.0 / FUNNEL => (true, format!("the band of residuals narrows toward the higher fitted values: about {} times as wide in the bottom third as in the top third. The model is surer of some predictions than the usual standard errors allow.", num(1.0 / r, 1))),
+                _ => (false, "an even band around 0 from left to right, with no funnel: the residuals spread about as far for low fitted values as for high ones.".to_string()),
+            };
+            if wide && !look {
+                text.push_str(&format!(" The test finds no clear change, so with {} a difference this size can come by chance.", the_rows(f)));
+            } else if !wide && look {
+                text.push_str(" The test still finds a change, which can come from a few rows far out at one edge.");
+            }
+            text
+        }
+        CheckKind::Normal => {
+            f.qq.first()?;
+            let shape = f.shape.as_ref()?;
+            let mut parts = Vec::new();
+            if shape.skew > SKEW {
+                parts.push(format!("the points climb above the line at the upper right: the largest residuals are bigger than a normal curve gives, a long upper tail (skewness {})", num(shape.skew, places)));
+            } else if shape.skew < -SKEW {
+                parts.push(format!("the points drop below the line at the lower left: the most negative residuals are further out than a normal curve gives, a long lower tail (skewness {})", num(shape.skew, places)));
+            }
+            if shape.kurtosis > KURTOSIS {
+                parts.push(format!("the points bend away from the line at both ends: heavier tails than a normal curve (excess kurtosis {})", num(shape.kurtosis, places)));
+            } else if shape.kurtosis < -KURTOSIS {
+                parts.push(format!("the points flatten at both ends: lighter tails than a normal curve (excess kurtosis {})", num(shape.kurtosis, places)));
+            }
+            if parts.is_empty() {
+                if look {
+                    "the points stray from the line only a little, but the test picks it up."
+                        .to_string()
+                } else {
+                    "the points follow the line closely, with small wiggles at the ends: about what a normal curve gives.".to_string()
+                }
+            } else {
+                let mut text = parts.join("; and ");
+                text.push_str(if look {
+                    ". The slopes are not biased by it; their p-values and intervals lean on the normal curve, more so with few rows."
+                } else {
+                    ". The test does not find it clear, so it may be chance."
+                });
+                text
+            }
+        }
+        CheckKind::Form => {
+            let b = bend(f)?;
+            let mut text = if b > BEND {
+                "the smooth curve through the residuals dips below 0 in the middle and rises above it at both ends, a U shape: the outcome bends in a way the straight line misses, so the line runs too high in the middle and too low at both ends.".to_string()
+            } else if b < -BEND {
+                "the smooth curve through the residuals rises above 0 in the middle and dips below it at both ends, an arch: the outcome bends in a way the straight line misses, so the line runs too low in the middle and too high at both ends.".to_string()
+            } else {
+                "the smooth curve through the residuals stays near 0 from left to right: no clear curve the line misses.".to_string()
+            };
+            if b.abs() > BEND && !look {
+                text.push_str(" The test does not find it clear, so it may be chance.");
+            } else if b.abs() <= BEND && look {
+                text.push_str(" The test still finds a curve: a predictor or a term may be missing, or the bend sits in one predictor only.");
+            }
+            text
+        }
+        CheckKind::Tangle => {
+            let top = f.vifs.iter().max_by(|a, b| a.value.total_cmp(&b.value))?;
+            let over = over_five(f);
+            let tail = match c.status {
+                CheckStatus::Fine => "Every bar is under the line at 5: the predictors overlap too little to blur their slopes.".to_string(),
+                CheckStatus::Look => format!("{} {} over the line at 5: {} moves so closely with the others that its slope is hard to tell apart from theirs.", and_list(&over), if over.len() == 1 { "stands" } else { "stand" }, if over.len() == 1 { "it" } else { "each" }),
+                CheckStatus::Design => format!("{} {} over the line at 5, but each shares a variable with another term, so the overlap is built in.", and_list(&over), if over.len() == 1 { "stands" } else { "stand" }),
+            };
+            format!(
+                "the tallest bar is {}, at {}: its standard error is {} times what it would be if the other predictors were unrelated to it. {tail}",
+                top.term,
+                num(top.value, places),
+                num(top.value.max(0.0).sqrt(), places)
+            )
+        }
+        CheckKind::Pull => {
+            f.points.first()?;
+            let cut = c
+                .cut
+                .map_or_else(String::new, |cut| format!(" ({})", num(cut, places.max(3))));
+            if f.cases.is_empty() {
+                format!("every bar stays under the 4/n line{cut}: no case moves the fitted line much on its own.")
+            } else {
+                let named: Vec<String> = f
+                    .cases
+                    .iter()
+                    .map(|case| format!("{} ({})", case.row, num(case.cooks, places)))
+                    .collect();
+                let named: Vec<&str> = named.iter().map(String::as_str).collect();
+                let top = f.cases.first().map_or("", |case| case.row.as_str());
+                let over_one = f.cases.iter().filter(|case| case.cooks > 1.0).count();
+                let one = if over_one == 0 {
+                    "None is over 1, the mark of a case that changes the fit on its own."
+                        .to_string()
+                } else {
+                    format!(
+                        "{} over 1: on its own it changes the fit.",
+                        cases_count(over_one)
+                    )
+                };
+                format!(
+                    "{} {} over the 4/n line{cut}: {}. Leaving out {top} moves the fitted values most. A large Cook's D comes from a case unusual in its predictors, far from the line, or both, so it tugs the slopes toward itself. {one} Refit without them to see how much the findings move.",
+                    capital(&cases_count(f.cases.len())),
+                    if f.cases.len() == 1 { "rises" } else { "rise" },
+                    and_list(&named),
+                )
+            }
+        }
+    })
+}
+
+/// The picture for a check: the residuals against the fitted values, the
+/// normal Q–Q plot, the VIFs or each row's Cook's distance.
+fn picture(f: &LmFacts, kind: CheckKind) -> Option<Picture> {
+    let resid = || -> Vec<[f64; 2]> { f.points.iter().map(|p| [p.fitted, p.resid]).collect() };
+    let picture = match kind {
+        CheckKind::Spread | CheckKind::Form => Picture {
+            points: resid(),
+            level: Some((0.0, "0".into())),
+            curve: if kind == CheckKind::Form {
+                f.smooth.clone()
+            } else {
+                Vec::new()
+            },
+            x_label: "Fitted values".into(),
+            y_label: "Standardized residuals".into(),
+            ..Picture::default()
+        },
+        CheckKind::Normal => Picture {
+            points: f.qq.clone(),
+            line: f.qq_line,
+            x_label: "Normal quantiles".into(),
+            y_label: "Standardized residuals, sorted".into(),
+            ..Picture::default()
+        },
+        CheckKind::Tangle => Picture {
+            kind: PictureKind::Bars,
+            points: f
+                .vifs
+                .iter()
+                .enumerate()
+                .map(|(i, v)| [i as f64 + 1.0, v.value])
+                .collect(),
+            marked: f
+                .vifs
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| v.value > VIF_CUT)
+                .map(|(i, v)| ([i as f64 + 1.0, v.value], v.term.clone()))
+                .collect(),
+            level: Some((VIF_CUT, "5".into())),
+            names: f.vifs.iter().map(|v| v.term.clone()).collect(),
+            x_label: String::new(),
+            y_label: "VIF".into(),
+            ..Picture::default()
+        },
+        CheckKind::Pull => {
+            let cut = f.check(kind).and_then(|c| c.cut);
+            Picture {
+                kind: PictureKind::Bars,
+                points: f
+                    .points
+                    .iter()
+                    .filter_map(|p| Some([p.row as f64, p.cooks?]))
+                    .collect(),
+                marked: f
+                    .cases
+                    .iter()
+                    .filter_map(|c| Some(([c.index? as f64, c.cooks], c.row.clone())))
+                    .collect(),
+                level: cut.map(|cut| (cut, "4/n".into())),
+                x_label: "Row".into(),
+                y_label: "Cook's D".into(),
+                ..Picture::default()
+            }
+        }
+    };
+    (!picture.points.is_empty()).then_some(picture)
 }
 
 fn capital(text: &str) -> String {
@@ -500,9 +913,10 @@ pub struct Assumption {
     /// independence, which no test on the residuals settles.
     pub kind: Option<CheckKind>,
     pub status: CheckStatus,
-    /// The check and its result: "RESET, p-value: 0.01502".
+    /// The check and its result: "RESET · worth a look".
     pub result: String,
-    pub look_for: &'static str,
+    /// Why it was flagged, or not: "a long upper tail".
+    pub why: String,
     pub estimates: &'static str,
     pub p_values: &'static str,
     /// The usual remedy.
@@ -516,51 +930,22 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
     for kind in CheckKind::ALL {
         let Some(c) = f.check(kind) else { continue };
         let result = format!("{} · {}", test(kind), verdict(c));
-        let (name, look_for, estimates, p_values, try_it) = match kind {
-            CheckKind::Form => (
-                "A straight line",
-                "A curve in the residuals against the fitted values",
-                "Slopes average over a curve, so they can mislead",
-                "Can mislead, as the curve sits in the errors",
-                squares(f),
-            ),
-            CheckKind::Spread => (
-                "Constant spread",
-                "A funnel in the residuals against the fitted values",
-                "Still unbiased, but less precise",
-                "Standard errors and p-values can be off",
-                hc3(f),
-            ),
-            CheckKind::Normal => (
-                "Normal residuals",
-                "Points off the line in a normal Q–Q plot",
-                "Not biased",
-                "Can be off in small samples; fine in large ones",
-                boot(f),
-            ),
-            CheckKind::Tangle => (
-                "Predictors not tangled",
-                "A VIF over 5 (some use 10)",
-                "Unbiased, but they swing from sample to sample",
-                "Standard errors grow, so p-values rise",
-                correlations(f),
-            ),
-            CheckKind::Pull => (
-                "No case pulls the line",
-                "A case far from the rest in its predictors and its outcome",
-                "One case can move a slope",
-                "Can move with it",
-                refit(f),
-            ),
+        let w = words(kind);
+        let try_it = match kind {
+            CheckKind::Form => squares(f),
+            CheckKind::Spread => hc3(f),
+            CheckKind::Normal => boot(f),
+            CheckKind::Tangle => correlations(f),
+            CheckKind::Pull => refit(f),
         };
         rows.push(Assumption {
-            name,
+            name: w.assumption,
             kind: Some(kind),
             status: c.status,
             result,
-            look_for,
-            estimates,
-            p_values,
+            why: why(f, kind),
+            estimates: w.estimates,
+            p_values: w.p_values,
             try_it,
         });
     }
@@ -570,7 +955,7 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             kind: None,
             status: CheckStatus::Design,
             result: "Comes from the design: how the rows were collected".into(),
-            look_for: "Rows from the same person, place or time",
+            why: "Not tested: rows from the same person, place or time".into(),
             estimates: "Usually unbiased",
             p_values: "Too small when rows are related",
             try_it: clustered(f),
@@ -760,6 +1145,81 @@ mod tests {
             Some(Step::RobustDialog("fit".into()))
         );
         assert!(assumptions(&LmFacts::default()).is_empty());
+    }
+
+    #[test]
+    fn a_tests_p_is_read_out_and_what_significant_means() {
+        let f = mtcars();
+        let normal = card_of(&f, CheckKind::Normal);
+        let p = normal
+            .readings
+            .get(1)
+            .map(|r| r.text.clone())
+            .unwrap_or_default();
+        assert!(p.contains("about 1.7% of samples"), "{p}");
+        assert!(
+            p.contains("so the result is significant: the residuals likely stray"),
+            "{p}"
+        );
+        let spread = card_of(&f, CheckKind::Spread);
+        let p = spread
+            .readings
+            .get(1)
+            .map(|r| r.text.clone())
+            .unwrap_or_default();
+        assert!(
+            p.contains("about 66% of samples") && p.contains("not significant"),
+            "{p}"
+        );
+        assert!(p_meaning(CheckKind::Form, Some(1e-6)).contains("less than once in 1,000"));
+        // VIF and Cook's D have no p, and say so
+        let pull = card_of(&f, CheckKind::Pull);
+        assert!(pull.notes.iter().any(|n| n.lead == "No p-value:"));
+        // every card says what to look for and what a failure does
+        for kind in CheckKind::ALL {
+            let leads: Vec<String> = card_of(&f, kind)
+                .notes
+                .into_iter()
+                .map(|n| n.lead)
+                .collect();
+            assert!(leads.iter().any(|l| l == "What to look for:"), "{kind:?}");
+            assert!(leads.iter().any(|l| l == "If it fails:"), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn why_a_check_was_flagged_follows_its_picture() {
+        let mut f = mtcars();
+        // without the pictures' numbers: the plain phrase, and no picture
+        assert_eq!(why(&f, CheckKind::Normal), "points off the line");
+        assert_eq!(why(&f, CheckKind::Pull), "4 cases pull hard");
+        assert_eq!(why(&f, CheckKind::Tangle), "not flagged: every VIF under 5");
+        assert!(card_of(&f, CheckKind::Normal).picture.is_none());
+        f.shape = Some(rcraft_rproto::model::Shape {
+            skew: -0.9,
+            kurtosis: 0.0,
+            spread_ratio: Some(1.0),
+        });
+        f.qq = vec![[-1.0, -1.4], [0.0, 0.0], [1.0, 0.9]];
+        f.smooth = (0..10)
+            .map(|i| [f64::from(i), -((f64::from(i) - 4.5).powi(2)) / 10.0 + 1.0])
+            .collect();
+        assert_eq!(why(&f, CheckKind::Normal), "a long lower tail");
+        assert_eq!(why(&f, CheckKind::Form), "an arch the line misses");
+        assert_eq!(why(&f, CheckKind::Spread), "not flagged: an even band");
+        let normal = card_of(&f, CheckKind::Normal);
+        assert_eq!(normal.picture.map(|p| p.points.len()), Some(3));
+        let seen: String = normal
+            .notes
+            .iter()
+            .filter(|n| n.lead == "In the picture:")
+            .map(|n| n.text.clone())
+            .collect();
+        assert!(seen.contains("a long lower tail"), "{seen}");
+        let tangle = card_of(&f, CheckKind::Tangle);
+        let bars = tangle.picture.unwrap_or_else(|| panic!("no VIF bars"));
+        assert_eq!(bars.names, ["wt", "hp", "drat"]);
+        assert!(bars.marked.is_empty());
     }
 
     #[test]

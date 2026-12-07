@@ -42,6 +42,11 @@ const MAX_WORDS: usize = 200;
 const MAX_CALL: usize = 1000;
 /// Most cases that pull the line read.
 pub const MAX_CASES: usize = 20;
+/// Most rows, normal Q–Q points and smooth points read for the checks'
+/// pictures.
+pub const MAX_POINTS: usize = 2000;
+pub const MAX_QQ: usize = 500;
+pub const MAX_SMOOTH: usize = 100;
 
 /// What a linear model's summary says, as numbers.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,6 +96,39 @@ pub struct LmFacts {
     pub vifs: Vec<Vif>,
     /// The cases that pull the line, the largest Cook's distance first.
     pub cases: Vec<Case>,
+    /// What the checks' pictures draw: rows (2000 at most, evenly spread),
+    /// the normal Q–Q points (theoretical, sample), the Q–Q line's intercept
+    /// and slope, and a lowess smooth of the standardized residuals on the
+    /// fitted values.
+    pub points: Vec<Point>,
+    pub qq: Vec<[f64; 2]>,
+    pub qq_line: Option<(f64, f64)>,
+    pub smooth: Vec<[f64; 2]>,
+    /// The residuals' shape.
+    pub shape: Option<Shape>,
+}
+
+/// One row as the checks' pictures draw it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Point {
+    /// Its row number among the rows the model used, from 1.
+    pub row: usize,
+    pub fitted: f64,
+    /// The standardized residual.
+    pub resid: f64,
+    pub cooks: Option<f64>,
+}
+
+/// The residuals' shape, for the words under the pictures.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    /// Skewness: over 0 for a long upper tail.
+    pub skew: f64,
+    /// Excess kurtosis: over 0 for heavier tails than a normal curve.
+    pub kurtosis: f64,
+    /// The spread of the residuals in the top third of the fitted values
+    /// over that in the bottom third.
+    pub spread_ratio: Option<f64>,
 }
 
 /// What a model check looks at.
@@ -171,6 +209,8 @@ pub struct Vif {
 pub struct Case {
     pub row: String,
     pub cooks: f64,
+    /// Its row number among the rows the model used, from 1.
+    pub index: Option<usize>,
 }
 
 // R's numbers are never NaN here (NA reads as `None`), so equality is
@@ -229,6 +269,13 @@ impl LmFacts {
 
 fn number(field: Option<&str>) -> Option<f64> {
     field?.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// A row number from 1, as R sent it.
+fn row_number(field: Option<&str>) -> Option<usize> {
+    number(field)
+        .filter(|r| *r >= 1.0 && *r <= 1e12 && r.fract() == 0.0)
+        .map(|r| r as usize)
 }
 
 fn words(field: Option<&str>) -> String {
@@ -326,8 +373,46 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             }
             "case" if facts.cases.len() < MAX_CASES => {
                 let row = words(next());
-                if let (false, Some(cooks)) = (row.is_empty(), number(next())) {
-                    facts.cases.push(Case { row, cooks });
+                let cooks = number(next());
+                let index = row_number(next());
+                if let (false, Some(cooks)) = (row.is_empty(), cooks) {
+                    facts.cases.push(Case { row, cooks, index });
+                }
+            }
+            "pt" if facts.points.len() < MAX_POINTS => {
+                let row = row_number(next());
+                let (fitted, resid, cooks) = (number(next()), number(next()), number(next()));
+                if let (Some(row), Some(fitted), Some(resid)) = (row, fitted, resid) {
+                    facts.points.push(Point {
+                        row,
+                        fitted,
+                        resid,
+                        cooks,
+                    });
+                }
+            }
+            "qq" if facts.qq.len() < MAX_QQ => {
+                if let (Some(x), Some(y)) = (number(next()), number(next())) {
+                    facts.qq.push([x, y]);
+                }
+            }
+            "qqline" => {
+                if let (Some(a), Some(b)) = (number(next()), number(next())) {
+                    facts.qq_line = Some((a, b));
+                }
+            }
+            "smooth" if facts.smooth.len() < MAX_SMOOTH => {
+                if let (Some(x), Some(y)) = (number(next()), number(next())) {
+                    facts.smooth.push([x, y]);
+                }
+            }
+            "shape" => {
+                if let (Some(skew), Some(kurtosis)) = (number(next()), number(next())) {
+                    facts.shape = Some(Shape {
+                        skew,
+                        kurtosis,
+                        spread_ratio: number(next()).filter(|r| *r > 0.0),
+                    });
                 }
             }
             "term" if facts.terms.len() < MAX_TERMS => {
@@ -461,6 +546,37 @@ mod tests {
             .chain((0..100).map(|i| format!("case\tr{i}\t0.5\n")))
             .collect();
         assert_eq!(parse_lm(&many).unwrap_or_default().cases.len(), MAX_CASES);
+    }
+
+    #[test]
+    fn the_pictures_numbers_read_back_and_odd_ones_are_left_out() {
+        let text = concat!(
+            "kind\tlm\n",
+            "term\tx\t1\t1\t1\t0.5\t0\t2\n",
+            "case\tChrysler Imperial\t0.35\t17\n",
+            "case\tOdd\t0.2\t1.5\n",
+            "pt\t1\t22.1\t-0.4\t0.01\n",
+            "pt\t2\t21.0\t0.3\tNA\n",
+            "pt\t0\t20\t0.1\t0.1\n",
+            "pt\t3\tNA\t0.1\t0.1\n",
+            "qq\t-1.2\t-1.5\n",
+            "qqline\t-0.19\t0.86\n",
+            "smooth\t9.8\t0.88\n",
+            "shape\t0.9\t0.08\t1.56\n",
+        );
+        let f = parse_lm(text).unwrap_or_default();
+        assert_eq!(f.cases.first().and_then(|c| c.index), Some(17));
+        assert_eq!(f.cases.get(1).map(|c| c.index), Some(None));
+        assert_eq!(f.points.len(), 2);
+        assert_eq!(f.points.get(1).map(|p| p.cooks), Some(None));
+        assert_eq!((f.qq.len(), f.smooth.len()), (1, 1));
+        assert_eq!(f.qq_line, Some((-0.19, 0.86)));
+        assert_eq!(f.shape.map(|s| s.spread_ratio), Some(Some(1.56)));
+        let mut many = String::from("kind\tlm\nterm\tx\t1\t1\t1\t0.5\t0\t2\n");
+        for i in 1..=MAX_POINTS + 5 {
+            many.push_str(&format!("pt\t{i}\t1\t1\t1\n"));
+        }
+        assert_eq!(parse_lm(&many).unwrap_or_default().points.len(), MAX_POINTS);
     }
 
     #[test]

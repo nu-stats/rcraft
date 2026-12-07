@@ -477,7 +477,52 @@ local({
       big <- big[order(cd[big], decreasing = TRUE)]
       top <- which.max(ifelse(ok, cd, -Inf))
       out <- c(out, check("pull", length(big) > 0L, cd[[top]], NA, length(big), NA, cut, rows[[top]]))
-      for (i in utils::head(big, 20L)) out <- c(out, line("case", word(rows[[i]]), num(cd[[i]])))
+      for (i in utils::head(big, 20L)) {
+        out <- c(out, line("case", word(rows[[i]]), num(cd[[i]]), num(i)))
+      }
+    }
+    # what the cards draw: each row's fitted value, standardized residual and
+    # Cook's distance (2000 rows at most, evenly spread), the normal Q-Q
+    # points (500 at most) and the line through their quartiles, a lowess
+    # smooth of the residuals on the fitted values, and the residuals' shape:
+    # skewness, excess kurtosis, and the spread of the top third of fitted
+    # values over the bottom third's
+    rs <- tryCatch(as.numeric(stats::rstandard(m)), error = function(err) rep(NA_real_, n))
+    at <- which(is.finite(rs) & is.finite(fit))
+    if (length(at) >= 3L && length(rs) == n) {
+      short <- function(x) if (is.finite(x)) sprintf("%.6g", x) else "NA"
+      thin <- function(k, most) unique(round(seq(1, k, length.out = min(k, most))))
+      drawn <- at[thin(length(at), 2000L)]
+      out <- c(out, vapply(drawn, function(i) {
+        line("pt", num(i), short(fit[[i]]), short(rs[[i]]), short(cd[[i]]))
+      }, ""))
+      s <- sort(rs[at])
+      th <- stats::qnorm(stats::ppoints(length(s)))
+      out <- c(out, vapply(thin(length(s), 500L), function(j) {
+        line("qq", short(th[[j]]), short(s[[j]]))
+      }, ""))
+      yq <- stats::quantile(s, c(0.25, 0.75), names = FALSE)
+      xq <- stats::qnorm(c(0.25, 0.75))
+      if (diff(yq) > 0) {
+        slope <- diff(yq) / diff(xq)
+        out <- c(out, line("qqline", num(yq[[1L]] - slope * xq[[1L]]), num(slope)))
+      }
+      sm <- tryCatch(stats::lowess(fit[drawn], rs[drawn]), error = function(err) NULL)
+      if (!is.null(sm)) {
+        out <- c(out, vapply(thin(length(sm$x), 60L), function(j) {
+          line("smooth", short(sm$x[[j]]), short(sm$y[[j]]))
+        }, ""))
+      }
+      ez <- e - mean(e)
+      sz <- sqrt(mean(ez^2))
+      by_fit <- at[order(fit[at])]
+      third <- max(2L, length(by_fit) %/% 3L)
+      low <- stats::sd(rs[utils::head(by_fit, third)])
+      high <- stats::sd(rs[utils::tail(by_fit, third)])
+      if (sz > 0) {
+        out <- c(out, line("shape", num(mean((ez / sz)^3)), num(mean((ez / sz)^4) - 3),
+                           num(if (is.finite(low) && low > 0) high / low else NA)))
+      }
     }
     out
   }

@@ -123,6 +123,41 @@ pub struct Card {
     pub sources: Vec<&'static str>,
     /// "You could" steps, run from the card (P8.7.2).
     pub actions: Vec<Remedy>,
+    /// A check's picture, drawn over the notes (P8.7.2).
+    pub picture: Option<Picture>,
+}
+
+/// What a check's picture draws (P8.7.2): points or bars, and the lines a
+/// reader judges them by. The numbers are R's, sent with the summary.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picture {
+    pub kind: PictureKind,
+    /// Each point's x and y, or each bar's place and height.
+    pub points: Vec<[f64; 2]>,
+    /// Points or bars drawn in the accent color, with their names.
+    pub marked: Vec<([f64; 2], String)>,
+    /// A dashed line, its intercept and slope (the Q–Q line).
+    pub line: Option<(f64, f64)>,
+    /// A level line and its label ("0", "4/n = 0.125", "VIF 5").
+    pub level: Option<(f64, String)>,
+    /// A smooth curve through the points.
+    pub curve: Vec<[f64; 2]>,
+    /// The bars' names, under them.
+    pub names: Vec<String>,
+    pub x_label: String,
+    pub y_label: String,
+}
+
+// R's numbers are finite here (NA and Inf are left out), so equality is
+// reflexive, as `Eq` asks.
+impl Eq for Picture {}
+
+/// How a picture draws its numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureKind {
+    #[default]
+    Points,
+    Bars,
 }
 
 /// A step a card or the assumptions table offers (P8.7.2).
@@ -642,6 +677,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             vec![GELMAN_HILL, ASA]
         },
         actions: Vec::new(),
+        picture: None,
     }
 }
 
@@ -723,6 +759,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         elsewhere: ELSEWHERE,
         sources: vec![AIKEN_WEST, GELMAN_HILL],
         actions: Vec::new(),
+        picture: None,
     }
 }
 
@@ -794,6 +831,7 @@ fn stars_card(f: &LmFacts, t: &TermFacts) -> Card {
         elsewhere: ELSEWHERE,
         sources: vec![ASA, APA],
         actions: Vec::new(),
+        picture: None,
     }
 }
 
@@ -1072,6 +1110,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         elsewhere: ELSEWHERE,
         sources,
         actions: Vec::new(),
+        picture: None,
     })
 }
 

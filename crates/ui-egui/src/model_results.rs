@@ -18,7 +18,9 @@
 
 use eframe::egui::{self, RichText};
 use rcraft_engine::checks::{self, Check, CheckStatus};
-use rcraft_engine::explain::{self, Card, LmFacts, Measure, Note, Step, TermFacts, Tone, Topic};
+use rcraft_engine::explain::{
+    self, Card, LmFacts, Measure, Note, Picture, PictureKind, Step, TermFacts, Tone, Topic,
+};
 use rcraft_engine::ResultTable;
 
 use crate::look::{self, Palette};
@@ -223,7 +225,7 @@ fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check) -> egui::Response {
 }
 
 /// The assumptions table (P8.7k): for each assumption its check and result,
-/// what to look for, what a failure does to the estimates and to the
+/// why it was flagged (a link to its card), what a failure does to the estimates and to the
 /// p-values, and a Try link to the usual remedy.
 fn assumptions_table(
     ui: &mut egui::Ui,
@@ -260,7 +262,7 @@ fn assumptions_table(
                     for (head, width) in [
                         "Assumption",
                         "Check and result",
-                        "What to look for",
+                        "Why flagged",
                         "If it fails: the estimates",
                         "If it fails: the p-values",
                         "Try",
@@ -297,36 +299,37 @@ fn assumptions_table(
                                 }
                             }
                         });
-                        // the result, with its stars, opens the card and its exact p
+                        cell(ui, WIDTHS[1], RichText::new(&row.result).color(pal.text));
+                        // why it was flagged, a link to the card with the
+                        // test's numbers, its picture and what they show
                         ui.vertical(|ui| {
-                            ui.set_width(WIDTHS[1]);
+                            ui.set_width(WIDTHS[2]);
                             match row.kind {
                                 Some(kind) => {
                                     let r = ui
                                         .add(
                                             egui::Label::new(
-                                                RichText::new(&row.result).color(pal.link),
+                                                RichText::new(&row.why).color(pal.link),
                                             )
                                             .wrap()
                                             .sense(egui::Sense::click()),
                                         )
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text("The exact p and what it means here");
+                                        .on_hover_text(
+                                            "The test's results, its picture and what they show",
+                                        );
                                     if r.clicked() {
                                         *clicked = Some((Topic::Check(kind), r.rect));
                                     }
                                 }
                                 None => {
                                     ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&row.result).color(pal.text),
-                                        )
-                                        .wrap(),
+                                        egui::Label::new(RichText::new(&row.why).color(pal.text))
+                                            .wrap(),
                                     );
                                 }
                             }
                         });
-                        cell(ui, WIDTHS[2], RichText::new(row.look_for).color(pal.text));
                         cell(ui, WIDTHS[3], RichText::new(row.estimates).color(pal.text));
                         cell(ui, WIDTHS[4], RichText::new(row.p_values).color(pal.text));
                         ui.vertical(|ui| {
@@ -801,20 +804,35 @@ pub fn card_window(ctx: &egui::Context, pal: &Palette) -> Option<&'static str> {
                 .show(ui, |ui| {
                     ui.set_width(inner_width);
                     title_line(ui, pal, &open.card);
-                    card_body(ui, pal, &open.card, &mut manual, &mut shut);
+                    // a tall card (a check's, with its picture) scrolls
+                    // inside the window; the area's room is last frame's
+                    // size, so the scroll area may grow past it to the
+                    // screen's
+                    let tallest = (screen.height() - 110.0).max(200.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("explain-card-body")
+                        .max_height(tallest)
+                        .min_scrolled_height(tallest)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            card_body(ui, pal, &open.card, &mut manual, &mut shut);
+                        });
                 });
         });
-    // a ring round what was clicked, which stays in view
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("rcraft-explain-ring"),
-    ))
-    .rect_stroke(
-        open.anchor.expand(4.0),
-        egui::Rounding::same(7.0),
-        egui::Stroke::new(1.5_f32, pal.accent),
-    );
     let card_rect = shown.response.rect;
+    // a ring round what was clicked, which stays in view, unless a tall card
+    // covers it
+    if !card_rect.intersects(open.anchor.expand(4.0)) {
+        ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("rcraft-explain-ring"),
+        ))
+        .rect_stroke(
+            open.anchor.expand(4.0),
+            egui::Rounding::same(7.0),
+            egui::Stroke::new(1.5_f32, pal.accent),
+        );
+    }
     let (pressed, at_pointer, scrolled) = ctx.input(|i| {
         (
             i.pointer.any_pressed(),
@@ -879,6 +897,260 @@ fn note(ui: &mut egui::Ui, pal: &Palette, n: &Note) {
         );
         ui.add(egui::Label::new(job).wrap());
     });
+}
+
+/// A number on a picture's axis, with as many decimals as its range needs.
+fn tick(value: f64, span: f64) -> String {
+    let places = if span >= 50.0 {
+        0
+    } else if span >= 5.0 {
+        1
+    } else if span >= 0.5 {
+        2
+    } else {
+        3
+    };
+    let text = format!("{value:.places$}");
+    if text
+        .trim_start_matches('-')
+        .chars()
+        .all(|c| c == '0' || c == '.')
+    {
+        format!("{:.places$}", 0.0)
+    } else {
+        text.replace('-', "−")
+    }
+}
+
+/// A check's picture (P8.7.2): its points or bars on a field, with its
+/// level line, its dashed Q–Q line, its smooth curve, and the marked points
+/// named. Drawn here from R's numbers; nothing is run again.
+fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
+    let width = ui.available_width().min(520.0);
+    let (outer, _) = ui.allocate_exact_size(egui::vec2(width, 240.0), egui::Sense::hover());
+    let painter = ui.painter_at(outer);
+    painter.rect_filled(outer, egui::Rounding::same(8.0), pal.field);
+    let small = egui::FontId::proportional(11.0);
+    let ink = pal.dim;
+    let bars = pic.kind == PictureKind::Bars;
+    let plot = egui::Rect::from_min_max(
+        egui::pos2(outer.left() + 48.0, outer.top() + 24.0),
+        egui::pos2(outer.right() - 14.0, outer.bottom() - 34.0),
+    );
+    // the ranges: every point, line and label, a little padded
+    let xs = pic
+        .points
+        .iter()
+        .chain(&pic.curve)
+        .map(|p| p[0])
+        .filter(|x| x.is_finite());
+    let (mut x0, mut x1) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+        (a.min(x), b.max(x))
+    });
+    let ys = pic
+        .points
+        .iter()
+        .chain(&pic.curve)
+        .map(|p| p[1])
+        .chain(pic.level.as_ref().map(|l| l.0))
+        .filter(|y| y.is_finite());
+    let (mut y0, mut y1) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), y| {
+        (a.min(y), b.max(y))
+    });
+    if !(x0.is_finite() && x1.is_finite() && y0.is_finite() && y1.is_finite()) {
+        return;
+    }
+    if bars {
+        x0 -= 0.6;
+        x1 += 0.6;
+        y0 = 0.0;
+        // room over the tallest bar for the marked bars' names
+        y1 += (y1 - y0).max(1e-9) * if pic.marked.is_empty() { 0.08 } else { 0.35 };
+    } else {
+        let pad = (x1 - x0).max(1e-9) * 0.05;
+        x0 -= pad;
+        x1 += pad;
+        let pad = (y1 - y0).max(1e-9) * 0.08;
+        y0 -= pad;
+        y1 += pad;
+    }
+    if x1 - x0 <= 0.0 {
+        x0 -= 1.0;
+        x1 += 1.0;
+    }
+    if y1 - y0 <= 0.0 {
+        y0 -= 1.0;
+        y1 += 1.0;
+    }
+    let at = |x: f64, y: f64| {
+        egui::pos2(
+            plot.left() + ((x - x0) / (x1 - x0)) as f32 * plot.width(),
+            plot.bottom() - ((y - y0) / (y1 - y0)) as f32 * plot.height(),
+        )
+    };
+    let clip = painter.with_clip_rect(plot.expand(2.0));
+    // the axes and their numbers
+    let axis = egui::Stroke::new(1.0_f32, look::mix(ink, pal.field, 55));
+    painter.line_segment([plot.left_bottom(), plot.right_bottom()], axis);
+    painter.line_segment([plot.left_top(), plot.left_bottom()], axis);
+    for y in [y0, (y0 + y1) / 2.0, y1] {
+        painter.text(
+            egui::pos2(plot.left() - 6.0, at(x0, y).y),
+            egui::Align2::RIGHT_CENTER,
+            tick(y, y1 - y0),
+            small.clone(),
+            ink,
+        );
+    }
+    if pic.names.is_empty() {
+        let (a, b) = if bars { (x0 + 0.6, x1 - 0.6) } else { (x0, x1) };
+        for (x, align) in [
+            (a, egui::Align2::LEFT_TOP),
+            ((a + b) / 2.0, egui::Align2::CENTER_TOP),
+            (b, egui::Align2::RIGHT_TOP),
+        ] {
+            let text = if bars {
+                format!("{x:.0}")
+            } else {
+                tick(x, x1 - x0)
+            };
+            painter.text(
+                egui::pos2(at(x, y0).x, plot.bottom() + 4.0),
+                align,
+                text,
+                small.clone(),
+                ink,
+            );
+        }
+    } else {
+        for (i, name) in pic.names.iter().enumerate() {
+            painter.text(
+                egui::pos2(at(i as f64 + 1.0, y0).x, plot.bottom() + 4.0),
+                egui::Align2::CENTER_TOP,
+                name,
+                small.clone(),
+                ink,
+            );
+        }
+    }
+    painter.text(
+        egui::pos2(plot.center().x, outer.bottom() - 6.0),
+        egui::Align2::CENTER_BOTTOM,
+        &pic.x_label,
+        small.clone(),
+        ink,
+    );
+    painter.text(
+        egui::pos2(outer.left() + 10.0, outer.top() + 7.0),
+        egui::Align2::LEFT_TOP,
+        &pic.y_label,
+        small.clone(),
+        ink,
+    );
+    // the level line (0, 4/n, a VIF of 5) and the dashed Q–Q line
+    if let Some((y, label)) = &pic.level {
+        let left = at(x0, *y);
+        let right = at(x1, *y);
+        clip.extend(egui::Shape::dashed_line(
+            &[left, right],
+            egui::Stroke::new(1.0_f32, ink),
+            5.0,
+            4.0,
+        ));
+        painter.text(
+            egui::pos2(plot.right() - 2.0, left.y - 2.0),
+            egui::Align2::RIGHT_BOTTOM,
+            label,
+            small.clone(),
+            ink,
+        );
+    }
+    if let Some((a, b)) = pic.line {
+        clip.extend(egui::Shape::dashed_line(
+            &[at(x0, a + b * x0), at(x1, a + b * x1)],
+            egui::Stroke::new(1.2_f32, ink),
+            6.0,
+            4.0,
+        ));
+    }
+    let plain = look::mix(pal.link, pal.field, 25);
+    if bars {
+        let slot = plot.width() / ((x1 - x0) as f32).max(1.0);
+        let wide = (slot * 0.6).clamp(1.0, 34.0);
+        for p in &pic.points {
+            let top = at(p[0], p[1].max(0.0));
+            let base = at(p[0], 0.0);
+            clip.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(top.x - wide / 2.0, top.y),
+                    egui::pos2(top.x + wide / 2.0, base.y),
+                ),
+                egui::Rounding::same(if wide > 6.0 { 2.0 } else { 0.0 }),
+                plain,
+            );
+        }
+        for (p, _) in &pic.marked {
+            let top = at(p[0], p[1].max(0.0));
+            let base = at(p[0], 0.0);
+            clip.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(top.x - wide / 2.0, top.y),
+                    egui::pos2(top.x + wide / 2.0, base.y),
+                ),
+                egui::Rounding::same(if wide > 6.0 { 2.0 } else { 0.0 }),
+                pal.accent,
+            );
+        }
+    } else {
+        let r = if pic.points.len() > 400 { 1.6 } else { 2.6 };
+        for p in &pic.points {
+            clip.circle_filled(at(p[0], p[1]), r, plain);
+        }
+        for (p, _) in &pic.marked {
+            clip.circle_filled(at(p[0], p[1]), r + 0.6, pal.accent);
+        }
+    }
+    if pic.curve.len() >= 2 {
+        let line: Vec<egui::Pos2> = pic.curve.iter().map(|p| at(p[0], p[1])).collect();
+        clip.add(egui::Shape::line(
+            line,
+            egui::Stroke::new(2.0_f32, pal.accent),
+        ));
+    }
+    // the marked points' names, each over its point, moved up clear of the
+    // names already placed
+    let mut placed: Vec<egui::Rect> = Vec::new();
+    let mut marked: Vec<&([f64; 2], String)> = pic.marked.iter().collect();
+    marked.sort_by(|a, b| b.0[1].total_cmp(&a.0[1]));
+    for (p, name) in marked {
+        let galley = painter.layout_no_wrap(name.clone(), small.clone(), pal.text);
+        let size = galley.size() + egui::vec2(6.0, 2.0);
+        let point = at(p[0], p[1]);
+        let mut left =
+            (point.x - size.x / 2.0).clamp(plot.left(), (plot.right() - size.x).max(plot.left()));
+        let mut top = point.y - 4.0 - size.y;
+        let mut tries = 0;
+        while tries < 12
+            && placed
+                .iter()
+                .any(|r| r.intersects(egui::Rect::from_min_size(egui::pos2(left, top), size)))
+        {
+            top -= size.y + 1.0;
+            if top < outer.top() + 2.0 {
+                top = point.y - 4.0 - size.y;
+                left = (left + size.x * 0.6).min((plot.right() - size.x).max(plot.left()));
+            }
+            tries += 1;
+        }
+        let rect = egui::Rect::from_min_size(egui::pos2(left, top.max(outer.top() + 2.0)), size);
+        painter.rect_filled(
+            rect,
+            egui::Rounding::same(3.0),
+            look::mix(pal.field, pal.canvas, 50),
+        );
+        painter.galley(rect.min + egui::vec2(3.0, 1.0), galley, pal.text);
+        placed.push(rect);
+    }
 }
 
 /// A link that leaves the card, underlined at rest.
@@ -950,6 +1222,10 @@ fn card_body(
                     ui.end_row();
                 }
             });
+    }
+    if let Some(pic) = &card.picture {
+        ui.add_space(8.0);
+        draw_picture(ui, pal, pic);
     }
     if !card.notes.is_empty() {
         ui.add_space(8.0);
