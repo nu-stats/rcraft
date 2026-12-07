@@ -92,22 +92,17 @@ fn cases_count(k: usize) -> String {
     }
 }
 
-/// The number on a check's chip, after its test: "p-value: 0.65969",
-/// "max 2.87 (wt)", "max 0.35 · 4 cases".
-pub fn chip_number(c: &Check, places: usize) -> String {
-    match c.kind {
-        CheckKind::Spread | CheckKind::Normal | CheckKind::Form => {
-            c.p.map_or_else(|| num(c.number, places), p_label)
-        }
-        CheckKind::Tangle => format!("max {} ({})", num(c.number, places), c.word),
-        CheckKind::Pull => {
-            let over = c.df1.map_or(0, |k| k.clamp(0.0, 1e9) as usize);
-            if over == 0 {
-                format!("max {} · none over 4/n", num(c.number, places))
-            } else {
-                format!("max {} · {}", num(c.number, places), cases_count(over))
-            }
-        }
+/// What a check found, after its test on its chip and in the assumptions
+/// table: "fine", "worth a look", "worth a look (4 cases)", "comes from the
+/// design". Every check reads alike; its numbers (the exact p, the VIF,
+/// Cook's D) are in its card.
+pub fn verdict(c: &Check) -> String {
+    let words = status_words(c.status);
+    let over = c.df1.map_or(0, |k| k.clamp(0.0, 1e9) as usize);
+    if c.kind == CheckKind::Pull && over > 0 {
+        format!("{words} ({})", cases_count(over))
+    } else {
+        words.to_string()
     }
 }
 
@@ -252,12 +247,12 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
     steps.into_iter().flatten().collect()
 }
 
-/// The words for "p ≥ 0.05" or "p < 0.05".
+/// The words for "p ≥ .05" or "p < .05".
 fn p_side(p: Option<f64>) -> &'static str {
     if p.is_some_and(|p| p < 0.05) {
-        "p < 0.05"
+        "p < .05"
     } else {
-        "p ≥ 0.05"
+        "p ≥ .05"
     }
 }
 
@@ -516,19 +511,11 @@ pub struct Assumption {
 
 /// The assumptions table: a row for each check R sent, in the order of the
 /// chips, then independence, which comes from the design.
-pub fn assumptions(f: &LmFacts, places: usize) -> Vec<Assumption> {
+pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
     let mut rows = Vec::new();
     for kind in CheckKind::ALL {
         let Some(c) = f.check(kind) else { continue };
-        let result = match kind {
-            CheckKind::Tangle => format!("Largest VIF {} ({})", num(c.number, places), c.word),
-            CheckKind::Pull => format!(
-                "Cook's D up to {}; {} over 4/n",
-                num(c.number, places),
-                c.df1.map_or(0.0, |k| k.max(0.0))
-            ),
-            _ => format!("{}, {}", test(kind), chip_number(c, places)),
-        };
+        let result = format!("{} · {}", test(kind), verdict(c));
         let (name, look_for, estimates, p_values, try_it) = match kind {
             CheckKind::Form => (
                 "A straight line",
@@ -570,7 +557,7 @@ pub fn assumptions(f: &LmFacts, places: usize) -> Vec<Assumption> {
             name,
             kind: Some(kind),
             status: c.status,
-            result: format!("{result} · {}", status_words(c.status)),
+            result,
             look_for,
             estimates,
             p_values,
@@ -645,14 +632,22 @@ mod tests {
     }
 
     #[test]
-    fn each_chip_shows_its_test_and_number_by_the_owners_p_rule() {
+    fn every_chip_reads_alike_and_the_numbers_are_in_the_card() {
         let f = mtcars();
-        let chip = |k| f.check(k).map(|c| chip_number(c, 2)).unwrap_or_default();
-        assert_eq!(chip(CheckKind::Spread), "p-value: 0.65969");
-        assert_eq!(chip(CheckKind::Normal), "p-value: 0.01744");
-        assert_eq!(chip(CheckKind::Form), "p-value: 0.01502");
-        assert_eq!(chip(CheckKind::Tangle), "max 2.87 (wt)");
-        assert_eq!(chip(CheckKind::Pull), "max 0.35 · 4 cases");
+        let chip = |k| f.check(k).map(verdict).unwrap_or_default();
+        assert_eq!(chip(CheckKind::Spread), "fine");
+        assert_eq!(chip(CheckKind::Normal), "worth a look");
+        assert_eq!(chip(CheckKind::Form), "worth a look");
+        assert_eq!(chip(CheckKind::Tangle), "fine");
+        assert_eq!(chip(CheckKind::Pull), "worth a look (4 cases)");
+        // the exact p by the owner's rule, in the card
+        assert_eq!(
+            card_of(&f, CheckKind::Normal)
+                .readings
+                .get(1)
+                .map(|r| r.value.as_str()),
+            Some("p-value: 0.01744")
+        );
         let tiny = Check {
             kind: CheckKind::Spread,
             status: CheckStatus::Look,
@@ -663,7 +658,15 @@ mod tests {
             cut: None,
             word: String::new(),
         };
-        assert_eq!(chip_number(&tiny, 2), "p-value: < .00001");
+        let mut f2 = f.clone();
+        f2.checks = vec![tiny];
+        assert_eq!(
+            card_of(&f2, CheckKind::Spread)
+                .readings
+                .get(1)
+                .map(|r| r.value.as_str()),
+            Some("p-value: < .00001")
+        );
         assert_eq!(test(CheckKind::Pull), "Cook's D");
     }
 
@@ -728,7 +731,7 @@ mod tests {
     #[test]
     fn the_assumptions_table_has_a_row_each_and_independence_last() {
         let f = mtcars();
-        let rows = assumptions(&f, 2);
+        let rows = assumptions(&f);
         let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
         assert_eq!(
             names,
@@ -743,11 +746,11 @@ mod tests {
         );
         assert_eq!(
             rows.first().map(|r| r.result.as_str()),
-            Some("Breusch–Pagan, p-value: 0.65969 · fine")
+            Some("Breusch–Pagan · fine")
         );
         assert_eq!(
             rows.get(4).map(|r| r.result.as_str()),
-            Some("Cook's D up to 0.35; 4 over 4/n · worth a look")
+            Some("Cook's D · worth a look (4 cases)")
         );
         assert!(rows.iter().take(5).all(|r| r.try_it.is_some()));
         let last = rows.last().cloned().unwrap_or_else(|| panic!());
@@ -756,7 +759,7 @@ mod tests {
             last.try_it.map(|t| t.step),
             Some(Step::RobustDialog("fit".into()))
         );
-        assert!(assumptions(&LmFacts::default(), 2).is_empty());
+        assert!(assumptions(&LmFacts::default()).is_empty());
     }
 
     #[test]

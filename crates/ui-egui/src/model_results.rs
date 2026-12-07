@@ -100,7 +100,6 @@ fn checks_section(
     pal: &Palette,
     facts: &LmFacts,
     id: egui::Id,
-    places: usize,
     clicked: &mut Option<(Topic, egui::Rect)>,
 ) {
     let Some(summary) = checks::summary(facts) else {
@@ -152,7 +151,7 @@ fn checks_section(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = CHIP_GAP;
             for c in row {
-                let r = check_chip(ui, pal, c, places);
+                let r = check_chip(ui, pal, c);
                 if r.clicked() {
                     *clicked = Some((Topic::Check(c.kind), r.rect));
                 }
@@ -162,12 +161,14 @@ fn checks_section(
     }
     ui.add_space(2.0);
     ui.label(
-        RichText::new("Click a check for what it means here and what you could do · computed by R, fixed rules")
-            .small()
-            .color(pal.dim),
+        RichText::new(
+            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and what you could do",
+        )
+        .small()
+        .color(pal.dim),
     );
     ui.add_space(10.0);
-    assumptions_table(ui, pal, facts, id, places, clicked);
+    assumptions_table(ui, pal, facts, id, clicked);
 }
 
 /// A chip's width inside its margins, and the gap between chips.
@@ -176,7 +177,7 @@ const CHIP_GAP: f32 = 10.0;
 
 /// A check's chip: a dot in its status's color and its name, over its test
 /// and number.
-fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check, places: usize) -> egui::Response {
+fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check) -> egui::Response {
     let frame = egui::Frame::none()
         .fill(pal.field)
         .rounding(egui::Rounding::same(10.0))
@@ -200,13 +201,9 @@ fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check, places: usize) -> egu
                 });
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!(
-                            "{} · {}",
-                            checks::test(c.kind),
-                            checks::chip_number(c, places)
-                        ))
-                        .small()
-                        .color(pal.text),
+                        RichText::new(format!("{} · {}", checks::test(c.kind), checks::verdict(c)))
+                            .small()
+                            .color(pal.text),
                     )
                     .wrap_mode(egui::TextWrapMode::Extend),
                 );
@@ -233,10 +230,9 @@ fn assumptions_table(
     pal: &Palette,
     facts: &LmFacts,
     id: egui::Id,
-    places: usize,
     clicked: &mut Option<(Topic, egui::Rect)>,
 ) {
-    let rows = checks::assumptions(facts, places);
+    let rows = checks::assumptions(facts);
     if rows.is_empty() {
         return;
     }
@@ -252,7 +248,7 @@ fn assumptions_table(
             ui.add(egui::Label::new(text).wrap());
         });
     };
-    const WIDTHS: [f32; 6] = [165.0, 145.0, 130.0, 120.0, 120.0, 135.0];
+    const WIDTHS: [f32; 6] = [160.0, 135.0, 125.0, 115.0, 115.0, 155.0];
     egui::ScrollArea::horizontal()
         .id_salt(id.with("assumptions"))
         .auto_shrink([false, true])
@@ -301,7 +297,35 @@ fn assumptions_table(
                                 }
                             }
                         });
-                        cell(ui, WIDTHS[1], RichText::new(&row.result).color(pal.text));
+                        // the result, with its stars, opens the card and its exact p
+                        ui.vertical(|ui| {
+                            ui.set_width(WIDTHS[1]);
+                            match row.kind {
+                                Some(kind) => {
+                                    let r = ui
+                                        .add(
+                                            egui::Label::new(
+                                                RichText::new(&row.result).color(pal.link),
+                                            )
+                                            .wrap()
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text("The exact p and what it means here");
+                                    if r.clicked() {
+                                        *clicked = Some((Topic::Check(kind), r.rect));
+                                    }
+                                }
+                                None => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&row.result).color(pal.text),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                            }
+                        });
                         cell(ui, WIDTHS[2], RichText::new(row.look_for).color(pal.text));
                         cell(ui, WIDTHS[3], RichText::new(row.estimates).color(pal.text));
                         cell(ui, WIDTHS[4], RichText::new(row.p_values).color(pal.text));
@@ -358,6 +382,21 @@ fn hot(ui: &mut egui::Ui, text: RichText, underline: bool, hover: &str) -> egui:
         );
     }
     r
+}
+
+/// A grid cell exactly `width` wide, its content starting `lead` points in.
+fn block<R>(ui: &mut egui::Ui, width: f32, lead: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 22.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(lead.clamp(0.0, width));
+            add(ui)
+        },
+    )
+    .inner
 }
 
 /// A cell aligned to the right.
@@ -453,19 +492,83 @@ pub fn show(
 
     let faded = look::mix(pal.text, pal.canvas, 45);
     let faded_link = look::mix(pal.link, pal.canvas, 45);
+    let cell = |cells: &[String], i: usize| {
+        cut_cell(cells.get(i).map_or("", String::as_str), places).to_string()
+    };
+    let interval = |t: &TermFacts| {
+        format!(
+            "{} to {}",
+            grid_num(t.low, places),
+            grid_num(t.high, places)
+        )
+    };
+    let stars_of = |cells: &[String]| cells.get(4).map_or(String::new(), |s| s.trim().to_string());
+    // Each column is a block of fixed width: its title centered at the top,
+    // its numbers right-aligned (decimal points under each other) in a block
+    // centered under the title. The numbers are monospaced, so their widths
+    // come from their characters.
+    let mono = egui::TextStyle::Monospace.resolve(ui.style());
+    let glyph = ui.fonts(|f| f.glyph_width(&mono, '0')).max(1.0);
+    let len = |s: &str| s.chars().count();
+    let mut chars = [0usize; 4];
+    let mut star_chars = 0usize;
+    for (name, cells) in table.rows.iter().take(SHOWN_ROWS) {
+        let shown = match facts.term(name) {
+            Some(t) => [cell(cells, 0), cell(cells, 1), cell(cells, 2), interval(t)],
+            None => [
+                cells.first().cloned().unwrap_or_default(),
+                cells.get(1).cloned().unwrap_or_default(),
+                cells.get(2).cloned().unwrap_or_default(),
+                String::new(),
+            ],
+        };
+        for (most, text) in chars.iter_mut().zip(&shown) {
+            *most = (*most).max(len(text));
+        }
+        star_chars = star_chars.max(len(&stars_of(cells)));
+    }
+    const TITLES: [&str; 4] = ["Coefficient", "SE", "t", "95% CI"];
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let title_widths = TITLES.map(|t| {
+        ui.fonts(|f| {
+            f.layout_no_wrap(t.to_string(), small.clone(), pal.dim)
+                .size()
+                .x
+        })
+    });
+    // the numbers' block in each column, and the column's width
+    let body = [
+        glyph * chars[0] as f32,
+        glyph * (chars[1] + star_chars) as f32,
+        glyph * chars[2] as f32,
+        glyph * chars[3] as f32,
+    ];
+    let widths: Vec<f32> = body
+        .iter()
+        .zip(title_widths)
+        .map(|(b, t)| b.max(t).max(64.0))
+        .collect();
+    let width = |j: usize| widths.get(j).copied().unwrap_or(64.0);
+    let body_of = |j: usize| body.get(j).copied().unwrap_or(0.0);
+    // where a number of `n` characters starts in column `j` (`room`: the
+    // characters the block keeps for the numbers, without the stars)
+    let lead = |j: usize, room: usize, n: usize| {
+        (width(j) - body_of(j)) / 2.0 + glyph * room.saturating_sub(n) as f32
+    };
     egui::ScrollArea::horizontal()
         .id_salt(id)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             egui::Grid::new(id.with("grid"))
                 .striped(true)
-                .spacing([34.0, 10.0])
+                .spacing([30.0, 10.0])
                 .min_row_height(22.0)
                 .show(ui, |ui| {
                     ui.label("");
-                    for name in ["Estimate", "Std. error", "t", "95% interval"] {
-                        right(ui, |ui| {
-                            ui.label(RichText::new(name).small().strong().color(pal.dim))
+                    for (j, title) in TITLES.iter().enumerate() {
+                        let w = title_widths.get(j).copied().unwrap_or(0.0);
+                        block(ui, width(j), (width(j) - w) / 2.0, |ui| {
+                            ui.label(RichText::new(*title).small().strong().color(pal.dim))
                         });
                     }
                     ui.end_row();
@@ -473,10 +576,11 @@ pub fn show(
                         let Some(t) = facts.term(name) else {
                             // a coefficient R left out: its NAs, as R printed them
                             ui.label(RichText::new(name).monospace().color(pal.dim));
-                            for i in 0..3 {
-                                let cell = cells.get(i).map_or("", String::as_str);
-                                right(ui, |ui| {
-                                    ui.label(RichText::new(cell).monospace().color(pal.dim))
+                            for j in 0..3 {
+                                let text = cells.get(j).map_or("", String::as_str);
+                                let room = chars.get(j).copied().unwrap_or(0);
+                                block(ui, width(j), lead(j, room, len(text)), |ui| {
+                                    ui.label(RichText::new(text).monospace().color(pal.dim))
                                 });
                             }
                             ui.label("");
@@ -501,16 +605,21 @@ pub fn show(
                                 "What this number means in this model",
                             )
                         };
-                        let cell =
-                            |i: usize| cut_cell(cells.get(i).map_or("", String::as_str), places);
-                        let r = right(ui, |ui| number(ui, &cell(0)));
+                        let estimate = cell(cells, 0);
+                        let r = block(ui, width(0), lead(0, chars[0], len(&estimate)), |ui| {
+                            number(ui, &estimate)
+                        });
                         if r.clicked() {
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
                         // the standard error, with R's stars after it as a link
-                        right(ui, |ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            let star = cells.get(4).map_or("", |s| s.trim());
+                        let se = cell(cells, 1);
+                        block(ui, width(1), lead(1, chars[1], len(&se)), |ui| {
+                            let r = number(ui, &se);
+                            if r.clicked() {
+                                clicked = Some((Topic::Term(t.name.clone()), r.rect));
+                            }
+                            let star = stars_of(cells);
                             if !star.is_empty() {
                                 let r = hot(
                                     ui,
@@ -522,21 +631,18 @@ pub fn show(
                                     clicked = Some((Topic::Stars(t.name.clone()), r.rect));
                                 }
                             }
-                            let r = number(ui, &cell(1));
-                            if r.clicked() {
-                                clicked = Some((Topic::Term(t.name.clone()), r.rect));
-                            }
                         });
-                        let r = right(ui, |ui| number(ui, &cell(2)));
+                        let tv = cell(cells, 2);
+                        let r = block(ui, width(2), lead(2, chars[2], len(&tv)), |ui| {
+                            number(ui, &tv)
+                        });
                         if r.clicked() {
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
-                        let interval = format!(
-                            "{} to {}",
-                            grid_num(t.low, places),
-                            grid_num(t.high, places)
-                        );
-                        let r = right(ui, |ui| number(ui, &interval));
+                        let ci = interval(t);
+                        let r = block(ui, width(3), lead(3, chars[3], len(&ci)), |ui| {
+                            number(ui, &ci)
+                        });
                         if r.clicked() {
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
@@ -573,7 +679,7 @@ pub fn show(
             }
         }
     });
-    checks_section(ui, pal, facts, id, places, &mut clicked);
+    checks_section(ui, pal, facts, id, &mut clicked);
     if printout {
         ui.add_space(10.0);
         egui::Frame::none()

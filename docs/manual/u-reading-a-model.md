@@ -9,8 +9,8 @@ The links come with the summary of a model fitted by `lm()`, from **Statistics >
 ## The table
 
 - **The term**: the predictor's variable label when it has one (set with **Data > Variable label**), with R's name beside it; **(Intercept)** for the intercept.
-- **Estimate**, **Std. error** and **t** as R printed them, cut to the decimals chosen in [Preferences](u-preferences). R's significance stars follow the standard error: click them for the exact p.
-- **95% interval**: where the estimate is likely to be, as `confint()` gives it.
+- **Coefficient** (the estimate), **SE** (its standard error) and **t** as R printed them, cut to the decimals chosen in [Preferences](u-preferences). R's significance stars follow the standard error: click them for the exact p.
+- **95% CI**: the 95% confidence interval, where the estimate is likely to be, as `confint()` gives it.
 
 A term whose 95% interval reaches zero is drawn faded: a null finding at the 5% level. R², adjusted R², the residual standard error and the F test sit under the table as tiles.
 
@@ -36,7 +36,7 @@ An exact p is written as a plain decimal, for example "p-value: 0.00036", never 
 A slope is the change in the outcome that goes with one unit more of the predictor, on average, with the other predictors held fixed. The card also gives:
 
 - **Standardized β**: the slope when both are measured in standard deviations, so predictors in different units can be compared. It is given for numeric predictors of a model with an intercept and no weights.
-- **Std. error**: how far the estimate would move from sample to sample, and the 95% interval.
+- **SE**: the standard error, how far the estimate would move from sample to sample, and the 95% interval.
 - **t value**: how many standard errors the estimate is from zero.
 - **p-value**: how often an estimate this far from zero would turn up if there were no link. It is not the chance the finding is wrong, nor how big the effect is.
 
@@ -70,7 +70,7 @@ The F test asks whether all the slopes are zero together. A small p says the pre
 
 Under the fit measures a **Model checks** line sums up how the model stands up to five checks: how many are fine, how many are worth a look, and how many come from the design. Click it for the full checks. They are worked out by R from fixed rules on the model you fitted (base R only, nothing installed); nothing is sent anywhere. They come with a model fitted by `lm()` without weights, when RCraft can find the model: the object you gave `summary()`, or the `lm()` call, which is run again only when all its arguments are plain names, formulas or numbers.
 
-Each check is a chip with its test and number:
+Each check is a chip with its test and what it found, in the same words for every check: fine, worth a look (with how many cases, for Cook's D), or comes from the design. Click a chip for its card, which gives its numbers: the exact p ("p-value: 0.01744", or "p-value: < .00001" below that), the VIFs, or each case's Cook's distance.
 
 - **Spread**: Breusch–Pagan, in Koenker's studentized form. A small p says the residuals spread out more for some fitted values than others.
 - **Normal residuals**: Shapiro–Wilk (for 3 to 5,000 rows). A small p says the residuals stray from a normal curve.
@@ -78,7 +78,7 @@ Each check is a chip with its test and number:
 - **Predictors not tangled**: the variance inflation factor (VIF) of each term; for a term of several columns, such as a factor, the generalized VIF on the same scale. Over 5 is worth a look. When each term over 5 shares a variable with another (x beside its square, or x in an interaction), the tangle comes from the design.
 - **Cases that pull the line**: Cook's distance, with the cases over 4/n named, the largest first.
 
-A p below 0.05 is worth a look. Click a chip for a card that reads the check for this model. A check that is worth a look offers what **you could** do, each a command Results runs and shows with its R code:
+A p below .05 is worth a look. The card reads the check for this model, and a check that is worth a look offers what **you could** do, each a command Results runs and shows with its R code:
 
 - **Robust HC3 errors**: the same coefficients with standard errors that do not assume a constant spread (MacKinnon and White's HC3, written out in base R).
 - **Bootstrap intervals**: 95% intervals from 2,000 resamples of the rows (seed 1), which do not assume normal residuals.

@@ -543,7 +543,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     };
     let mut readings = vec![Reading {
         value: num(t.estimate, places),
-        caption: "Estimate".into(),
+        caption: "Coefficient".into(),
         text: size,
     }];
     if let Some(beta) = t.beta {
@@ -562,7 +562,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let (low, high) = (fixed(t.low, places), fixed(t.high, places));
     readings.push(Reading {
         value: num(t.se, places),
-        caption: "Std. error".into(),
+        caption: "SE".into(),
         text: if null {
             format!("Large next to the estimate: the 95% interval, {low} to {high}, includes zero.")
         } else {
@@ -694,12 +694,12 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         readings: vec![
             Reading {
                 value: num(t.estimate, places),
-                caption: "Estimate".into(),
+                caption: "Coefficient".into(),
                 text: estimate,
             },
             Reading {
                 value: num(t.se, places),
-                caption: "Std. error".into(),
+                caption: "SE".into(),
                 text: format!(
                     "How far it would move from sample to sample. 95% interval: {} to {}.",
                     fixed(t.low, places),
@@ -1189,9 +1189,9 @@ mod tests {
         assert_eq!(c.badge, None);
         let text = all_text(&c);
         for want in [
-            "−3.23 Estimate Each extra 1,000 lb goes with 3.23 fewer miles per gallon on average, holding hp and drat fixed.",
+            "−3.23 Coefficient Each extra 1,000 lb goes with 3.23 fewer miles per gallon on average, holding hp and drat fixed.",
             "−0.52 Standardized (β) One SD more weight goes with 0.52 SD fewer mpg. Weight matters most in this model (hp β −0.37).",
-            "0.80 Std. error How far the estimate would move from sample to sample. 95% interval: −4.86 to −1.60.",
+            "0.80 SE How far the estimate would move from sample to sample. 95% interval: −4.86 to −1.60.",
             "The estimate is 4.05 standard errors below zero, far more than chance alone tends to give.",
             "p-value: 0.00036  If weight had no link with mpg, an estimate this far from zero would turn up about once in 2,745 samples.",
             "Warn: These 32 rows show an association, not proof that weight causes lower mpg.",
