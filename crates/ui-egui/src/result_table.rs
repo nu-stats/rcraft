@@ -33,7 +33,7 @@ pub fn set_decimals(ctx: &egui::Context, n: u8) {
 }
 
 /// How many decimals tables in Results show.
-fn decimals(ctx: &egui::Context) -> usize {
+pub(crate) fn decimals(ctx: &egui::Context) -> usize {
     let n = ctx
         .data(|d| d.get_temp::<u8>(decimals_id()))
         .unwrap_or(DEFAULT_DECIMALS)
@@ -46,6 +46,24 @@ pub fn show(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, salt: impl st
     let id = ui.make_persistent_id(("result-table", salt));
     let places = decimals(ui.ctx());
     around(ui, pal, &table.above, places);
+    header(ui, pal, table, id);
+    grid(ui, pal, table, id, places);
+    if table.rows.len() > SHOWN_ROWS {
+        ui.label(
+            RichText::new(format!(
+                "First {SHOWN_ROWS} of {} rows shown; Copy and Save as CSV take them all.",
+                table.rows.len()
+            ))
+            .small()
+            .italics()
+            .color(pal.dim),
+        );
+    }
+    around(ui, pal, &table.below, places);
+}
+
+/// The line over a table: its title, Copy and Save as CSV, and what they did.
+pub(crate) fn header(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, id: egui::Id) {
     ui.horizontal(|ui| {
         if !table.title.is_empty() {
             ui.label(RichText::new(&table.title).strong().color(pal.text));
@@ -74,6 +92,10 @@ pub fn show(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, salt: impl st
             ui.label(RichText::new(note).small().color(pal.dim));
         }
     });
+}
+
+/// Draws the grid of `table`, as R printed it.
+fn grid(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, id: egui::Id, places: usize) {
     egui::ScrollArea::horizontal()
         .id_salt(id)
         .auto_shrink([false, true])
@@ -102,23 +124,11 @@ pub fn show(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, salt: impl st
                     }
                 });
         });
-    if table.rows.len() > SHOWN_ROWS {
-        ui.label(
-            RichText::new(format!(
-                "First {SHOWN_ROWS} of {} rows shown; Copy and Save as CSV take them all.",
-                table.rows.len()
-            ))
-            .small()
-            .italics()
-            .color(pal.dim),
-        );
-    }
-    around(ui, pal, &table.below, places);
 }
 
 /// R's text above or below a table, as R printed it (blank lines at its ends
 /// left out), its numbers cut to `places` decimals.
-fn around(ui: &mut egui::Ui, pal: &Palette, text: &str, places: usize) {
+pub(crate) fn around(ui: &mut egui::Ui, pal: &Palette, text: &str, places: usize) {
     let text = cut_text(text, places);
     let text = text.trim_matches(['\n', '\r']);
     if text.trim().is_empty() {
@@ -150,7 +160,7 @@ fn cut(v: f64, places: usize) -> Option<String> {
 
 /// A number cell as R printed it, cut to `places` decimals when it has more.
 /// Whole numbers, words, `NA`, `<` values and e-notation stay as R wrote them.
-fn cut_cell(text: &str, places: usize) -> Cow<'_, str> {
+pub(crate) fn cut_cell(text: &str, places: usize) -> Cow<'_, str> {
     let t = text.trim();
     if !t.contains('.') || t.contains(['e', 'E']) || t.starts_with('<') {
         return Cow::Borrowed(text);

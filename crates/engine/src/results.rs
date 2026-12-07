@@ -46,6 +46,13 @@ fn table_bytes(t: &ResultTable) -> usize {
         + t.corner.len()
         + t.above.len()
         + t.below.len()
+        + t.model.as_ref().map_or(0, |m| {
+            m.formula.len()
+                + m.terms
+                    .iter()
+                    .map(|t| 128 + t.name.len() + t.label.len())
+                    .sum::<usize>()
+        })
 }
 
 impl Item {

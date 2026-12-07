@@ -237,6 +237,9 @@ enum Action {
     OpenHelp,
     /// Open the Help window on the contents of RCraft's manual.
     OpenManual,
+    /// Open the Help window on this page of RCraft's manual (an explanation
+    /// card's Read more, P8.7.1).
+    OpenManualPage(&'static str),
     /// Open the Help window on a package, vignettes or NEWS request (from a menu).
     HelpRequest(HelpCommand),
     /// Look for a package for this topic, in the Packages window.
@@ -1080,6 +1083,7 @@ impl App {
             }
             Action::OpenHelp => self.help_window.open_search(),
             Action::OpenManual => self.help_window.show_manual(None),
+            Action::OpenManualPage(slug) => self.help_window.show_manual(Some(slug)),
             Action::HelpRequest(command) => self.help_window.request(command),
             Action::FindPackagesFor(topic) => {
                 self.packages_window.start_rc(Rc::Search { words: topic });
@@ -3485,6 +3489,9 @@ Click to choose another folder"
                     results_list(ui, pal, engine, self.stata.on, &self.offers, &cran, out)
                 }
             });
+        if let Some(slug) = crate::model_results::card_window(ui.ctx(), pal) {
+            out.push(Action::OpenManualPage(slug));
+        }
     }
 
     fn data_pane(&mut self, ui: &mut egui::Ui, pal: &Palette, out: &mut Vec<Action>) {
@@ -3870,9 +3877,12 @@ fn results_list(
             match item {
                 Item::Text {
                     table: Some(table), ..
-                } if !as_stata => {
-                    crate::result_table::show(ui, pal, table, (block.command, n));
-                }
+                } if !as_stata => match table.model.as_deref() {
+                    Some(facts) => {
+                        crate::model_results::show(ui, pal, table, facts, (block.command, n));
+                    }
+                    None => crate::result_table::show(ui, pal, table, (block.command, n)),
+                },
                 Item::Text { stream, text, .. } => {
                     let color = if *stream == Stream::Stderr {
                         pal.dim

@@ -123,6 +123,11 @@ pub const PAGES: &[Page] = &[
         text: include_str!("../../../docs/manual/u-privacy.md"),
     },
     Page {
+        slug: "u-reading-a-model",
+        title: "Reading a linear model",
+        text: include_str!("../../../docs/manual/u-reading-a-model.md"),
+    },
+    Page {
         slug: "u-troubleshooting",
         title: "Troubleshooting",
         text: include_str!("../../../docs/manual/u-troubleshooting.md"),
@@ -167,6 +172,8 @@ pub const PICTURES: &[Picture] = &[
     picture!("menu-statistics.png"),
     picture!("dialog-filter-rows.png"),
     picture!("dialog-linear-model.png"),
+    picture!("model-table.png"),
+    picture!("model-card.png"),
     picture!("dialog-histogram.png"),
     picture!("graph-histogram.png"),
     picture!("data-tab.png"),

@@ -6,6 +6,8 @@ The Statistics menu holds the summaries, tests and models. Like the [Data menu](
 
 A model dialog has a **Save the model as** box (`model` for a linear model): the fitted model stays in R's workspace under that name, and a name already in use is replaced. Rows missing any variable a model uses are left out.
 
+In a linear model's summary, each term, number, star and fit measure is a link to a card that reads it for this model; see [Reading a linear model](u-reading-a-model).
+
 ![The Linear model dialog: mpg on wt and hp, with the R it will run](images/dialog-linear-model.png)
 
 Some dialogs need an R package, which the dialog names, for example MASS for the negative binomial and ordinal models, plm for panel models, survey for survey data, lme4 for mixed models and metafor for meta-analysis. If it is not installed, the dialog offers to install it, and waits for your yes; see [Packages](packages).

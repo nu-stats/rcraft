@@ -237,3 +237,71 @@ fn the_table_inside_a_models_summary_comes_as_a_grid() {
     let items = run(&mut e, "options(width = 80); summary(lm(mpg ~ 0, mtcars))");
     assert!(items.iter().all(|(_, t)| t.is_none()), "{items:?}");
 }
+
+#[test]
+fn a_linear_models_summary_brings_its_numbers_for_the_cards() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    // P8.7.1: the numbers R holds, labels from the data frame the call names
+    run(
+        &mut e,
+        "cars <- mtcars; attr(cars$wt, 'label') <- 'Weight (1,000 lb)'; \
+         fit <- lm(mpg ~ wt + hp + drat, data = cars)",
+    );
+    let items = run(&mut e, "summary(fit)");
+    let t = items[0].1.clone().unwrap_or_default();
+    let f = t.model.as_deref().cloned().unwrap_or_default();
+    assert_eq!(f.formula, "mpg ~ wt + hp + drat");
+    assert_eq!(f.data, "cars");
+    assert_eq!(f.n, Some(32.0));
+    assert_eq!((f.df_model, f.df_resid), (Some(3.0), Some(28.0)));
+    let close = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-6);
+    assert!(close(f.r2, 0.836879), "{f:?}");
+    assert!(close(f.t_crit, 2.048407), "{f:?}");
+    let wt = f.term("wt").cloned().unwrap_or_default();
+    assert_eq!(wt.label, "Weight (1,000 lb)");
+    assert!((wt.estimate - -3.227954).abs() < 1e-6);
+    assert!((wt.p - 0.000364296).abs() < 1e-9);
+    assert!((wt.low - -4.859302).abs() < 1e-6, "confint(fit)");
+    // the standardized slope matches lm() on scale()d variables
+    assert!(close(wt.beta, -0.524049), "{wt:?}");
+    assert!(f.term("drat").is_some_and(|d| d.is_null()));
+    assert!(f.term("(Intercept)").is_some_and(|i| i.beta.is_none()));
+
+    // print(summary(m)), as the Linear model dialog writes it, the same
+    let items = run(&mut e, "print(summary(fit))");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert!(items[0].1.as_ref().is_some_and(|t| t.model.is_some()));
+    assert_eq!(items[0].0, printed(&mut e, "summary(fit)"));
+    // other print()s, and a glm's summary, print as before
+    let items = run(&mut e, "print(summary(glm(am ~ wt, binomial, mtcars)))");
+    assert!(items.iter().all(|(_, t)| t.is_none()), "{items:?}");
+    let items = run(&mut e, "summary(glm(am ~ wt, binomial, mtcars))");
+    assert!(items[0].1.as_ref().is_some_and(|t| t.model.is_none()));
+    // a factor's levels and a weighted model: no standardized slopes
+    let items = run(
+        &mut e,
+        "summary(lm(mpg ~ factor(cyl) + wt, mtcars, weights = carb))",
+    );
+    let f = items[0]
+        .1
+        .clone()
+        .unwrap_or_default()
+        .model
+        .unwrap_or_default();
+    assert!(f.terms.iter().all(|t| t.beta.is_none()), "{f:?}");
+    assert_eq!(f.data, "mtcars");
+    // a data argument that is an expression is never run again
+    let items = run(
+        &mut e,
+        "summary(lm(mpg ~ wt, data = subset(mtcars, cyl > 4)))",
+    );
+    let f = items[0]
+        .1
+        .clone()
+        .unwrap_or_default()
+        .model
+        .unwrap_or_default();
+    assert_eq!(f.data, "");
+    assert_eq!(f.n, Some(21.0));
+}

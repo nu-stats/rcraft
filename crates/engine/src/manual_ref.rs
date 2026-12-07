@@ -78,7 +78,7 @@ pub const VOLUMES: &[Volume] = &[
         about: "How RCraft works: the menus and dialogs, data and labels, the Data \
                 tab, the Command window, Stata mode and do-files, packages, \
                 projects and reports, preferences, plugins, what RCraft sends, \
-                troubleshooting, and what each menu holds.",
+                troubleshooting, what each menu holds, and reading a linear model.",
         holds: Holds::Guide(&[
             "index",
             "menus",
@@ -95,6 +95,7 @@ pub const VOLUMES: &[Volume] = &[
             "u-troubleshooting",
             "data-dialogs",
             "statistics-dialogs",
+            "u-reading-a-model",
             "graphs-dialogs",
         ]),
     },
