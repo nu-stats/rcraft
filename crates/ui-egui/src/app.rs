@@ -65,9 +65,10 @@ const COMMAND_PANE_MIN_HEIGHT: f32 = 100.0;
 /// a few lines) when the panels above and below it are dragged tall or the window is short.
 const SCRIPT_PANE_MIN_HEIGHT: f32 = 80.0;
 const RESULTS_MIN_HEIGHT: f32 = 120.0;
-/// What the left panel needs besides the variable list (the tabs, the two lists to pick from,
-/// the Properties rows and a little History), in points.
-const SIDE_PANEL_OTHER_HEIGHT: f32 = 330.0;
+/// The room the left panel keeps for History (its title and about five lines), in points.
+const HISTORY_ROOM: f32 = 150.0;
+/// Where the left panel remembers how tall the Current data card was last frame.
+const PROPERTIES_HEIGHT_ID: &str = "side-properties-height";
 const SCRIPT_ID: &str = "script-editor";
 /// The find bar's text box.
 const FIND_ID: &str = "script-find";
@@ -1631,6 +1632,8 @@ impl App {
         egui::Grid::new("properties")
             .num_columns(2)
             .spacing([8.0, 2.0])
+            // rows as tall as their small text, not as tall as a button
+            .min_row_height(ui.text_style_height(&TextStyle::Small))
             .show(ui, |ui| {
                 for (key, value) in rows {
                     ui.label(RichText::new(key).small().color(pal.dim));
@@ -2889,7 +2892,6 @@ Click to choose another folder"
     }
 
     fn side_panel(&self, ui: &mut egui::Ui, pal: &Palette, out: &mut Vec<Action>) {
-        let total = ui.available_height();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = look::TAB_GAP;
             for (tab, label) in [
@@ -2934,15 +2936,18 @@ Click to choose another folder"
             look::dropdown_end(ui, saved);
             // no type filter: every variable is listed (the owner, 2026-12-05)
         }
+        // the variable list takes at most 60% of what the Current data card leaves, and never
+        // so much that History drops under about five lines (SW24)
+        let properties_id = egui::Id::new(PROPERTIES_HEIGHT_ID);
+        let properties = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(properties_id))
+            .unwrap_or(0.0);
+        let rest = (ui.available_height() - properties).max(0.0);
+        let variables = (rest * 0.6).min(rest - HISTORY_ROOM).max(60.0);
         egui::ScrollArea::vertical()
             .id_salt("variables")
-            // the variable list leaves the Properties rows and some History room when the
-            // window is short (SW24)
-            .max_height(
-                (total * 0.42)
-                    .min(total - SIDE_PANEL_OTHER_HEIGHT)
-                    .max(60.0),
-            )
+            .max_height(variables)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(4.0);
@@ -2993,7 +2998,13 @@ Click to choose another folder"
                     );
                 }
             });
+        let top = ui.cursor().top();
         self.properties_pane(ui, pal, out);
+        let drawn = ui.cursor().top() - top;
+        if (drawn - properties).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(properties_id, drawn));
+            ui.ctx().request_repaint();
+        }
         ui.separator();
         let count = self.engine().map_or(0, |e| e.history().len());
         look::section_title(ui, pal, &format!("History  {count}"));
@@ -3606,6 +3617,12 @@ fn history_list(
 ) {
     let entries = history.entries();
     let start = entries.len().saturating_sub(HISTORY_SHOWN);
+    // one line per command, cut with … in a narrow panel, so more commands fit
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+    // tight rows, like a list, not like buttons
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().button_padding.y = 3.0;
+    ui.spacing_mut().interact_size.y = 0.0;
     for entry in entries.iter().skip(start) {
         let first = stata_mode::history_line(&entry.code);
         let more = if entry.code.trim_end().lines().count() > 1 {
