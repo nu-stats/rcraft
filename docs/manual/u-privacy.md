@@ -10,6 +10,7 @@ Only for these, and only when you ask:
 - **A package snapshot.** With a snapshot date set in [Preferences](u-preferences), packages come from Posit Package Manager's copy of CRAN as it was on that day.
 - **Setting up R.** When no R is found, the first-run offer downloads one pinned R installer from CRAN (or Posit's prebuilt R on Linux), after your yes.
 - **A package's reference manual online.** **Reference manual (PDF)** on a package's page opens the manual in your web browser.
+- **Statistics pages elsewhere.** **Elsewhere** on a card in a [model's summary](u-reading-a-model) opens a page of UCLA's statistics consulting site (`stats.oarc.ucla.edu`) in your web browser. RCraft itself sends nothing.
 
 What is sent is the search words or the package names, and nothing else: no data, no file names, no account.
 

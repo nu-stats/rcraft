@@ -235,7 +235,85 @@ local({
     }
     NULL
   }
-  write_table <- function(id, title, g, text, above = "", below = "") {
+  # A linear model's numbers as data (P8.7.1), for the cards Results opens on
+  # a term or a fit measure: `key<TAB>value...` lines, numbers to 15
+  # significant digits (see crates/rproto/src/model.rs). Only what the summary
+  # holds is used, and the data frame its call names, when that is a plain
+  # name, for the variable labels: nothing is run again. "" when anything is
+  # odd, and the table comes without cards.
+  lm_facts <- function(v) {
+    if (!identical(class(v), "summary.lm")) return("")
+    cf <- v$coefficients
+    tt <- v$terms
+    if (!is.matrix(cf) || ncol(cf) < 4L || nrow(cf) == 0L || nrow(cf) > 500L ||
+        is.null(rownames(cf)) || is.null(tt) || length(tt) != 3L) return("")
+    num <- function(x) {
+      if (length(x) == 1L && is.numeric(x) && is.finite(x)) sprintf("%.15g", x) else "NA"
+    }
+    word <- function(x) {
+      x <- paste(as.character(x), collapse = " ")
+      substr(gsub("[[:cntrl:]]", " ", x), 1L, 200L)
+    }
+    line <- function(...) paste(c(...), collapse = "\t")
+    n <- length(v$residuals)
+    df <- v$df
+    rdf <- if (length(df) >= 2L) df[[2L]] else NA_real_
+    d <- v$call$data
+    d <- if (is.name(d)) get0(as.character(d), envir = globalenv(), inherits = FALSE) else NULL
+    label_of <- function(name) {
+      if (!is.data.frame(d) || !(name %in% names(d))) return("")
+      l <- attr(d[[name]], "label", exact = TRUE)
+      if (is.character(l) && length(l) == 1L && !is.na(l)) word(l) else ""
+    }
+    y <- word(deparse(tt[[2L]], width.cutoff = 500L, nlines = 1L))
+    intercept <- identical(as.integer(attr(tt, "intercept")), 1L)
+    plain <- intercept && is.null(v$weights) && n > 1L
+    sdy <- NA_real_
+    if (plain && is.finite(v$r.squared) && v$r.squared < 1) {
+      sdy <- sqrt(sum(v$residuals^2) / (1 - v$r.squared) / (n - 1L))
+    }
+    # each column's mean and SD from X'X, the inverse of the unscaled covariance
+    xtx <- if (plain) tryCatch(solve(v$cov.unscaled), error = function(e) NULL) else NULL
+    classes <- attr(tt, "dataClasses")
+    fs <- v$fstatistic
+    has_f <- length(fs) == 3L
+    fp <- if (has_f) stats::pf(fs[[1L]], fs[[2L]], fs[[3L]], lower.tail = FALSE) else NA_real_
+    tcrit <- if (is.finite(rdf) && rdf > 0) stats::qt(0.975, rdf) else NA_real_
+    out <- c(
+      line("kind", "lm"),
+      line("formula", word(deparse(stats::formula(tt), width.cutoff = 500L, nlines = 1L))),
+      line("response", y, label_of(y)),
+      line("data", if (is.name(v$call$data)) word(as.character(v$call$data)) else ""),
+      line("n", num(n)),
+      line("df", num(if (has_f) fs[[2L]] else NA_real_), num(rdf)),
+      line("r2", num(v$r.squared)),
+      line("adjr2", num(v$adj.r.squared)),
+      line("sigma", num(v$sigma)),
+      line("f", num(if (has_f) fs[[1L]] else NA_real_), num(fp)),
+      line("tcrit", num(tcrit)),
+      line("sdy", num(sdy))
+    )
+    for (i in seq_len(nrow(cf))) {
+      name <- rownames(cf)[i]
+      b <- cf[i, 1L]
+      se <- cf[i, 2L]
+      sdx <- NA_real_
+      meanx <- NA_real_
+      if (!is.null(xtx) && all(c(name, "(Intercept)") %in% colnames(xtx)) && name != "(Intercept)") {
+        meanx <- xtx["(Intercept)", name] / n
+        vx <- (xtx[name, name] - n * meanx^2) / (n - 1L)
+        if (is.finite(vx) && vx > 0) sdx <- sqrt(vx)
+      }
+      numeric_var <- !is.null(classes) && name %in% names(classes) &&
+        identical(unname(classes[name]), "numeric")
+      beta <- if (numeric_var && is.finite(sdx) && is.finite(sdy) && sdy > 0) b * sdx / sdy else NA_real_
+      out <- c(out, line("term", word(name), num(b), num(se), num(cf[i, 3L]), num(cf[i, 4L]),
+                         num(b - tcrit * se), num(b + tcrit * se), num(beta), num(sdx),
+                         num(meanx), label_of(name)))
+    }
+    paste(out, collapse = "\n")
+  }
+  write_table <- function(id, title, g, text, above = "", below = "", model = "") {
     table_no <<- table_no + 1L
     name <- sprintf("%s-t%d.rct", id, table_no)
     rows <- vapply(seq_along(g$rows), function(i) {
@@ -244,7 +322,8 @@ local({
     lines <- c("RCT1", esc(title), esc(g$corner),
                paste(vapply(g$cols, esc, ""), collapse = "\t"),
                paste(as.integer(g$num), collapse = "\t"),
-               rows, "TEXT", esc(text), "ABOVE", esc(above), "BELOW", esc(below))
+               rows, "TEXT", esc(text), "ABOVE", esc(above), "BELOW", esc(below),
+               if (nzchar(model)) c("MODEL", esc(model)))
     out <- file(file.path(plot_dir, name), open = "wb")
     on.exit(close(out))
     writeLines(enc2utf8(lines), out, useBytes = TRUE)
@@ -264,7 +343,8 @@ local({
       inner <- inner_grid(v, lines)
       if (!is.null(inner)) {
         text <- paste0(paste(lines, collapse = "\n"), "\n")
-        emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below)))
+        model <- tryCatch(lm_facts(v), error = function(e) "")
+        emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below, model)))
         return(TRUE)
       }
     }
@@ -291,6 +371,17 @@ local({
     TRUE
   }
 
+  # `print(summary(...))` at the top level, with R's own print and summary
+  printed_summary <- function(e) {
+    is_fn <- function(f, name) {
+      identical(f, as.name(name)) || identical(f, call("::", quote(base), as.name(name)))
+    }
+    is.call(e) && length(e) == 2L && is.null(names(e)) && is_fn(e[[1L]], "print") &&
+      is.call(e[[2L]]) && is_fn(e[[2L]][[1L]], "summary") &&
+      identical(get0("print", envir = globalenv()), base::print) &&
+      identical(get0("summary", envir = globalenv()), base::summary)
+  }
+
   run_one <- function(id, n) {
     code <- readChar(con, n, useBytes = TRUE)
     Encoding(code) <- "UTF-8"
@@ -306,6 +397,16 @@ local({
         allowInterrupts({
           exprs <- parse(text = code, keep.source = FALSE)
           for (e in exprs) {
+            # print(summary(m)), as the model dialogs write it so that their
+            # code prints under source() too: a linear model's summary comes
+            # to Results as summary(m) typed alone does (P8.7.1)
+            if (printed_summary(e)) {
+              v <- eval(e[[2L]], globalenv())
+              shown <- identical(class(v), "summary.lm") &&
+                tryCatch(as_tables(id, v), error = function(err) FALSE)
+              if (!shown) print(v)
+              next
+            }
             r <- withVisible(eval(e, globalenv()))
             if (r$visible) {
               shown <- tryCatch(as_tables(id, r$value), error = function(err) FALSE)

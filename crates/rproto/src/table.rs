@@ -17,11 +17,14 @@
 //! <text shown above the grid>    (escaped: summary(lm)'s Call and Residuals)
 //! BELOW
 //! <text shown below the grid>    (escaped: its significance codes and R²)
+//! MODEL                      (optional: a linear model's numbers, P8.7.1)
+//! <the numbers>              (escaped; see crate::model)
 //! ```
 //!
 //! Every field is escaped with [`crate::escape`]; cells are R's own formatted
 //! values (`format()`), so numbers read as R prints them.
 
+use crate::model::{parse_lm, LmFacts};
 use crate::unescape;
 
 /// Largest table file RCraft reads.
@@ -45,6 +48,9 @@ pub struct ResultTable {
     /// coefficients of `summary(lm(...))`): shown above and below the grid.
     pub above: String,
     pub below: String,
+    /// A linear model's numbers, when the table is the coefficients of
+    /// `summary(lm(...))`: Results links its terms and fit measures to cards.
+    pub model: Option<Box<LmFacts>>,
 }
 
 impl ResultTable {
@@ -199,10 +205,20 @@ pub fn parse_table(text: &str) -> Result<(ResultTable, String), String> {
     }
     let printed = unescape(next("its text")?);
     let (mut above, mut below) = (String::new(), String::new());
+    let mut model = None;
     while let Some(line) = lines.next() {
         match line {
             "ABOVE" => above = lines.next().map(unescape).unwrap_or_default(),
             "BELOW" => below = lines.next().map(unescape).unwrap_or_default(),
+            // numbers that do not read leave the table as it was, never fail it
+            "MODEL" => {
+                model = lines
+                    .next()
+                    .map(unescape)
+                    .as_deref()
+                    .and_then(parse_lm)
+                    .map(Box::new)
+            }
             _ => {}
         }
     }
@@ -215,6 +231,7 @@ pub fn parse_table(text: &str) -> Result<(ResultTable, String), String> {
             rows,
             above,
             below,
+            model,
         },
         printed,
     ))
@@ -281,6 +298,36 @@ mod tests {
             t.csv(),
             ",\"a,b\",\"say \"\"hi\"\"\"\r\n\" x\",1,\"two\nlines\"\r\n"
         );
+    }
+
+    #[test]
+    fn a_models_numbers_come_with_its_table_and_bad_ones_are_dropped() {
+        let numbers = "kind	lm
+formula	y ~ x
+term	x	1	0.5	2	0.06	-0.1	2.1";
+        let text = file(&["a	3	1.5"])
+            + "ABOVE
+
+BELOW
+
+MODEL
+" + &escape(numbers)
+            + "
+";
+        let (t, _) = parse_table(&text).unwrap_or_default();
+        let m = t.model.unwrap_or_default();
+        assert_eq!(m.formula, "y ~ x");
+        assert!(m.term("x").is_some_and(|x| x.is_null()));
+        // numbers that do not read leave the table without them
+        let text = file(&["a	3	1.5"])
+            + "MODEL
+kind	glm
+";
+        let (t, _) = parse_table(&text).unwrap_or_default();
+        assert_eq!(t.rows.len(), 1);
+        assert!(t.model.is_none());
+        let (t, _) = parse_table(&(file(&["a	3	1.5"]) + "MODEL")).unwrap_or_default();
+        assert!(t.model.is_none(), "MODEL with nothing after it");
     }
 
     #[test]
