@@ -30,7 +30,7 @@ use crate::help_window::{HelpOut, HelpWindow};
 use crate::import_dialog::{DialogAction, ImportDialog};
 use crate::look::{self, Accent, Palette, Panel};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
-use crate::plan_window::{PlanData, PlanWindow};
+use crate::plan_window::{PlanData, PlanOut, PlanWindow};
 use crate::plugins_window::{PluginsOut, PluginsWindow};
 use crate::portable_offer::PortableOffer;
 use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
@@ -254,6 +254,8 @@ enum Action {
     OpenPlan,
     /// Help > Find data, or No data yet? in the plan (P8.6b).
     OpenFindData,
+    /// Write the kept plan as a pre-registration to this file (P8.6c).
+    ExportPlanTo(std::path::PathBuf),
     /// A step of the plan, opened in its dialog with the plan's values.
     OpenPlanStep(Box<rcraft_catalog::plan::Step>),
     /// Edit > Preferences...
@@ -397,6 +399,10 @@ pub struct App {
     feedback_window: FeedbackWindow,
     plan_window: PlanWindow,
     sources_window: SourcesWindow,
+    /// Where the kept plan is written (P8.6c), and the last command its
+    /// checklist has seen.
+    plan_path: Option<std::path::PathBuf>,
+    plan_seen: rcraft_engine::history::CommandId,
     help_window: HelpWindow,
     /// The first-run offer of a portable R, shown when no R is found (P1.2).
     portable: PortableOffer,
@@ -522,6 +528,8 @@ impl App {
             feedback_window: FeedbackWindow::default(),
             plan_window: PlanWindow::default(),
             sources_window: SourcesWindow::default(),
+            plan_path: None,
+            plan_seen: 0,
             prefs: prefs.clone(),
             help_window: HelpWindow::default(),
             portable: PortableOffer::default(),
@@ -1129,10 +1137,27 @@ impl App {
             }
             Action::OpenPlugins => self.plugins_window.open(plugins_folder().as_deref()),
             Action::OpenPrefs => self.prefs_window.open(&self.prefs),
-            Action::OpenPlan => self.plan_window.open(),
+            Action::OpenPlan => {
+                // a plan kept beside the script comes back with its checklist
+                if self.plan_window.kept().is_none() {
+                    if let Some(folder) = self.script_folder() {
+                        self.load_plan(&folder);
+                    }
+                }
+                self.plan_window.open();
+            }
+            Action::ExportPlanTo(path) => self.export_plan(&path),
             Action::OpenFindData => self.sources_window.open(),
             Action::OpenPlanStep(step) => {
-                self.perform(ctx, Action::OpenSpec(step.spec));
+                // Add to report (P8.6c) needs no data frame
+                let free = rcraft_catalog::report::REPORT_SPECS
+                    .iter()
+                    .any(|s| s.entry == step.spec.entry && s.menu == step.spec.menu);
+                if free {
+                    self.perform(ctx, Action::OpenFreeSpec(step.spec));
+                } else {
+                    self.perform(ctx, Action::OpenSpec(step.spec));
+                }
                 if self
                     .spec_dialog
                     .menu_path()
@@ -1534,6 +1559,18 @@ impl App {
                     return;
                 }
                 self.recent_projects.add(&file.display().to_string());
+                // the kept plan goes with the project (P8.6c), but never over a
+                // plan.md that is not an RCraft plan
+                if let Some(kept) = self.plan_window.kept() {
+                    let path = folder.join(rcraft_catalog::plan_file::FILE);
+                    let ours = !path.exists()
+                        || self.plan_path.as_ref() == Some(&path)
+                        || std::fs::read_to_string(&path)
+                            .is_ok_and(|t| rcraft_catalog::plan_file::Kept::parse(&t).is_ok());
+                    if ours && std::fs::write(&path, kept.to_markdown()).is_ok() {
+                        self.plan_path = Some(path);
+                    }
+                }
                 let code = project::save_code(&folder, &proj, self.package_index.mirror());
                 self.perform(
                     ctx,
@@ -1580,6 +1617,10 @@ impl App {
                 if let Ok(list) = std::fs::read_to_string(folder.join(&proj.packages)) {
                     self.packages_window.load_lock_text(&list);
                 }
+                // the project's own plan, if it has one (P8.6c)
+                self.plan_path = None;
+                self.plan_window.clear_kept();
+                self.load_plan(&folder);
                 self.start_folder = Some(folder);
             }
             Action::PickVariable(name) => self.picked_variable = name,
@@ -1705,6 +1746,150 @@ impl App {
                     .and_then(|e| e.working_dir())
                     .map(std::path::PathBuf::from)
             })
+    }
+
+    /// What the plan window asked for (P8.6a-c).
+    fn plan_asked(&mut self, ctx: &egui::Context, asked: PlanOut) {
+        match asked {
+            PlanOut::Open(step) => self.perform(ctx, Action::OpenPlanStep(Box::new(step))),
+            PlanOut::FindData => self.perform(ctx, Action::OpenFindData),
+            PlanOut::Keep(kept) => self.keep_plan(*kept),
+            PlanOut::Changed => self.write_plan(),
+            PlanOut::Export => {
+                let mut chooser = rfd::FileDialog::new()
+                    .set_title("Export the plan as a pre-registration")
+                    .set_file_name("preregistration.md")
+                    .add_filter("Markdown", &["md"]);
+                if let Some(dir) = self.plan_path.as_ref().and_then(|p| p.parent()) {
+                    chooser = chooser.set_directory(dir);
+                }
+                if let Some(path) = chooser.save_file() {
+                    self.perform(ctx, Action::ExportPlanTo(path));
+                }
+            }
+        }
+    }
+
+    /// Keep this plan: `plan.md` beside the script (or in R's working
+    /// folder). A plan.md there that is not the kept plan is not written over.
+    fn keep_plan(&mut self, kept: rcraft_catalog::plan_file::Kept) {
+        let Some(folder) = self.script_folder() else {
+            self.message = Some(
+                "Save the script, or start R, first: the plan is kept beside the script.".into(),
+            );
+            return;
+        };
+        let path = folder.join(rcraft_catalog::plan_file::FILE);
+        if path.exists() && self.plan_path.as_ref() != Some(&path) {
+            self.message = Some(format!(
+                "{} already exists; it was left as it is. Open Plan my analysis again to see \
+                 the plan kept there, or move that file first.",
+                path.display()
+            ));
+            return;
+        }
+        if let Err(e) = std::fs::write(&path, kept.to_markdown()) {
+            self.message = Some(format!("{}: {e}", path.display()));
+            return;
+        }
+        self.plan_seen = self.newest_command();
+        self.plan_window.set_kept(kept, &path.display().to_string());
+        self.plan_path = Some(path);
+    }
+
+    /// Writes the kept plan again (a tick or a note).
+    fn write_plan(&mut self) {
+        let (Some(path), Some(kept)) = (&self.plan_path, self.plan_window.kept()) else {
+            return;
+        };
+        if let Err(e) = std::fs::write(path, kept.to_markdown()) {
+            self.message = Some(format!("{}: {e}", path.display()));
+        }
+    }
+
+    /// Reads the plan kept in `folder`, if there is one RCraft can read.
+    fn load_plan(&mut self, folder: &std::path::Path) {
+        use rcraft_catalog::plan_file::{Kept, FILE, MAX_BYTES};
+        let path = folder.join(FILE);
+        let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_BYTES);
+        let Some(kept) = small
+            .then(|| std::fs::read_to_string(&path).ok())
+            .flatten()
+            .and_then(|t| Kept::parse(&t).ok())
+        else {
+            return;
+        };
+        self.plan_seen = self.newest_command();
+        self.plan_window.set_kept(kept, &path.display().to_string());
+        self.plan_path = Some(path);
+    }
+
+    /// The id of the newest command in the history (0 if none).
+    fn newest_command(&self) -> rcraft_engine::history::CommandId {
+        self.engine()
+            .and_then(|e| e.history().entries().last().map(|h| h.id))
+            .unwrap_or(0)
+    }
+
+    /// Ticks the kept plan's checklist from the dialogs run since last time,
+    /// and logs a Statistics dialog that is not in the plan.
+    fn tick_plan(&mut self) {
+        if self.plan_window.kept().is_none() {
+            return;
+        }
+        let mut runs = Vec::new();
+        let mut seen = self.plan_seen;
+        if let Some(engine) = self.engine() {
+            for h in engine
+                .history()
+                .entries()
+                .iter()
+                .filter(|h| h.id > self.plan_seen)
+            {
+                // commands finish in order: wait for the first still running
+                let Some(outcome) = h.outcome else {
+                    break;
+                };
+                seen = h.id;
+                if let (Outcome::Ok, Source::Menu(menu)) = (outcome, &h.source) {
+                    runs.push(menu.clone());
+                }
+            }
+        }
+        self.plan_seen = seen;
+        if runs.is_empty() {
+            return;
+        }
+        let today = rcraft_engine::package_index::today();
+        let mut changed = false;
+        if let Some(kept) = self.plan_window.kept_mut() {
+            for menu in &runs {
+                changed |= kept.ran(menu, &today);
+            }
+        }
+        if changed {
+            self.write_plan();
+        }
+    }
+
+    /// Writes the kept plan as a pre-registration to `path`.
+    fn export_plan(&mut self, path: &std::path::Path) {
+        let Some(kept) = self.plan_window.kept() else {
+            return;
+        };
+        let today = rcraft_engine::package_index::today();
+        // the main step's R, when the data frame it was made on is open
+        let code = self
+            .dataset
+            .as_deref()
+            .filter(|d| *d == kept.dataset)
+            .and_then(|d| self.dialog_context(d))
+            .and_then(|c| kept.plan().main.code(&c, self.prefs.style).ok());
+        let text = kept.preregistration(&today, code.as_deref());
+        self.message = Some(match std::fs::write(path, text) {
+            Ok(()) => format!("The pre-registration is in {}.", path.display()),
+            Err(e) => format!("{}: {e}", path.display()),
+        });
     }
 
     /// File > Open script...: an R script or a Stata do-file.
@@ -2324,16 +2509,15 @@ impl App {
                 .and_then(|name| self.engine().and_then(|e| e.table(name)))
                 .map_or(0, |t| t.nrow);
             let data = dialog_ctx.as_ref().map(|c| PlanData { ctx: c, rows });
-            if let Some(step) = self
-                .plan_window
-                .show(ctx, data, self.prefs.style, self.stata.on)
-            {
-                self.perform(ctx, Action::OpenPlanStep(Box::new(step)));
-            }
-            if self.plan_window.take_find_data() {
-                self.perform(ctx, Action::OpenFindData);
-            }
+            let today = rcraft_engine::package_index::today();
+            self.plan_window
+                .show(ctx, data, self.prefs.style, self.stata.on, &today);
         }
+        for asked in self.plan_window.take() {
+            self.plan_asked(ctx, asked);
+        }
+        // the kept plan's checklist ticks as its dialogs run
+        self.tick_plan();
 
         if self.sources_window.is_open() {
             self.sources_window.show(ctx);
@@ -4566,10 +4750,117 @@ mod tests {
         // No data yet? in the plan opens it too
         let mut app = App::new(&ctx);
         app.perform(&ctx, Action::OpenPlan);
-        app.plan_window.press_find_data();
+        app.plan_window.push(PlanOut::FindData);
         run_frame(&mut app, &ctx, vec![], 700.0);
         assert!(app.sources_window.is_open());
-        assert!(!app.plan_window.take_find_data());
+        assert!(app.plan_window.take().is_empty());
+    }
+
+    #[test]
+    fn a_kept_plan_is_written_read_back_reported_and_exported() {
+        use rcraft_catalog::plan::{Aim, Outcome};
+        let ctx = egui::Context::default();
+        let dir = std::env::temp_dir().join(format!("rcraft-plan-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temporary folder");
+        let script = dir.join("analysis.R");
+        let mut app = App::new(&ctx);
+        app.script_file
+            .save(&script, "# analysis\n")
+            .expect("the script saved");
+        app.perform(&ctx, Action::OpenPlan);
+        {
+            let a = app.plan_window.answers_mut();
+            a.aim = Aim::Compare;
+            a.outcome = Outcome::Number;
+            a.y = "score".into();
+            a.group = "tutoring".into();
+        }
+        app.plan_window.make(None);
+        let kept = app.plan_window.keep_now("", "2026-12-06");
+        app.plan_window
+            .push(PlanOut::Keep(Box::new(kept.expect("a plan to keep"))));
+        run_frame(&mut app, &ctx, vec![], 900.0);
+        let path = dir.join("plan.md");
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+        assert!(
+            read(&path).starts_with("# Analysis plan"),
+            "{:?}",
+            app.message
+        );
+        assert!(app.plan_window.kept().is_some());
+
+        // a note is written at once
+        if let Some(k) = app.plan_window.kept_mut() {
+            k.add_change("Used ranks: two outliers", "2026-12-07");
+        }
+        app.plan_window.push(PlanOut::Changed);
+        run_frame(&mut app, &ctx, vec![], 900.0);
+        assert!(read(&path).contains("2026-12-07: Used ranks: two outliers"));
+
+        // another session with the script there reads it back
+        let mut other = App::new(&ctx);
+        other
+            .script_file
+            .save(&script, "# analysis\n")
+            .expect("the script saved");
+        other.perform(&ctx, Action::OpenPlan);
+        assert!(other.plan_window.kept().is_some());
+        assert_eq!(other.plan_window.kept(), app.plan_window.kept());
+        run_frame(&mut other, &ctx, vec![], 900.0);
+
+        // the pre-registration
+        let pre = dir.join("preregistration.md");
+        app.perform(&ctx, Action::ExportPlanTo(pre.clone()));
+        let text = read(&pre);
+        assert!(
+            text.starts_with("# Pre-registration: Does score differ"),
+            "{text}"
+        );
+        assert!(text.contains("## 8. Changes from the plan"));
+        assert!(text.contains("Used ranks"));
+
+        // Add to report opens Add text to report with the plan in it
+        let step = app.plan_window.kept().map(|k| k.report_step());
+        app.perform(&ctx, Action::OpenPlanStep(Box::new(step.expect("a step"))));
+        assert!(app
+            .spec_dialog
+            .menu_path()
+            .is_some_and(|p| p.ends_with("Add text to report")));
+        let code = app
+            .spec_dialog
+            .code()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        assert!(
+            code.contains("Analysis plan") && code.contains("Planned analysis"),
+            "{code}"
+        );
+
+        // a plan.md that is not an RCraft plan is not written over
+        let mine = dir.join("mine");
+        std::fs::create_dir_all(&mine).expect("a folder");
+        std::fs::write(mine.join("plan.md"), "my own notes\n").expect("a file");
+        let mut third = App::new(&ctx);
+        third
+            .script_file
+            .save(&mine.join("analysis.R"), "# analysis\n")
+            .expect("the script saved");
+        third.perform(&ctx, Action::OpenPlan);
+        assert!(third.plan_window.kept().is_none());
+        third.plan_window.make(None);
+        let kept = third.plan_window.keep_now("", "2026-12-06");
+        third
+            .plan_window
+            .push(PlanOut::Keep(Box::new(kept.expect("a plan"))));
+        run_frame(&mut third, &ctx, vec![], 900.0);
+        assert_eq!(read(&mine.join("plan.md")), "my own notes\n");
+        assert!(third.plan_window.kept().is_none());
+        assert!(third
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("left as it is")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4625,6 +4916,71 @@ mod tests {
             .unwrap_or_default();
         assert!(code.contains("score ~ gpa + (1 | school)"), "{code}");
         run_frame(&mut app, &ctx, vec![], 700.0);
+
+        // kept (P8.6c), its checklist ticks as its dialogs run, and a
+        // Statistics dialog that is not in the plan is logged
+        let dir = std::env::temp_dir().join(format!("rcraft-plan-ticks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temporary folder");
+        app.script_file
+            .save(&dir.join("analysis.R"), "# analysis\n")
+            .expect("the script saved");
+        let kept = app.plan_window.keep_now("d", "2026-12-06");
+        app.plan_window
+            .push(PlanOut::Keep(Box::new(kept.expect("a plan"))));
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        let missing = app
+            .plan_window
+            .kept()
+            .and_then(|k| {
+                k.items
+                    .iter()
+                    .find(|i| i.role == rcraft_catalog::plan_file::Role::Check)
+            })
+            .map(|i| i.menu.clone())
+            .unwrap_or_default();
+        assert!(missing.contains("Missing"), "{missing}");
+        for (menu, code) in [
+            (missing.as_str(), "invisible(1)"),
+            (
+                "Statistics > Generalised models > Poisson model",
+                "invisible(2)",
+            ),
+        ] {
+            // one at a time: R takes the next command once it is ready
+            assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+            app.perform(&ctx, Action::Submit(Source::Menu(menu.into()), code.into()));
+        }
+        let ticked = frames_until(&mut app, &ctx, |a| {
+            a.plan_window.kept().is_some_and(|k| {
+                k.done_count() == 1 && k.changes.iter().any(|c| c.text.contains("Poisson"))
+            })
+        });
+        let runs: Vec<String> = app
+            .engine()
+            .map(|e| {
+                e.history()
+                    .entries()
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .map(|h| format!("{:?} {:?} {:?}", h.source, h.outcome, h.code))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            ticked,
+            "{:?}\n{runs:?}\nseen {}",
+            app.plan_window.kept(),
+            app.plan_seen
+        );
+        let text = std::fs::read_to_string(dir.join("plan.md")).unwrap_or_default();
+        assert!(text.contains("- [x] Look for missing values"), "{text}");
+        assert!(
+            text.contains("Poisson model, which is not in the plan"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

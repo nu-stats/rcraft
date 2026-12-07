@@ -2,15 +2,36 @@
 //! plan from `catalog::plan`. The window only draws; the rules, the R and the
 //! Stata lines come from the catalog. "Open dialog" hands a step back to the
 //! app, which opens that dialog with the plan's values filled in.
+//!
+//! The plan kept in the project (P8.6c): "Keep this plan" hands a
+//! `plan_file::Kept` to the app, which writes `plan.md`; once kept, the plan
+//! page shows the checklist (ticked by runs or by hand), the changes from the
+//! plan with a box for a note, Add to report and the pre-registration export.
 
 use eframe::egui::{self, RichText};
 use rcraft_catalog::plan::{self, Aim, Answers, Design, Field, Groups, Outcome, Plan, Step};
+use rcraft_catalog::plan_file::{Kept, Role};
 use rcraft_rcodegen::dialog::{Context, Style};
 
 /// The data the plan may use: the data frame's columns and its row count.
 pub struct PlanData<'a> {
     pub ctx: &'a Context,
     pub rows: usize,
+}
+
+/// What the window asks the app to do.
+#[derive(Debug)]
+pub enum PlanOut {
+    /// Open this step's dialog with its values.
+    Open(Step),
+    /// No data yet? Find data.
+    FindData,
+    /// Keep this plan: write it as `plan.md`.
+    Keep(Box<Kept>),
+    /// The kept plan changed (a tick or a note): write it again.
+    Changed,
+    /// Export the kept plan as a pre-registration.
+    Export,
 }
 
 #[derive(Default)]
@@ -21,10 +42,16 @@ pub struct PlanWindow {
     clusters: String,
     /// The plan made, shown instead of the questions.
     plan: Option<Plan>,
+    /// The answers the shown plan was made from.
+    made: Option<Answers>,
     /// The data frame the row count was last filled in from.
     filled_from: Option<String>,
-    /// No data yet? was pressed: the app opens Find data.
-    find_data: bool,
+    /// The plan kept in the project, and where.
+    kept: Option<Kept>,
+    kept_where: String,
+    /// The note being typed for the changes from the plan.
+    note: String,
+    out: Vec<PlanOut>,
 }
 
 impl PlanWindow {
@@ -36,9 +63,42 @@ impl PlanWindow {
         self.open
     }
 
-    /// Whether No data yet? was pressed since the last call.
-    pub fn take_find_data(&mut self) -> bool {
-        std::mem::take(&mut self.find_data)
+    /// What the window asked for since the last call.
+    pub fn take(&mut self) -> Vec<PlanOut> {
+        std::mem::take(&mut self.out)
+    }
+
+    pub fn kept(&self) -> Option<&Kept> {
+        self.kept.as_ref()
+    }
+
+    pub fn kept_mut(&mut self) -> Option<&mut Kept> {
+        self.kept.as_mut()
+    }
+
+    /// The plan kept at `place` (shown to the user): its answers come back
+    /// into the questions and its plan is shown.
+    pub fn set_kept(&mut self, kept: Kept, place: &str) {
+        self.answers = kept.answers.clone();
+        self.size = kept.answers.size.map(|n| n.to_string()).unwrap_or_default();
+        self.clusters = kept
+            .answers
+            .clusters
+            .map(|n| n.to_string())
+            .unwrap_or_default();
+        if !kept.dataset.is_empty() {
+            self.filled_from = Some(kept.dataset.clone());
+        }
+        self.plan = Some(plan::plan(&kept.answers, None));
+        self.made = Some(kept.answers.clone());
+        self.kept = Some(kept);
+        self.kept_where = place.to_string();
+    }
+
+    /// Forgets the kept plan (another project was opened).
+    pub fn clear_kept(&mut self) {
+        self.kept = None;
+        self.kept_where.clear();
     }
 
     #[cfg(test)]
@@ -47,13 +107,21 @@ impl PlanWindow {
     }
 
     #[cfg(test)]
-    pub fn press_find_data(&mut self) {
-        self.find_data = true;
+    pub fn push(&mut self, o: PlanOut) {
+        self.out.push(o);
     }
 
     #[cfg(test)]
     pub fn plan(&self) -> Option<&Plan> {
         self.plan.as_ref()
+    }
+
+    /// The plan shown, kept as it is now (Keep this plan).
+    pub fn keep_now(&self, dataset: &str, today: &str) -> Option<Kept> {
+        match (&self.plan, &self.made) {
+            (Some(p), Some(a)) => Some(Kept::new(a, p, dataset, today)),
+            _ => None,
+        }
     }
 
     /// Makes the plan from the answers (also the Make my plan button).
@@ -78,18 +146,20 @@ impl PlanWindow {
             a.others.clear();
         }
         self.plan = Some(plan::plan(&a, data.map(|d| d.ctx)));
+        self.made = Some(a);
     }
 
-    /// Draws the window; a step to open in its dialog comes back.
+    /// Draws the window; what it asks for waits in `take`.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         data: Option<PlanData>,
         style: Style,
         stata: bool,
-    ) -> Option<Step> {
+        today: &str,
+    ) {
         if !self.open {
-            return None;
+            return;
         }
         if let Some(d) = &data {
             if self.filled_from.as_deref() != Some(d.ctx.dataset.as_str()) {
@@ -98,7 +168,6 @@ impl PlanWindow {
             }
         }
         let mut open = true;
-        let mut out = None;
         egui::Window::new("Plan my analysis")
             .open(&mut open)
             .default_width(640.0)
@@ -106,7 +175,7 @@ impl PlanWindow {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.plan.is_some() {
-                        out = self.plan_page(ui, data.as_ref(), style, stata);
+                        self.plan_page(ui, data.as_ref(), style, stata, today);
                     } else {
                         self.questions(ui, data.as_ref());
                     }
@@ -115,7 +184,6 @@ impl PlanWindow {
         if !open {
             self.open = false;
         }
-        out
     }
 
     fn questions(&mut self, ui: &mut egui::Ui, data: Option<&PlanData>) {
@@ -179,7 +247,7 @@ impl PlanWindow {
             .on_hover_text("Real places to get data, public or restricted, by topic")
             .clicked()
         {
-            self.find_data = true;
+            self.out.push(PlanOut::FindData);
         }
         ui.horizontal(|ui| {
             ui.label("About how many rows (people or cases)?");
@@ -235,23 +303,64 @@ impl PlanWindow {
         data: Option<&PlanData>,
         style: Style,
         stata: bool,
-    ) -> Option<Step> {
-        let mut out = None;
+        today: &str,
+    ) {
         let Some(p) = &self.plan else {
-            return None;
+            return;
         };
+        // the kept plan's checklist shows when it is the plan on screen
+        let mut kept = self
+            .kept
+            .as_mut()
+            .filter(|k| Some(&k.answers) == self.made.as_ref());
+        let mut changed = false;
+        let mut open = None;
         ui.label(RichText::new(p.question.as_str()).heading());
         ui.add_space(6.0);
         heading(ui, "Suggested");
-        step_card(ui, &p.main, data, style, stata, true, &mut out);
+        step_card(ui, &p.main, data, style, stata, true, &mut open);
+        tick_row(
+            ui,
+            kept.as_deref_mut(),
+            Role::Main,
+            p.main.spec.menu,
+            today,
+            &mut changed,
+        );
         if let Some(s) = &p.simpler {
             heading(ui, "Simpler, or if the checks fail");
-            step_card(ui, s, data, style, stata, false, &mut out);
+            step_card(ui, s, data, style, stata, false, &mut open);
+            tick_row(
+                ui,
+                kept.as_deref_mut(),
+                Role::Simpler,
+                s.spec.menu,
+                today,
+                &mut changed,
+            );
         }
         heading(ui, "Check first");
         for c in &p.checks {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("• {}", c.text));
+                let item = kept.as_deref_mut().and_then(|k| {
+                    let i = k
+                        .items
+                        .iter()
+                        .position(|it| it.role == Role::Check && it.text == c.text)?;
+                    Some((k, i))
+                });
+                match item {
+                    Some((k, i)) => {
+                        let mut done = k.items.get(i).is_some_and(|it| it.done.is_some());
+                        if ui.checkbox(&mut done, c.text.as_str()).changed() {
+                            k.set_done(i, done, today);
+                            changed = true;
+                        }
+                    }
+                    None => {
+                        ui.label(format!("• {}", c.text));
+                    }
+                }
                 if let Some(s) = &c.step {
                     if ui
                         .add_enabled(data.is_some(), egui::Button::new("Open").small())
@@ -259,7 +368,7 @@ impl PlanWindow {
                         .on_disabled_hover_text("Open a data frame first")
                         .clicked()
                     {
-                        out = Some(s.clone());
+                        open = Some(s.clone());
                     }
                 }
             });
@@ -270,11 +379,137 @@ impl PlanWindow {
                 ui.label(format!("• {c}"));
             }
         }
+        let mut keep = false;
+        let mut export = false;
+        heading(ui, "Keep the plan in the project");
+        match kept {
+            Some(k) => {
+                ui.label(format!(
+                    "Kept as {}: {} of {} done. The boxes tick as the dialogs run; tick one \
+                     by hand for work done another way.",
+                    self.kept_where,
+                    k.done_count(),
+                    k.items.len()
+                ));
+                heading(ui, "Changes from the plan");
+                if k.changes.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "None so far. A Statistics dialog run that is not in the plan is \
+                             listed here; add a line on why.",
+                        )
+                        .weak(),
+                    );
+                }
+                for c in &k.changes {
+                    ui.label(format!("• {}: {}", c.date, c.text));
+                }
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.note)
+                            .hint_text("A change and why, e.g. used the log of income: skewed")
+                            .desired_width(380.0),
+                    );
+                    if ui
+                        .add_enabled(!self.note.trim().is_empty(), egui::Button::new("Add note"))
+                        .clicked()
+                    {
+                        k.add_change(&self.note, today);
+                        self.note.clear();
+                        changed = true;
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Add to report…")
+                        .on_hover_text("Opens Add text to report with the plan in a paragraph")
+                        .clicked()
+                    {
+                        open = Some(k.report_step());
+                    }
+                    if ui
+                        .button("Export as a pre-registration…")
+                        .on_hover_text(
+                            "A Markdown file under eight headings: the question, the data, the \
+                             variables, the analysis, the checks, how many, the limits, and \
+                             the changes",
+                        )
+                        .clicked()
+                    {
+                        export = true;
+                    }
+                });
+            }
+            None => {
+                let replaces = self.kept.is_some();
+                ui.label(
+                    RichText::new(
+                        "Save it as plan.md beside your script: a checklist that ticks as the \
+                         dialogs run, a list of changes from the plan, a paragraph for the \
+                         report and a pre-registration to export.",
+                    )
+                    .weak(),
+                );
+                let label = if replaces {
+                    "Keep this plan instead of the kept one"
+                } else {
+                    "Keep this plan"
+                };
+                keep = ui.button(label).clicked();
+            }
+        }
         ui.add_space(8.0);
-        if ui.button("Back to the questions").clicked() {
+        let back = ui.button("Back to the questions").clicked();
+        if let Some(s) = open {
+            self.out.push(PlanOut::Open(s));
+        }
+        if changed {
+            self.out.push(PlanOut::Changed);
+        }
+        if export {
+            self.out.push(PlanOut::Export);
+        }
+        if keep {
+            let dataset = data.map(|d| d.ctx.dataset.as_str()).unwrap_or_default();
+            if let Some(k) = self.keep_now(dataset, today) {
+                self.out.push(PlanOut::Keep(Box::new(k)));
+            }
+        }
+        if back {
             self.plan = None;
         }
-        out
+    }
+}
+
+/// The Done box under a step card, when the plan is kept.
+fn tick_row(
+    ui: &mut egui::Ui,
+    kept: Option<&mut Kept>,
+    role: Role,
+    menu: &str,
+    today: &str,
+    changed: &mut bool,
+) {
+    let Some(k) = kept else {
+        return;
+    };
+    let Some(i) = k
+        .items
+        .iter()
+        .position(|it| it.role == role && it.menu == menu)
+    else {
+        return;
+    };
+    let when = k.items.get(i).and_then(|it| it.done.clone());
+    let mut done = when.is_some();
+    let label = match &when {
+        Some(d) => format!("Done {d}"),
+        None => "Done".to_string(),
+    };
+    if ui.checkbox(&mut done, label).changed() {
+        k.set_done(i, done, today);
+        *changed = true;
     }
 }
 
