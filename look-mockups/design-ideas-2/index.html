@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RCraft design ideas</title>
+<style>@font-face{font-family:Inter;font-weight:400 500;src:url(fonts/Inter-Regular.ttf) format('truetype')}@font-face{font-family:Inter;font-weight:600 700;src:url(fonts/Inter-SemiBold.ttf) format('truetype')}</style>
+<style>
+:root{
+  --back:#ece4d8; --card:#fbf8f3; --card2:#f4eee5; --ink:#4f4237; --soft:#8c7d6e; --line:#e3d9cc;
+  --accent:#e8702a; --accent-soft:#f8dcc8; --good:#6f9a6a; --warn:#e0912f; --grey:#a59a8e; --link:#2350b8;
+  --mono:"Cascadia Mono",Consolas,"SF Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--back);color:var(--ink);font:14px/1.45 Inter,"Segoe UI",system-ui,sans-serif}
+a,.lnk{color:var(--link);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+button{font:inherit;cursor:pointer}
+.mockbar{background:#4f4237;color:#f6efe6;padding:8px 16px;font-size:13px;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.mockbar b{color:#fff}
+.mockbar .tip{opacity:.8}
+.app{max-width:1280px;margin:0 auto;padding:0 12px 12px}
+.menubar{display:flex;align-items:center;gap:18px;padding:10px 6px;font-size:15px;flex-wrap:wrap}
+.mark{width:24px;height:24px;border-radius:6px;background:#6a5546;color:#fff;display:grid;place-items:center;font-weight:600;font-size:13px}
+.menubar .name{font-weight:600}
+.menubar .m{cursor:pointer;padding:2px 4px;border-radius:5px}
+.menubar .m:hover{background:var(--card2)}
+.menubar .rv{margin-left:auto;color:var(--soft)}
+.grid{display:grid;grid-template-columns:250px 1fr;gap:12px}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+.side{padding:4px 6px}
+.tabs{display:flex;gap:22px;margin:4px 0 12px}
+.tabs span{cursor:pointer;color:var(--soft);font-weight:500;font-size:15px;padding-bottom:4px}
+.tabs span.on{color:var(--ink);border-bottom:3px solid var(--ink)}
+.df{background:var(--accent-soft);border-radius:8px;padding:6px 12px;font-family:var(--mono);display:flex;justify-content:space-between;margin-bottom:8px}
+.vars div{display:flex;gap:14px;align-items:baseline;padding:5px 12px;border-radius:6px;cursor:pointer}
+.vars div:hover,.vars div.sel{background:var(--card2)}
+.vars code{font-family:var(--mono);font-size:14px;min-width:38px}
+.vars i{color:var(--soft);font-size:12.5px}
+.sect{font-size:12px;letter-spacing:.09em;font-weight:600;margin:18px 0 6px;border-left:3px solid var(--accent);padding-left:8px}
+.props div{display:flex;justify-content:space-between;font-size:13px;padding:3px 2px}
+.props span:first-child{color:var(--soft)}
+.hist div{font-size:13px;padding:3px 0}
+.hist span{color:var(--link);margin-right:8px}
+.main{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--card);border-radius:14px;box-shadow:0 2px 12px rgba(110,80,50,.08);padding:14px 18px}
+.head{display:flex;align-items:center;gap:16px}
+.head h3{margin:0;font-size:16px;font-weight:600}
+.head .sub{color:var(--soft)}
+.head .right{margin-left:auto;display:flex;gap:8px}
+.btn{border:0;border-radius:8px;padding:6px 14px;background:var(--card2);color:var(--ink)}
+.btn.run{background:var(--accent);color:#fff;font-weight:500}
+.btn.small{padding:4px 10px;font-size:13px}
+pre,code.c{font-family:var(--mono);font-size:13px}
+.script pre{margin:8px 0 0;max-height:150px;overflow:auto;line-height:1.5}
+.script .ln{color:var(--grey);display:inline-block;width:22px}
+.cm{color:#8c7d6e}.st{color:#b4532a}.kw{color:#2350b8}
+.results{min-height:420px}
+.stream{max-height:none}
+.echo{font-family:var(--mono);font-size:13px;color:var(--soft);margin:10px 0 4px}
+.block{margin:10px 0 16px}
+table.coef{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;max-width:820px}
+table.coef th{font-weight:500;color:var(--soft);text-align:right;padding:4px 10px;font-size:12.5px}
+table.coef th:first-child{text-align:left}
+table.coef td{padding:6px 10px;text-align:right;font-family:var(--mono);font-size:13.5px;border-top:1px solid var(--line)}
+table.coef td:first-child{text-align:left;font-family:inherit}
+table.coef tr.null td{color:var(--grey)}
+table.coef tr.null td .lnk{color:#8ea0cc}
+table.coef td .vn{font-family:var(--mono);color:var(--soft);font-size:12px;margin-left:6px}
+.num{cursor:pointer;border-bottom:1px dotted #9fb0d8}
+.num:hover{background:#eef2fb}
+.note{color:var(--soft);font-size:12.5px;margin-top:6px}
+.tiles{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}
+.tile{background:var(--card2);border-radius:10px;padding:8px 18px;min-width:120px;text-align:center;cursor:pointer}
+.tile .lnk{font-size:13px}
+.tile .v{font-size:22px;font-weight:600;margin-top:2px}
+.plain{background:#fff;border-left:4px solid var(--accent);border-radius:10px;padding:12px 16px;margin:14px 0}
+.plain .tag{font-size:11.5px;letter-spacing:.09em;font-weight:600;color:var(--soft)}
+.plain h4{margin:6px 0;font-size:15px}
+.plain p{margin:4px 0}
+.plain .faded{color:var(--grey)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 5px 0 12px;vertical-align:middle}
+.checksline{margin:12px 0;display:flex;align-items:center;flex-wrap:wrap}
+.vizhead{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:18px 0 10px}
+.vizhead h4{margin:0;font-size:15px}
+.vizhead span{color:var(--soft);font-size:13px}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.viz{background:var(--card2);border-radius:12px;padding:10px;cursor:pointer;border:2px solid transparent}
+.viz:hover{border-color:var(--accent)}
+.viz .pic{background:#fff;border-radius:8px;height:130px;display:grid;place-items:center;overflow:hidden}
+.viz b{display:block;margin-top:8px}
+.viz span{display:block;color:var(--soft);font-size:12.5px}
+.viz .lnk{font-size:13px}
+.added{background:#fff;border-radius:10px;padding:10px 14px;margin:12px 0;border:1px solid var(--line)}
+.err{background:#fff4ec;border-left:4px solid var(--accent);border-radius:10px;padding:10px 14px;margin:10px 0}
+.err .said{font-family:var(--mono);font-size:12px;color:var(--soft);margin-top:6px}
+.command textarea{width:100%;border:1.5px solid #c9b9a6;border-radius:8px;background:#fff;padding:8px;font-family:var(--mono);font-size:13.5px;resize:vertical;min-height:58px;color:var(--ink)}
+.cmdrow{display:flex;gap:12px;align-items:flex-start;margin-top:8px}
+.cmdrow .btns{display:flex;flex-direction:column;gap:6px}
+.status{display:flex;gap:14px;align-items:center;color:var(--soft);font-size:13px;padding:8px 6px;flex-wrap:wrap}
+.pill{background:var(--card2);border-radius:20px;padding:3px 12px}
+/* overlay */
+.ov{position:fixed;inset:0;background:rgba(60,45,30,.25);display:none;align-items:flex-start;justify-content:center;padding:40px 12px;overflow:auto;z-index:10}
+.ov.on{display:flex}
+.pop{background:var(--card);border-radius:16px;box-shadow:0 12px 40px rgba(60,40,20,.25);padding:20px 24px;max-width:940px;width:100%}
+.pop h2{margin:0;font-size:20px;font-weight:600;display:inline}
+.pop .ctx{color:var(--soft);margin-left:10px}
+.pop .sec{font-weight:600;margin:14px 0 4px;color:var(--soft);font-size:13px}
+.pop .rows{display:grid;grid-template-columns:170px 1fr;gap:8px 16px;margin-top:12px}
+.pop .rows .k{font-family:var(--mono);font-size:15px}
+.pop .rows .k .pvl{font-size:14px;white-space:nowrap}
+.pop .rows .k small{display:block;font-family:Inter,sans-serif;color:var(--soft);font-size:11.5px}
+.pop .src{font-size:12.5px;color:var(--soft);margin:3px 0}
+.pop .foot{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
+.pop .esc{color:var(--soft);font-size:12.5px}
+.chk{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr;gap:8px 18px;margin-top:14px;font-size:13.5px}
+.chk .h{color:var(--soft);font-weight:600;font-size:12.5px}
+.chk small{display:block;color:var(--soft)}
+.chk b{font-weight:600}
+@media (max-width:700px){.chk{grid-template-columns:1fr}.chk .h{display:none}}
+.plots2{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:12px;align-items:start;margin-top:12px}
+@media (max-width:700px){.plots2{grid-template-columns:1fr}}
+.plotcard{background:var(--card2);border-radius:10px;padding:8px}
+.plotcard svg{background:#fff;border-radius:6px;width:100%;height:auto;display:block}
+.plotcard b{display:block;margin-top:6px;font-size:13px}
+.plotcard span{font-size:12px;color:var(--soft)}
+.seg{display:inline-flex;background:var(--card2);border-radius:8px;padding:2px}
+.seg button{border:0;background:none;padding:5px 12px;border-radius:6px;color:var(--soft)}
+.seg button.on{background:var(--accent);color:#fff}
+.code{background:var(--card2);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:13px;white-space:pre;overflow:auto}
+.figbox{background:var(--card2);border-radius:10px;padding:10px;margin-top:12px}
+.figbox svg{width:100%;height:auto;background:#fff;border-radius:6px;display:block}
+.apa{background:#fff;font-family:"Times New Roman",Times,serif;font-size:15px;padding:16px 22px;border-radius:6px;color:#222}
+.apa table{border-collapse:collapse;width:100%}
+.apa th,.apa td{padding:4px 10px;text-align:right}
+.apa th:first-child,.apa td:first-child{text-align:left}
+.apa thead tr{border-top:1.5px solid #222;border-bottom:1px solid #222}
+.apa tbody tr:last-child{border-bottom:1.5px solid #222}
+.slider{display:grid;grid-template-columns:160px 1fr 80px;gap:10px;align-items:center;margin:8px 0}
+.slider input{accent-color:var(--accent)}
+.big{font-size:34px;font-weight:600}
+.guide{width:100%;border-collapse:collapse;font-size:13.5px}
+.guide th{text-align:left;color:var(--soft);font-weight:600;font-size:12.5px;padding:6px 8px}
+.guide td{vertical-align:top;padding:8px;border-top:1px solid var(--line)}
+.guide td:first-child b{display:block}
+.guide small{color:var(--soft)}
+.datatab{overflow:auto;max-height:430px}
+.datatab table{border-collapse:collapse;font-family:var(--mono);font-size:12.5px}
+.datatab td,.datatab th{padding:3px 10px;text-align:right;border-bottom:1px solid var(--line)}
+.datatab th{position:sticky;top:0;background:var(--card);color:var(--soft)}
+.datatab td:first-child,.datatab th:first-child{text-align:left}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#4f4237;color:#fff;padding:8px 16px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+.toast.on{opacity:1}
+.mocknote{font-size:12px;color:var(--soft);font-style:italic}
+</style>
+</head>
+<body>
+<div class="mockbar"><b>Mockup</b><span>RCraft design ideas 1, 2, 3, 5, 7, 8, 9, 11, 13 and 14 (plan row P8.7). Not the real app; numbers are real R 4.4.3 output for <code>lm(mpg ~ wt + hp + drat, data = mtcars)</code>.</span><span class="tip">Try: click a coefficient name or number · a star · R² · Model checks · any Visualization · a variable (or Space) · Help &gt; Problems guide · type <code>lm(mpg ~ wgt + hp, data = cars)</code> in Command</span></div>
+<div class="app">
+  <div class="menubar">
+    <div class="mark">R</div><span class="name">RCraft</span>
+    <span class="m">File</span><span class="m">Edit</span><span class="m">Data</span><span class="m">Statistics</span><span class="m">Graphs</span><span class="m">Reports</span><span class="m">Packages</span><span class="m">Session</span><span class="m" id="helpMenu">Help</span>
+    <span class="rv">R 4.4.3</span>
+  </div>
+  <div class="grid">
+    <div class="side">
+      <div class="tabs"><span class="on">Variables</span><span>Objects</span></div>
+      <div class="df"><span>cars</span><span style="color:var(--accent)">▾</span></div>
+      <div class="vars" id="vars"></div>
+      <div class="sect">PROPERTIES</div>
+      <div class="props"><div><span>Data</span><span>cars</span></div><div><span>Observations</span><span>32</span></div><div><span>Variables</span><span>11</span></div><div><span>Missing</span><span>none</span></div></div>
+      <div class="sect">HISTORY <span id="hcount">4</span></div>
+      <div class="hist" id="hist"></div>
+    </div>
+    <div class="main">
+      <div class="card script">
+        <div class="head"><h3>Script</h3><span class="sub">Stata</span><div class="right"><button class="btn small">Find</button><button class="btn run small">▶ Run all</button></div></div>
+        <pre id="script"></pre>
+      </div>
+      <div class="card results">
+        <div class="tabs" id="rtabs"><span class="on" data-t="res">Results</span><span data-t="data">Data</span><span data-t="graph">Graph</span></div>
+        <div id="res" class="stream"></div>
+        <div id="data" class="datatab" hidden></div>
+        <div id="graph" hidden><p class="note">Figures you add to Results also show here.</p><div id="graphbox"></div></div>
+      </div>
+      <div class="card command">
+        <div class="head"><h3>Command</h3><span class="sub">Stata</span><span class="sub" style="font-size:12.5px">Page Up / Page Down: earlier commands</span></div>
+        <div class="cmdrow"><textarea id="cmd" placeholder="Type R code and press Enter (Shift+Enter: new line)"></textarea><div class="btns"><button class="btn run" id="runBtn">Run</button><button class="btn" disabled>Stop</button></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="status"><span class="pill">● R ready</span><span class="pill">cars: 32 observations × 11 variables</span><span>Working folder: (mockup)</span></div>
+</div>
+<div class="ov" id="ov"><div class="pop" id="pop"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const N = {
+"terms":["(Intercept)","wt","hp","drat"],
+"b": [29.3949000,-3.2279500,-0.0322304,1.6150500] ,
+"se": [6.15630000,0.79639800,0.00892454,1.22698000] ,
+"t": [4.77477,-4.05319,-3.61143,1.31628] ,
+"p":[ 5.13368e-05,0.000364296,0.00117841,0.198755 ],
+"lo": [16.7843000,-4.8593000,-0.0505115,-0.8983120] ,
+"hi": [42.0056000,-1.5966100,-0.0139493,4.1284100] ,
+"beta": [null,-0.524049,-0.366655,0.143279] ,
+"blo": [null,-0.7888940,-0.5746210,-0.0796934] ,
+"bhi": [null,-0.259204,-0.158688,0.366250] ,
+"r2": 0.836879 ,"ar2": 0.819402 ,"sigma": 2.56126 ,
+"F": 47.8839 ,"df1": 3 ,"df2": 28 ,"Fp": 3.7683e-11 ,
+"bp_p": 0.659686 ,"sw_p": 0.017442 ,"reset_p": 0.0150216 ,
+"vif": [2.86945,1.76931,2.03384] ,"cdmax": 0.349147 ,
+"infl":[ "Chrysler Imperial","Toyota Corolla","Lotus Europa","Maserati Bora" ],
+"names":[ "Mazda RX4","Mazda RX4 Wag","Datsun 710","Hornet 4 Drive","Hornet Sportabout","Valiant","Duster 360","Merc 240D","Merc 230","Merc 280","Merc 280C","Merc 450SE","Merc 450SL","Merc 450SLC","Cadillac Fleetwood","Lincoln Continental","Chrysler Imperial","Fiat 128","Honda Civic","Toyota Corolla","Toyota Corona","Dodge Challenger","AMC Javelin","Camaro Z28","Pontiac Firebird","Fiat X1-9","Porsche 914-2","Lotus Europa","Ford Pantera L","Ferrari Dino","Maserati Bora","Volvo 142E" ],
+"mpg": [21.0,21.0,22.8,21.4,18.7,18.1,14.3,24.4,22.8,19.2,17.8,16.4,17.3,15.2,10.4,10.4,14.7,32.4,30.4,33.9,21.5,15.5,15.2,13.3,19.2,27.3,26.0,30.4,15.8,19.7,15.0,21.4] ,
+"wt": [2.620,2.875,2.320,3.215,3.440,3.460,3.570,3.190,3.150,3.440,3.440,4.070,3.730,3.780,5.250,5.424,5.345,2.200,1.615,1.835,2.465,3.520,3.435,3.840,3.845,1.935,2.140,1.513,3.170,2.770,3.570,2.780] ,
+"hp": [110,110,93,110,175,105,245,62,95,123,123,180,180,180,205,215,230,66,52,65,97,150,150,245,175,66,91,113,264,175,335,109] ,
+"drat": [3.90,3.90,3.85,3.08,3.15,2.76,3.21,3.69,3.92,3.92,3.92,3.07,3.07,3.07,2.93,3.00,3.23,4.08,4.93,4.22,3.70,2.76,3.15,3.73,3.08,4.08,4.43,3.77,4.22,3.62,3.54,4.11] ,
+"fitted": [23.69100,22.86790,25.12660,20.44610,17.73790,19.29960,15.15900,23.05900,22.49600,20.65740,20.65740,15.41390,16.51140,16.35000,10.57300,9.80212,9.94513,26.75560,30.46800,28.19220,24.28740,17.65550,18.55980,15.12730,16.31750,27.61100,26.70880,26.95770,17.46900,20.65970,12.79120,23.54600] ,
+"resid": [-2.691040,-1.867910,-2.326590,0.953933,0.962145,-1.199560,-0.858995,1.340990,0.304019,-1.457420,-2.857420,0.986112,0.788608,-1.149990,-0.173035,0.597879,4.754870,5.644370,-0.067997,5.707830,-2.787360,-2.155510,-3.359750,-1.827270,2.882520,-0.311035,-0.708811,3.442260,-1.669000,-0.959657,2.208770,-2.145960] ,
+"cd": [0.0137882000,0.0069784200,0.0145790000,0.0046253500,0.0027352300,0.0156929000,0.0050269600,0.0104239000,0.0003437990,0.0084891000,0.0326317000,0.0027423900,0.0017986300,0.0037186400,0.0003302950,0.0051378000,0.3491470000,0.1182530000,0.0000734407,0.1558700000,0.0204466000,0.0378500000,0.0309351000,0.0223152000,0.0221137000,0.0004128720,0.0026724000,0.1537880000,0.0570826000,0.0029937600,0.1999910000,0.0140233000] ,
+"qx": [-1.2298600,-0.5334100,-1.0775200,0.6260990,0.5334100,-0.3601300,-0.1177700,0.8305110,0.2776900,-0.4450970,-1.6759400,0.7245140,0.4450970,-0.2776900,0.1177700,0.3601300,1.4178000,1.6759400,0.1970990,2.1538700,-1.4178000,-0.9467820,-2.1538700,-0.6260990,1.0775200,0.0391761,-0.0391761,1.2298600,-0.7245140,-0.1970990,0.9467820,-0.8305110] ,
+"qy": [-1.0754300,-0.7472970,-0.9379970,0.3940150,0.3889960,-0.5198930,-0.3604050,0.5575730,0.1239010,-0.5956340,-1.1678000,0.3981110,0.3186210,-0.4642310,-0.0750626,0.2653260,2.1243700,2.3001500,-0.0304620,2.3508700,-1.1230100,-0.9145790,-1.3552300,-0.7657980,1.1617200,-0.1274610,-0.2934200,1.5136700,-0.7675810,-0.3892090,1.1082000,-0.8684500] ,
+"sd":{"mpg": 6.02695 ,"wt": 0.978457 ,"hp": 68.5629 ,"drat": 0.534679 },
+"mean":{"mpg": 20.0906 ,"wt": 3.21725 ,"hp": 146.688 ,"drat": 3.59656 },
+"vcov": [37.9001000000,-3.6556500000,0.0022127900,-7.3010000000,-3.6556500000,0.6342500000,-0.0038425400,0.6057900000,0.0022127900,-0.0038425400,0.0000796475,-0.0004264230,-7.3010000000,0.6057900000,-0.0004264230,1.5054900000] 
+};
+const COLS = { "mpg":[21.0,21.0,22.8,21.4,18.7,18.1,14.3,24.4,22.8,19.2,17.8,16.4,17.3,15.2,10.4,10.4,14.7,32.4,30.4,33.9,21.5,15.5,15.2,13.3,19.2,27.3,26.0,30.4,15.8,19.7,15.0,21.4],"cyl":[6,6,4,6,8,6,8,4,4,6,6,8,8,8,8,8,8,4,4,4,4,8,8,8,8,4,4,4,8,6,8,4],"disp":[160.0,160.0,108.0,258.0,360.0,225.0,360.0,146.7,140.8,167.6,167.6,275.8,275.8,275.8,472.0,460.0,440.0,78.7,75.7,71.1,120.1,318.0,304.0,350.0,400.0,79.0,120.3,95.1,351.0,145.0,301.0,121.0],"hp":[110,110,93,110,175,105,245,62,95,123,123,180,180,180,205,215,230,66,52,65,97,150,150,245,175,66,91,113,264,175,335,109],"drat":[3.90,3.90,3.85,3.08,3.15,2.76,3.21,3.69,3.92,3.92,3.92,3.07,3.07,3.07,2.93,3.00,3.23,4.08,4.93,4.22,3.70,2.76,3.15,3.73,3.08,4.08,4.43,3.77,4.22,3.62,3.54,4.11],"wt":[2.620,2.875,2.320,3.215,3.440,3.460,3.570,3.190,3.150,3.440,3.440,4.070,3.730,3.780,5.250,5.424,5.345,2.200,1.615,1.835,2.465,3.520,3.435,3.840,3.845,1.935,2.140,1.513,3.170,2.770,3.570,2.780],"qsec":[16.46,17.02,18.61,19.44,17.02,20.22,15.84,20.00,22.90,18.30,18.90,17.40,17.60,18.00,17.98,17.82,17.42,19.47,18.52,19.90,20.01,16.87,17.30,15.41,17.05,18.90,16.70,16.90,14.50,15.50,14.60,18.60],"vs":[0,0,1,1,0,1,0,1,1,1,1,0,0,0,0,0,0,1,1,1,1,0,0,0,0,1,0,1,0,0,0,1],"am":[1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,1,1,1,1,1,1,1],"gear":[4,4,4,3,3,3,3,4,4,4,4,3,3,3,3,3,3,4,4,4,3,3,3,3,3,4,5,5,5,5,5,4],"carb":[4,4,1,1,2,1,4,2,2,4,4,3,3,3,4,4,4,1,2,1,1,2,2,4,2,1,2,2,4,6,8,2] };
+const LAB = {mpg:"Miles per gallon",hp:"Gross horsepower",drat:"Rear axle ratio",wt:"Weight (1,000 lb)"};
+const NICE = {wt:"Weight",hp:"Horsepower",drat:"Axle ratio"};
+const TCRIT = 2.048407; // qt(.975, 28)
+const T = ["wt","hp","drat"], idx = {wt:1,hp:2,drat:3};
+const $ = s => document.querySelector(s);
+const f = (x,d=2) => (x<0?"−":"") + Math.abs(x).toFixed(d);
+const fp = p => p < .001 ? "< .001" : "= " + p.toFixed(3).replace(/^0/,"");
+const pv = p => p < 0.00001 ? "< .00001" : p.toFixed(5);
+const pvLabel = p => `<span class="pvl">p-value: ${pv(p)}</span>`;
+const stars = p => p<.001?"***":p<.01?"**":p<.05?"*":p<.1?".":"";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),1800);}
+const UCLA = "https://stats.oarc.ucla.edu/";
+const SRC = {
+  fox:"Fox, J. (2016). Applied Regression Analysis and Generalized Linear Models (3rd ed.). Sage.",
+  cook:"Cook, R. D., & Weisberg, S. (1982). Residuals and Influence in Regression. Chapman and Hall.",
+  asa:"Wasserstein, R. L., & Lazar, N. A. (2016). The ASA statement on p-values: Context, process, and purpose. The American Statistician, 70(2), 129–133.",
+  gelmanhill:"Gelman, A., & Hill, J. (2007). Data Analysis Using Regression and Multilevel/Hierarchical Models. Cambridge University Press.",
+  kval:"Kvålseth, T. O. (1985). Cautionary note about R². The American Statistician, 39(4), 279–285.",
+  altman:"Altman, D. G., & Bland, J. M. (1995). Absence of evidence is not evidence of absence. BMJ, 311(7003), 485.",
+  gpd:"Gelman, A., Pasarica, C., & Dodhia, R. (2002). Let's practice what we preach: Turning tables into graphs. The American Statistician, 56(2), 121–130.",
+  kl:"Kastellec, J. P., & Leoni, E. L. (2007). Using graphs instead of tables in political science. Perspectives on Politics, 5(4), 755–771.",
+  wool:"Wooldridge, J. M. (2010). Econometric Analysis of Cross Section and Panel Data (2nd ed.). MIT Press.",
+  cm:"Cameron, A. C., & Miller, D. L. (2015). A practitioner's guide to cluster-robust inference. Journal of Human Resources, 50(2), 317–372."
+};
+function links(manualPath, ucla){
+  return `<div class="src" style="margin-top:12px">Read more <span class="lnk" onclick="toast('Mockup: opens RCraft\\'s own manual page')">RCraft manual › ${manualPath}</span></div>
+  <div class="src">Elsewhere <a href="${UCLA}" target="_blank" rel="noopener">UCLA statistics pages › ${ucla}</a> <span class="mocknote">(mockup: goes to the site's front page)</span></div>`;
+}
+function sources(keys){return `<div class="sec">Sources</div>` + keys.map(k=>`<div class="src">${SRC[k]}</div>`).join("");}
+function foot(extra=""){return `<div class="foot">${extra}<button class="btn" onclick="copyCites()">Copy citations</button><span class="esc">Esc closes</span></div>`;}
+function copyCites(){const t=[...document.querySelectorAll("#pop .src")].map(e=>e.textContent).filter(s=>/\(\d{4}\)/.test(s)).join("\n");navigator.clipboard?.writeText(t);toast("Citations copied");}
+function openCard(html){$("#pop").innerHTML=html;$("#ov").classList.add("on");$("#ov").scrollTop=0;}
+function closeCard(){$("#ov").classList.remove("on");}
+$("#ov").addEventListener("click",e=>{if(e.target.id==="ov")closeCard();});
+
+/* ---------- scales and plots ---------- */
+const lin=(d0,d1,r0,r1)=>v=>r0+(v-d0)/(d1-d0)*(r1-r0);
+const ext=(a,pad=0)=>{let lo=Math.min(...a),hi=Math.max(...a),p=(hi-lo)*pad;return[lo-p,hi+p];};
+function ticks(lo,hi,n=7){const s=Math.pow(10,Math.floor(Math.log10((hi-lo)/n)));const st=[1,2,2.5,5,10].map(m=>m*s).find(m=>(hi-lo)/m<=n)||s*10;const out=[];for(let v=Math.ceil(lo/st)*st;v<=hi+1e-9;v+=st)out.push(+v.toFixed(10));return out;}
+const ORANGE="#e8702a",GREY="#a59a8e",INK="#4f4237";
+function axes(w,h,m,xs,ys,X,Y,xl,yl){
+  let s="";
+  for(const t of xs)s+=`<line x1="${X(t)}" x2="${X(t)}" y1="${m.t}" y2="${h-m.b}" stroke="#efe8de"/><text x="${X(t)}" y="${h-m.b+14}" font-size="10" text-anchor="middle" fill="${GREY}">${t}</text>`;
+  for(const t of ys)s+=`<line x1="${m.l}" x2="${w-m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="#efe8de"/><text x="${m.l-5}" y="${Y(t)+3}" font-size="10" text-anchor="end" fill="${GREY}">${t}</text>`;
+  if(xl)s+=`<text x="${(m.l+w-m.r)/2}" y="${h-3}" font-size="11" text-anchor="middle" fill="${INK}">${xl}</text>`;
+  if(yl)s+=`<text transform="translate(11,${(m.t+h-m.b)/2}) rotate(-90)" font-size="11" text-anchor="middle" fill="${INK}">${yl}</text>`;
+  return s;
+}
+const svg=(w,h,inner,id="")=>`<svg ${id?`id="${id}"`:""} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="Inter, Segoe UI, sans-serif"><rect width="${w}" height="${h}" fill="#fff"/>${inner}</svg>`;
+const infl = new Set(N.infl.map(n=>N.names.indexOf(n)));
+
+function residPlot(w=420,h=260,full=true,id=""){
+  const m=full?{l:40,r:12,t:12,b:34}:{l:8,r:8,t:8,b:8};
+  const [x0,x1]=ext(N.fitted,.06),[y0,y1]=ext(N.resid,.12);
+  const X=lin(x0,x1,m.l,w-m.r),Y=lin(y0,y1,h-m.b,m.t);
+  let s=full?axes(w,h,m,ticks(x0,x1),ticks(y0,y1),X,Y,"Fitted mpg","Residual"):"";
+  s+=`<line x1="${m.l}" x2="${w-m.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="${GREY}"/>`;
+  N.fitted.forEach((x,i)=>{const o=infl.has(i);s+=`<circle cx="${X(x)}" cy="${Y(N.resid[i])}" r="${full?3.6:3}" fill="${o?ORANGE:GREY}"><title>${N.names[i]}</title></circle>`;if(o&&full)s+=`<text x="${X(x)+5}" y="${Y(N.resid[i])-4}" font-size="9.5" fill="${ORANGE}">${N.names[i]}</text>`;});
+  return svg(w,h,s,id);
+}
+function qqPlot(w=420,h=260,full=true){
+  const m=full?{l:40,r:12,t:12,b:34}:{l:8,r:8,t:8,b:8};
+  const [x0,x1]=ext(N.qx,.06),[y0,y1]=ext(N.qy,.1);
+  const X=lin(x0,x1,m.l,w-m.r),Y=lin(y0,y1,h-m.b,m.t);
+  let s=full?axes(w,h,m,ticks(x0,x1),ticks(y0,y1),X,Y,"Normal quantiles","Standardized residuals"):"";
+  s+=`<line x1="${X(x0)}" y1="${Y(x0)}" x2="${X(x1)}" y2="${Y(x1)}" stroke="${GREY}"/>`;
+  N.qx.forEach((x,i)=>{s+=`<circle cx="${X(x)}" cy="${Y(N.qy[i])}" r="3.2" fill="${infl.has(i)?ORANGE:GREY}"><title>${N.names[i]}</title></circle>`;});
+  return svg(w,h,s);
+}
+function xvec(wt,hp,drat){return[1,wt,hp,drat];}
+function predAt(x){const b=N.b,V=N.vcov;let y=0,v=0;for(let i=0;i<4;i++){y+=b[i]*x[i];for(let j=0;j<4;j++)v+=x[i]*V[i+4*j]*x[j];}return{y,se:Math.sqrt(v)};}
+function predPlot(w=420,h=260,full=true,id=""){
+  const m=full?{l:40,r:12,t:12,b:34}:{l:8,r:8,t:8,b:8};
+  const [x0,x1]=ext(N.wt,.05),[y0,y1]=ext(N.mpg,.08);
+  const X=lin(x0,x1,m.l,w-m.r),Y=lin(y0,y1,h-m.b,m.t);
+  let s=full?axes(w,h,m,ticks(x0,x1),ticks(y0,y1),X,Y,"Weight (1,000 lb)","Miles per gallon"):"";
+  const pts=[];for(let k=0;k<=40;k++){const wt=x0+(x1-x0)*k/40;const p=predAt(xvec(wt,N.mean.hp,N.mean.drat));pts.push([wt,p.y,p.se]);}
+  const up=pts.map(p=>`${X(p[0])},${Y(p[1]+TCRIT*p[2])}`),dn=pts.slice().reverse().map(p=>`${X(p[0])},${Y(p[1]-TCRIT*p[2])}`);
+  s+=`<polygon points="${up.concat(dn).join(" ")}" fill="${ORANGE}" opacity=".28"/>`;
+  s+=`<polyline points="${pts.map(p=>`${X(p[0])},${Y(p[1])}`).join(" ")}" fill="none" stroke="${ORANGE}" stroke-width="2"/>`;
+  N.wt.forEach((x,i)=>{s+=`<circle cx="${X(x)}" cy="${Y(N.mpg[i])}" r="${full?3.4:2.8}" fill="${GREY}"><title>${N.names[i]}</title></circle>`;});
+  return svg(w,h,s,id);
+}
+let coefMode="beta";
+function coefPlot(w=560,h=200,full=true,id=""){
+  const rows=T.slice().sort((a,b)=>Math.abs(N.beta[idx[b]])-Math.abs(N.beta[idx[a]]));
+  const val=t=>coefMode==="beta"?[N.beta[idx[t]],N.blo[idx[t]],N.bhi[idx[t]]]:[N.b[idx[t]],N.lo[idx[t]],N.hi[idx[t]]];
+  const m=full?{l:150,r:150,t:14,b:36}:{l:78,r:10,t:10,b:12};
+  const all=rows.flatMap(t=>val(t).slice(1)).concat([0]);
+  const [x0,x1]=ext(all,.1),X=lin(x0,x1,m.l,w-m.r);
+  const rh=(h-m.t-m.b)/rows.length;
+  let s="";
+  if(full)for(const t of ticks(x0,x1))s+=`<line x1="${X(t)}" x2="${X(t)}" y1="${m.t}" y2="${h-m.b}" stroke="#efe8de"/><text x="${X(t)}" y="${h-m.b+14}" font-size="10" text-anchor="middle" fill="${GREY}">${t}</text>`;
+  s+=`<line x1="${X(0)}" x2="${X(0)}" y1="${m.t}" y2="${h-m.b}" stroke="${GREY}"/>`;
+  rows.forEach((t,i)=>{const [v,lo,hi]=val(t),y=m.t+rh*(i+.5),nul=lo<0&&hi>0,c=nul?GREY:ORANGE;
+    s+=`<text x="${m.l-10}" y="${y+4}" font-size="${full?12:10.5}" text-anchor="end" fill="${nul?GREY:INK}">${full?LAB[t]:NICE[t]}</text>`;
+    s+=`<line x1="${X(lo)}" x2="${X(hi)}" y1="${y}" y2="${y}" stroke="${c}" stroke-width="3" opacity=".45"/><circle cx="${X(v)}" cy="${y}" r="5" fill="${c}"/>`;
+    if(full)s+=`<text x="${w-m.r+10}" y="${y+4}" font-size="11.5" fill="${nul?GREY:INK}">${f(v,coefMode==="beta"?2:3)} [${f(lo,coefMode==="beta"?2:3)}, ${f(hi,coefMode==="beta"?2:3)}]</text>`;});
+  if(full)s+=`<text x="${(m.l+w-m.r)/2}" y="${h-4}" font-size="10.5" text-anchor="middle" fill="${GREY}">${coefMode==="beta"?"change in mpg, in standard deviations, per standard deviation of the predictor":"change in mpg per unit of the predictor (its own units)"}</text>`;
+  return svg(w,h,s,id);
+}
+function histSvg(v,w=300,h=120){
+  const [x0,x1]=ext(v),k=8,bw=(x1-x0)/k||1,c=Array(k).fill(0);v.forEach(x=>c[Math.min(k-1,Math.floor((x-x0)/bw))]++);
+  const mx=Math.max(...c),m={l:6,r:6,t:8,b:18},X=lin(0,k,m.l,w-m.r),Y=lin(0,mx,h-m.b,m.t);
+  let s=c.map((n,i)=>`<rect x="${X(i)+1}" y="${Y(n)}" width="${X(1)-X(0)-2}" height="${h-m.b-Y(n)}" fill="${ORANGE}" opacity=".75" rx="2"/>`).join("");
+  const mean=v.reduce((a,b)=>a+b)/v.length,mxp=X((mean-x0)/bw);
+  s+=`<line x1="${mxp}" x2="${mxp}" y1="${m.t-4}" y2="${h-m.b}" stroke="${INK}"/><text x="${mxp+3}" y="${m.t+4}" font-size="9" fill="${INK}">mean</text>`;
+  s+=`<text x="${m.l}" y="${h-4}" font-size="9" fill="${GREY}">${+x0.toFixed(2)}</text><text x="${w-m.r}" y="${h-4}" font-size="9" text-anchor="end" fill="${GREY}">${+x1.toFixed(2)}</text>`;
+  return svg(w,h,s);
+}
+
+/* ---------- side panel, script, history ---------- */
+const VARS=["mpg","cyl","disp","hp","drat","wt","qsec","vs","am","gear","carb"];
+let selVar=null;
+$("#vars").innerHTML=VARS.map(v=>`<div data-v="${v}"><code>${v}</code>${LAB[v]?`<i>${LAB[v]}</i>`:""}</div>`).join("");
+$("#vars").addEventListener("click",e=>{const d=e.target.closest("[data-v]");if(!d)return;document.querySelectorAll("#vars div").forEach(x=>x.classList.remove("sel"));d.classList.add("sel");selVar=d.dataset.v;peek(selVar);});
+let SCRIPT=[["cm","# Fuel economy and weight, 32 cars (mtcars)"],["","cars <- mtcars"],["","attr(cars$mpg, \"label\") <- \"Miles per gallon\""],["","attr(cars$wt, \"label\") <- \"Weight (1,000 lb)\""],["","attr(cars$hp, \"label\") <- \"Gross horsepower\""],["","attr(cars$drat, \"label\") <- \"Rear axle ratio\""],["","fit <- lm(mpg ~ wt + hp + drat, data = cars)"]];
+function hl(l){return esc(l).replace(/(&quot;[^&]*&quot;)/g,'<span class="st">$1</span>').replace(/\b(lm|attr|summary|confint|scale|plot|predict|abline|dotchart|segments|data\.frame)\b/g,'<span class="kw">$1</span>');}
+function drawScript(){$("#script").innerHTML=SCRIPT.map((l,i)=>`<span class="ln">${i+1}</span>${l[0]==="cm"?`<span class="cm">${esc(l[1])}</span>`:hl(l[1])}`).join("\n");}
+let HIST=["Copied mtcars as cars","Labelled mpg, wt, hp, drat","Linear model of mpg, saved as fit","Results of fit"];
+function drawHist(){$("#hist").innerHTML=HIST.map((h,i)=>`<div><span>${i+1}</span>${esc(h)}</div>`).join("");$("#hcount").textContent=HIST.length;}
+drawScript();drawHist();
+
+/* ---------- results ---------- */
+function coefTable(){
+  const rows=[0,1,2,3].map(i=>{
+    const t=N.terms[i],nul=N.lo[i]<0&&N.hi[i]>0,name=i?`<span class="lnk" onclick="termCard('${t}')">${LAB[t]}</span><span class="vn">${t}</span>`:`<span class="lnk" onclick="interceptCard()">Intercept</span>`;
+    const st=stars(N.p[i]);
+    const d=i===2?3:2;
+    return `<tr class="${nul&&i?"null":""}"><td>${name}</td><td><span class="num" onclick="${i?`termCard('${t}')`:"interceptCard()"}">${f(N.b[i],i===2?3:2)}</span></td><td><span class="num" onclick="${i?`termCard('${t}')`:"interceptCard()"}">${f(N.se[i],i===2?3:2)}</span>${st?`<span class="lnk" style="margin-left:4px" onclick="starCard(${i})">${st}</span>`:""}</td><td><span class="num" onclick="${i?`termCard('${t}')`:"interceptCard()"}">${f(N.t[i])}</span></td><td>${f(N.lo[i],d)} to ${f(N.hi[i],d)}</td></tr>`;
+  }).join("");
+  return `<table class="coef"><thead><tr><th>Term</th><th>Estimate</th><th>Std. error</th><th>t</th><th>95% interval</th></tr></thead><tbody>${rows}</tbody></table>
+  <div class="note">Click a name or number for what it means here · click a star for the exact p · faded: a null finding at the 5% level</div>`;
+}
+const nGood=2,nLook=3,nDesign=1;
+function resultsBase(){
+  return `<div class="echo">&gt; fit &lt;- lm(mpg ~ wt + hp + drat, data = cars)<br>&gt; summary(fit)</div>
+  <div class="block">${coefTable()}
+  <div class="tiles">
+    <div class="tile" onclick="measureCard('r2')"><span class="lnk">R²</span><div class="v">${f(N.r2)}</div></div>
+    <div class="tile" onclick="measureCard('ar2')"><span class="lnk">Adjusted R²</span><div class="v">${f(N.ar2)}</div></div>
+    <div class="tile" onclick="measureCard('rse')"><span class="lnk">Residual SE</span><div class="v">${f(N.sigma)}</div></div>
+    <div class="tile" onclick="measureCard('F')"><span class="lnk">F test</span><div class="v">${f(N.F)}</div></div>
+  </div>
+  ${plainWords()}
+  <div class="checksline"><span class="lnk" style="font-weight:500" onclick="checksCard()">Model checks ›</span><span class="dot" style="background:var(--good)"></span>${nGood} fine<span class="dot" style="background:var(--warn)"></span>${nLook} worth a look<span class="dot" style="background:var(--grey)"></span>${nDesign} comes from the design</div>
+  <div class="vizhead"><h4>Visualizations</h4><span>tables and figures usually shown with a linear model · drawn from this model · click one to open, save or add it</span></div>
+  <div class="shelf">
+    <div class="viz" onclick="vizCard('coef')"><div class="pic">${coefPlot(220,120,false)}</div><b>Coefficient plot</b><span>Standardized β with 95% intervals</span><span class="lnk">Open ›</span></div>
+    <div class="viz" onclick="vizCard('pred')"><div class="pic">${predPlot(220,130,false)}</div><b>Predicted mpg by weight</b><span>Others held at their means</span><span class="lnk">Open ›</span></div>
+    <div class="viz" onclick="vizCard('resid')"><div class="pic">${residPlot(220,130,false)}</div><b>Residuals vs fitted</b><span>Checks the straight line</span><span class="lnk">Open ›</span></div>
+    <div class="viz" onclick="vizCard('table')"><div class="pic" style="font-family:Times New Roman,serif;font-size:11px;padding:6px;place-items:stretch">${apaTable(true)}</div><b>Table for a paper</b><span>APA style, with stars · Word, CSV</span><span class="lnk">Open ›</span></div>
+    <div class="viz" onclick="vizCard('whatif')"><div class="pic"><div style="text-align:center"><div style="color:var(--soft);font-size:12px">at the average car</div><div class="big" style="font-size:28px">${f(predAt(xvec(N.mean.wt,N.mean.hp,N.mean.drat)).y)} mpg</div></div></div><b>What would it predict?</b><span>Move a slider, read the mpg</span><span class="lnk">Open ›</span></div>
+  </div></div><div id="addedArea"></div>`;
+}
+function plainWords(){
+  const w=1,h=2,d=3;
+  return `<div class="plain"><div class="tag">IN PLAIN WORDS · mpg ~ wt + hp + drat, linear model</div>
+  <h4>Heavier and more powerful cars go fewer miles per gallon.</h4>
+  <p>Each extra 1,000 lb of weight goes with <b>${f(-N.b[w])} fewer mpg</b> (95% CI ${f(-N.hi[w])} to ${f(-N.lo[w])}), holding horsepower and axle ratio fixed.</p>
+  <p>Each extra 100 hp goes with <b>${f(-N.b[h]*100)} fewer mpg</b> (${f(-N.hi[h]*100)} to ${f(-N.lo[h]*100)}), holding weight fixed.</p>
+  <p class="faded">No clear link: rear axle ratio (b = ${f(N.b[d])}, p = ${N.p[d].toFixed(2)}). <span class="lnk" onclick="termCard('drat')">A null finding: what it does and does not say</span></p>
+  <p>On a common scale, weight matters most (β = ${f(N.beta[w])}), then horsepower (β = ${f(N.beta[h])}). Together they explain <b>${Math.round(N.r2*100)}%</b> of the variation in mpg (adjusted ${Math.round(N.ar2*100)}%).</p>
+  <p class="note">✓ 32 of 32 rows used · no missing values in mpg, wt, hp or drat</p>
+  <div class="foot" style="margin-top:8px"><button class="btn run small" onclick="copyApa()">Copy APA lines</button><button class="btn small" onclick="dlWord()">Copy table for Word</button><span class="note">APA · Chicago · AER in Preferences</span></div></div>`;
+}
+function apaLine(i){return `b = ${f(N.b[i],i===2?3:2)}, 95% CI [${f(N.lo[i],i===2?3:2)}, ${f(N.hi[i],i===2?3:2)}], t(28) = ${f(N.t[i])}, p ${fp(N.p[i])}`;}
+function copyApa(){const t=T.map(v=>`${LAB[v]}: ${apaLine(idx[v])}`).join("\n");navigator.clipboard?.writeText(t);toast("APA lines copied");}
+function apaTable(mini=false){
+  const r=T.map(t=>{const i=idx[t];return `<tr><td>${mini?NICE[t]:LAB[t]}</td><td>${f(N.b[i],i===2?3:2)}${mini?stars(N.p[i]).replace(".",""):`<sup>${stars(N.p[i]).replace(".","")}</sup>`}</td><td>${f(N.se[i],i===2?3:2)}</td>${mini?"":`<td>${f(N.lo[i],i===2?3:2)}, ${f(N.hi[i],i===2?3:2)}</td>`}<td>${f(N.beta[i]).replace(/^(−?)0/,"$1")}</td></tr>`;}).join("");
+  const head=`<tr><th>${mini?"":"Predictor"}</th><th>b</th><th>SE</th>${mini?"":"<th>95% CI</th>"}<th>β</th></tr>`;
+  return `<div class="${mini?"":"apa"}" style="${mini?"width:100%":""}"><div style="font-weight:bold">${mini?"Table 1":"Table 1"}</div>${mini?"":`<div style="font-style:italic;margin-bottom:6px">Regression of Miles per Gallon on Weight, Horsepower and Rear Axle Ratio</div>`}<table style="${mini?"width:100%;border-collapse:collapse;font-size:10.5px":""}"><thead style="${mini?"border-bottom:1px solid #333;border-top:1px solid #333":""}">${head}</thead><tbody>${r}</tbody></table><div style="font-size:${mini?"9px":"13px"};margin-top:4px"><i>Note.</i> N = 32. R² = ${f(N.r2).replace("0.",".")}, adjusted R² = ${f(N.ar2).replace("0.",".")}. ${mini?"":"β = standardized coefficient. "}* p &lt; .05. ** p &lt; .01. *** p &lt; .001.</div></div>`;
+}
+function renderResults(){$("#res").innerHTML=resultsBase();}
+renderResults();
+
+/* ---------- cards ---------- */
+function termCard(t){
+  const i=idx[t],b=N.b[i],nul=N.lo[i]<0&&N.hi[i]>0,unit={wt:"1,000 lb of weight",hp:"horsepower",drat:"unit of rear axle ratio"}[t];
+  const others=T.filter(x=>x!==t).map(x=>LAB[x].toLowerCase().replace(" (1,000 lb)","")).join(" and ");
+  const sdtxt={wt:`${Math.round(N.sd.wt*1000)} lb`,hp:`${f(N.sd.hp,1)} hp`,drat:f(N.sd.drat)}[t];
+  const pOnce=Math.round(1/N.p[i]);
+  const rank=T.slice().sort((a,c)=>Math.abs(N.beta[idx[c]])-Math.abs(N.beta[idx[a]])).indexOf(t);
+  const pText=nul?`Above 0.05, so the null (no link) is not rejected. That is not proof of no link: with 32 cars a small one may be too small to see.`:`If ${LAB[t].toLowerCase().replace(" (1,000 lb)","")} had no link with mpg, an estimate this far from zero would turn up about once in ${pOnce.toLocaleString()} samples. It is not the chance the finding is wrong, nor how big the effect is.`;
+  openCard(`<h2>${t}</h2><span class="ctx">${LAB[t]} · in mpg ~ wt + hp + drat</span>${nul?`<span class="pill" style="float:right;font-size:12px">null finding at the 5% level</span>`:""}
+  <div class="rows">
+   <div class="k">${f(b,3)}<small>Estimate</small></div><div>${nul?`Not read as a size. With p = ${N.p[i].toFixed(2)} the data fit no link between ${LAB[t].toLowerCase()} and mpg once weight and horsepower are held fixed.`:`Each extra ${unit} goes with ${f(Math.abs(b),3)} ${b<0?"fewer":"more"} mpg on average, holding ${others} fixed.${t==="hp"?` Per 100 hp: ${f(Math.abs(b)*100)} mpg.`:""}`}</div>
+   <div class="k">${f(N.beta[i])}<small>Standardized β</small></div><div>One SD more ${LAB[t].toLowerCase().replace(" (1,000 lb)","")} (${sdtxt}) goes with ${f(Math.abs(N.beta[i]))} SD ${N.beta[i]<0?"fewer":"more"} mpg (${f(Math.abs(N.beta[i])*N.sd.mpg)} mpg). On this common scale it is ${["the largest","second","the smallest"][rank]} of the three.</div>
+   <div class="k">${f(N.se[i],3)}<small>Std. error</small></div><div>How far the estimate would move from sample to sample. 95% interval: ${f(N.lo[i],3)} to ${f(N.hi[i],3)}${nul?", which includes zero":""}.</div>
+   <div class="k">${f(N.t[i])}<small>t value</small></div><div>The estimate is ${f(Math.abs(N.t[i]))} standard errors ${N.t[i]<0?"below":"above"} zero; ${Math.abs(N.t[i])>TCRIT?"far more than chance alone tends to give":"chance alone often gives that much"}.</div>
+   <div class="k">${pvLabel(N.p[i])}</div><div>${pText}</div>
+  </div>
+  ${nul?`<div class="sec">How it is usually reported</div><div>As a null finding, with its size and interval, without reading the size: ${apaLine(i)}.</div>`:`<div class="sec">Watch out</div><div>These 32 cars show an association, not proof that ${LAB[t].toLowerCase().replace(" (1,000 lb)","")} causes lower mpg.</div>`}
+  ${links("Linear models › "+(nul?"Results that are not significant":"Reading coefficients"),"regression output, annotated")}
+  ${sources(nul?["altman","asa"]:["gelmanhill","asa"])}
+  ${foot()}`);
+}
+function interceptCard(){
+  openCard(`<h2>Intercept</h2><span class="ctx">in mpg ~ wt + hp + drat</span>
+  <div class="rows"><div class="k">${f(N.b[0])}<small>Estimate</small></div><div>The mpg the line gives a car of 0 lb, 0 hp and axle ratio 0. No such car exists, so it is not read on its own; it sets where the line sits.</div>
+  <div class="k">${f(N.se[0])}<small>Std. error</small></div><div>Large because 0 is far outside the data. Centre the predictors (Data › Center) to get an intercept for the average car.</div></div>
+  ${links("Linear models › The intercept","regression output, annotated")}${sources(["gelmanhill"])}${foot()}`);
+}
+function starCard(i){
+  const t=N.terms[i];
+  openCard(`<h2>${stars(N.p[i])}</h2><span class="ctx">${i?LAB[t]:"Intercept"}</span>
+  <div class="rows"><div class="k">${pvLabel(N.p[i])}</div><div>The stars only say which line p falls under: *** below 0.001, ** below 0.01, * below 0.05, . below 0.1. A paper usually gives the exact p (here p-value: ${pv(N.p[i])}) or the interval.</div></div>
+  ${links("Linear models › Reading coefficients","regression output, annotated")}${sources(["asa"])}${foot()}`);
+}
+const MEAS={
+  r2:{h:"R²",v:()=>f(N.r2),what:`The share of the car-to-car differences in mpg that the model accounts for. ${f(N.r2)} means weight, horsepower and axle ratio together account for ${Math.round(N.r2*100)}% of them.`,why:`${100-Math.round(N.r2*100)}% is left unexplained. R² never falls when you add a predictor, even a useless one, so to compare models use Adjusted R² (${f(N.ar2)}) or AIC.`,watch:"A high R² does not mean the model is right or causal. Check the residuals too.",m:"Linear models › Measures of fit",src:["kval","fox"]},
+  ar2:{h:"Adjusted R²",v:()=>f(N.ar2),what:`R² with a charge for each predictor: ${f(N.ar2)} here. It can fall when a predictor adds less than chance would.`,why:`Use it to compare models with different numbers of predictors on the same rows. Here it is ${f(N.r2-N.ar2)} below R², a small charge for three predictors.`,watch:"Still not a test; Compare models gives the F test between nested models.",m:"Linear models › Measures of fit",src:["kval","fox"]},
+  rse:{h:"Residual standard error",v:()=>f(N.sigma),what:`The typical distance between a car's mpg and the line: about ${f(N.sigma)} mpg, on ${N.df2} degrees of freedom.`,why:`In mpg, so it is easy to judge: a prediction for one car is usually off by up to about ${f(2*N.sigma,1)} mpg either way.`,watch:"It assumes the spread is even; Model checks tests that (Breusch–Pagan).",m:"Linear models › Measures of fit",src:["fox"]},
+  F:{h:"F test",v:()=>f(N.F),what:`Tests whether all three slopes are zero together: F(${N.df1}, ${N.df2}) = ${f(N.F)}, p-value: ${pv(N.Fp)}.`,why:"A small p says the predictors together tell you something about mpg. It says nothing about which one.",watch:"Almost always small with real predictors, so it is rarely the finding a paper reports.",m:"Linear models › The F test",src:["fox","asa"]}
+};
+function measureCard(k){const M=MEAS[k];openCard(`<h2>${M.h}</h2><span class="ctx">${M.v()} in this model</span>
+  <div class="sec">What it is</div><div>${M.what}</div><div class="sec">Why it matters here</div><div>${M.why}</div><div class="sec">Watch out</div><div>${M.watch}</div>
+  ${links(M.m,"regression output, annotated")}${sources(M.src)}${foot()}`);}
+
+function checksCard(){
+  const vmax=Math.max(...N.vif);
+  const row=(c,name,test,look,est,pv,tryt)=>`<div><span class="dot" style="margin-left:0;background:${c}"></span><b>${name}</b><small>${test}</small>${tryt?`<span class="lnk" style="font-size:12.5px" onclick="toast('Mockup: runs the remedy and shows it side by side')">Try: ${tryt}</span>`:""}</div><div>${look}</div><div>${est}</div><div>${pv}</div>`;
+  openCard(`<h2>Model checks</h2><span class="ctx">in mpg ~ wt + hp + drat · run after every model · biased = off on average, however many observations</span>
+  <div class="plots2">
+   <div class="plotcard">${residPlot(360,210)}<b>Residuals vs fitted</b><span>a slight bend: see straight-line form</span></div>
+   <div class="plotcard">${qqPlot(360,210)}<b>Normal Q–Q</b><span>the top end lifts: see normal residuals</span></div>
+   <div><b>In short:</b> the slopes and their signs hold up, but the line may bend a little and ${N.infl.length} cars (most of all ${N.infl[0]}) pull hard. Worth a refit with a curve, and one without those cars, side by side.</div>
+  </div>
+  <div class="chk">
+   <div class="h">Check and result</div><div class="h">What to look for</div><div class="h">If it fails: estimates</div><div class="h">If it fails: p-values</div>
+   ${row("var(--warn)","Straight-line form",`RESET p = ${N.reset_p.toFixed(3)}`,"a bend in residuals vs fitted","<b>Biased: the slopes average over a curve.</b>","Can mislead either way.","a curve, or log(mpg)")}
+   ${row("var(--good)","Even spread",`Breusch–Pagan p = ${N.bp_p.toFixed(2)}`,"a funnel in residuals vs fitted","Unbiased.","Standard errors off, so p-values and intervals off.")}
+   ${row("var(--warn)","Normal residuals",`Shapiro–Wilk p = ${N.sw_p.toFixed(3)}`,"points leaving the line in the Q–Q plot","Unbiased.","Rough with 32 observations; fine with many.","bootstrap intervals")}
+   ${row("var(--good)","Predictors not tangled",`largest VIF ${vmax.toFixed(2)} (weight)`,"a VIF above 5 to 10","Unbiased, but unstable.","Standard errors inflated: real effects can look null.")}
+   ${row("var(--warn)","No car pulls too hard",`${N.infl.length} cars; Cook's D up to ${N.cdmax.toFixed(2)}`,`Cook's D above 4/n = ${(4/32).toFixed(2)}`,"Can be pulled toward a few cars.","Can swing either way.","refit without them, side by side")}
+   ${row("var(--grey)","Independent observations","No test: comes from how the data were collected","repeats, groups, time order","Usually unbiased.","Standard errors too small: false findings.","clustered standard errors, mixed model")}
+  </div>
+  ${links("Linear models › Checking a model","regression diagnostics")}${sources(["fox","cook"])}${foot()}`);
+}
+
+/* ---------- visualizations: open, save, add ---------- */
+const RCODE={
+  coef:()=>coefMode==="beta"?`z  <- lm(scale(mpg) ~ scale(wt) + scale(hp) + scale(drat), data = cars)\nci <- confint(z)[-1, ]\ndotchart(coef(z)[-1], xlim = range(ci)); abline(v = 0)\nsegments(ci[, 1], 1:3, ci[, 2], 1:3)`:`ci <- confint(fit)[-1, ]\ndotchart(coef(fit)[-1], xlim = range(ci)); abline(v = 0)\nsegments(ci[, 1], 1:3, ci[, 2], 1:3)`,
+  pred:()=>`nd <- data.frame(wt = seq(min(cars$wt), max(cars$wt), length.out = 50),\n                 hp = mean(cars$hp), drat = mean(cars$drat))\np  <- predict(fit, nd, interval = "confidence")\nplot(mpg ~ wt, data = cars)\nmatlines(nd$wt, p, lty = c(1, 2, 2))`,
+  resid:()=>`plot(fit, which = 1)`,
+  table:()=>`modelsummary::modelsummary(fit, stars = TRUE, output = "table1.docx")`,
+  whatif:()=>{const s=whatif();return `predict(fit, data.frame(wt = ${s.wt}, hp = ${s.hp}, drat = ${s.drat}),\n        interval = "prediction")`;}
+};
+const VIZ={
+  coef:{h:"Coefficient plot",ctx:()=>`${coefMode==="beta"?"standardized β":"slopes in their own units"} with 95% intervals · in mpg ~ wt + hp + drat`,fig:()=>coefPlot(720,220,true,"figsvg"),read:()=>`<b>Reading it:</b> weight matters most. A car one standard deviation heavier (${Math.round(N.sd.wt*1000)} lb) gets about ${f(Math.abs(N.beta[1])*N.sd.mpg,1)} mpg less, with horsepower and axle ratio held fixed. Horsepower comes next (${f(N.sd.hp,1)} hp more, about ${f(Math.abs(N.beta[2])*N.sd.mpg,1)} mpg less). Axle ratio's line crosses zero, so it is drawn faded.`,why:"Why a plot: Gelman, Pasarica & Dodhia (2002); Kastellec & Leoni (2007)",src:["gpd","kl"]},
+  pred:{h:"Predicted mpg by weight",ctx:()=>"horsepower and axle ratio held at their means · 95% confidence band",fig:()=>predPlot(720,330,true,"figsvg"),read:()=>`<b>Reading it:</b> at average horsepower (${f(N.mean.hp,0)} hp) and axle ratio (${f(N.mean.drat)}), the line falls ${f(-N.b[1])} mpg for each 1,000 lb. The band is where the average car of that weight is likely to be; single cars spread wider.`,why:"Why a plot: Gelman, Pasarica & Dodhia (2002)",src:["gpd"]},
+  resid:{h:"Residuals vs fitted",ctx:()=>"checks the straight line and the even spread · orange: cars with Cook's D above 4/n",fig:()=>residPlot(720,330,true,"figsvg"),read:()=>`<b>Reading it:</b> points should scatter evenly around zero. Here the ends sit a little high (a slight bend, RESET p = ${N.reset_p.toFixed(3)}), and ${N.infl.length} cars pull hard. <span class="lnk" onclick="checksCard()">All model checks ›</span>`,why:"Why this plot: Fox (2016); Cook & Weisberg (1982)",src:["fox","cook"]},
+  table:{h:"Table for a paper",ctx:()=>"APA style (7th ed.), with stars · Chicago and AER in Preferences",fig:()=>apaTable(false),read:()=>`<b>Ready to download:</b> Word keeps the table as a real table you can edit; CSV opens in Excel.`,why:"",src:[]},
+  whatif:{h:"What would it predict?",ctx:()=>"move a slider, read the mpg · from this model's slopes and their uncertainty",fig:()=>whatifUI(),read:()=>"",why:"",src:[]}
+};
+function vizCard(k){
+  const V=VIZ[k],isFig=k!=="table"&&k!=="whatif";
+  const seg=k==="coef"?`<div style="margin-top:12px"><span class="seg"><button class="${coefMode==="beta"?"on":""}" onclick="coefMode='beta';vizCard('coef');renderResults()">Standardized β</button><button class="${coefMode!=="beta"?"on":""}" onclick="coefMode='raw';vizCard('coef');renderResults()">Slopes in their own units</button></span> <span class="note" style="margin-left:10px">Order: largest effect first</span></div>`:"";
+  const saves=isFig?`<button class="btn" onclick="savePng()">Save as PNG</button><button class="btn" onclick="saveSvg()">Save as SVG</button><button class="btn" onclick="savePdf('${k}')">Save as PDF</button>`:k==="table"?`<button class="btn" onclick="dlWord()">Download Word (.doc)</button><button class="btn" onclick="dlCsv()">Download CSV</button><button class="btn" onclick="copyApa()">Copy APA lines</button>`:"";
+  openCard(`<h2>${V.h}</h2><span class="ctx">${V.ctx()}</span>${seg}
+  <div class="figbox" id="figbox">${V.fig()}</div>
+  ${V.read()?`<p>${V.read()}</p>`:""}
+  <div class="sec">The R it adds to your Script</div><div class="code" id="rcode">${esc(RCODE[k]())}</div>
+  <div class="foot"><button class="btn run" onclick="addToResults('${k}')">Add to Results</button>${saves}<button class="btn" onclick="navigator.clipboard?.writeText(document.getElementById('rcode').textContent);toast('R code copied')">Copy R code</button><span class="esc">Esc closes</span></div>
+  ${V.why?`<div class="src" style="margin-top:10px">${V.why} · <span class="lnk" onclick="copyCites()">Copy citations</span></div><div hidden>${V.src.map(s=>`<div class="src">${SRC[s]}</div>`).join("")}</div>`:""}`);
+  if(k==="whatif")bindWhatif();
+}
+let WI={wt:+N.mean.wt.toFixed(2),hp:Math.round(N.mean.hp),drat:+N.mean.drat.toFixed(2)};
+function whatif(){return WI;}
+function whatifUI(){
+  const sl=(k,lab,min,max,step)=>`<div class="slider"><span>${lab}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${WI[k]}" data-k="${k}"><span id="wv_${k}">${WI[k]}</span></div>`;
+  return `<div style="background:#fff;border-radius:8px;padding:14px 18px">${sl("wt","Weight (1,000 lb)",1.5,5.4,0.05)}${sl("hp","Gross horsepower",52,335,1)}${sl("drat","Rear axle ratio",2.76,4.93,0.01)}<div id="wiout" style="margin-top:12px"></div></div>`;
+}
+function bindWhatif(){
+  const upd=()=>{const p=predAt(xvec(WI.wt,WI.hp,WI.drat)),pi=TCRIT*Math.sqrt(p.se*p.se+N.sigma*N.sigma),ci=TCRIT*p.se;
+    const out=WI.wt<1.51||WI.wt>5.43||WI.hp<52||WI.hp>335?`<div class="note" style="color:var(--accent)">Outside the cars in the data: the line is not checked here.</div>`:"";
+    $("#wiout").innerHTML=`<div class="big">${f(p.y)} mpg</div><div class="note">average car like this ${f(p.y-ci,1)} to ${f(p.y+ci,1)} · one car ${f(p.y-pi,1)} to ${f(p.y+pi,1)} (95%)</div>${out}`;
+    document.querySelectorAll("#wiout ~ x");const rc=$("#rcode");if(rc)rc.textContent=RCODE.whatif();};
+  document.querySelectorAll("#figbox input[type=range]").forEach(r=>r.addEventListener("input",()=>{WI[r.dataset.k]=+r.value;$("#wv_"+r.dataset.k).textContent=r.value;upd();}));
+  upd();
+}
+function addToResults(k){
+  const V=VIZ[k];let body;
+  if(k==="whatif"){const p=predAt(xvec(WI.wt,WI.hp,WI.drat));body=`<div class="echo">&gt; ${esc(RCODE.whatif()).replace(/\n/g,"<br>")}</div><div class="code">     fit   lwr   upr\n1 ${p.y.toFixed(2)}  ${(p.y-TCRIT*Math.sqrt(p.se**2+N.sigma**2)).toFixed(2)}  ${(p.y+TCRIT*Math.sqrt(p.se**2+N.sigma**2)).toFixed(2)}</div>`;}
+  else body=`<div class="echo">&gt; ${esc(RCODE[k]()).replace(/\n/g,"<br>&gt; ")}</div>${k==="table"?apaTable(false):`<div style="max-width:720px">${V.fig().replace('id="figsvg"',"")}</div>`}`;
+  const div=document.createElement("div");div.className="added";div.innerHTML=`<div class="note" style="margin-top:0">${V.h} · added from Visualizations</div>${body}`;
+  $("#addedArea").appendChild(div);
+  if(k!=="table"&&k!=="whatif"){$("#graphbox").innerHTML=`<div style="max-width:720px">${V.fig().replace('id="figsvg"',"")}</div>`;}
+  RCODE[k]().split("\n").forEach(l=>SCRIPT.push(["",l]));drawScript();
+  HIST.push(V.h);drawHist();
+  closeCard();div.scrollIntoView({behavior:"smooth",block:"center"});toast(`${V.h} added to Results, R added to Script`);
+}
+function download(name,blob){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+function svgText(){const s=document.querySelector("#figsvg");return new XMLSerializer().serializeToString(s);}
+function saveSvg(){download("figure.svg",new Blob([svgText()],{type:"image/svg+xml"}));toast("figure.svg saved");}
+function savePng(){const s=document.querySelector("#figsvg"),w=+s.getAttribute("width"),h=+s.getAttribute("height"),img=new Image();
+  img.onload=()=>{const c=document.createElement("canvas");c.width=w*2;c.height=h*2;const x=c.getContext("2d");x.scale(2,2);x.drawImage(img,0,0);c.toBlob(b=>{download("figure.png",b);toast("figure.png saved");});};
+  img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svgText());}
+function savePdf(k){const w=window.open("","_blank");if(!w){toast("Allow pop-ups to save as PDF");return;}w.document.write(`<title>${VIZ[k].h}</title><body style="margin:24px">${svgText()}<script>setTimeout(()=>print(),300)<\/script></body>`);w.document.close();toast("Choose “Save as PDF” in the print window");}
+function dlCsv(){const r=[["Predictor","b","SE","CI_low","CI_high","t","p","beta"]].concat(T.map(t=>{const i=idx[t];return[LAB[t],N.b[i],N.se[i],N.lo[i],N.hi[i],N.t[i],N.p[i],N.beta[i]];}));
+  download("table1.csv",new Blob([r.map(x=>x.map(v=>typeof v==="string"?`"${v}"`:v).join(",")).join("\r\n")],{type:"text/csv"}));toast("table1.csv saved");}
+function dlWord(){const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>table{border-collapse:collapse}td,th{padding:3pt 8pt;text-align:right}td:first-child,th:first-child{text-align:left}thead tr{border-top:1.5pt solid #000;border-bottom:1pt solid #000}tbody tr:last-child{border-bottom:1.5pt solid #000}body{font-family:'Times New Roman';font-size:12pt}</style></head><body>${apaTable(false)}</body></html>`;
+  download("table1.doc",new Blob([html],{type:"application/msword"}));toast("table1.doc saved (opens in Word)");}
+
+/* ---------- peek (idea 3) ---------- */
+function peek(v){
+  const x=COLS[v],s=x.slice().sort((a,b)=>a-b),n=x.length,mean=x.reduce((a,b)=>a+b)/n,sd=Math.sqrt(x.reduce((a,b)=>a+(b-mean)**2,0)/(n-1));
+  const q=p=>{const h=(n-1)*p,l=Math.floor(h);return s[l]+(h-l)*(s[Math.min(l+1,n-1)]-s[l]);};
+  const imax=x.indexOf(s[n-1]),imin=x.indexOf(s[0]),dist=new Set(x).size;
+  const skew=x.reduce((a,b)=>a+((b-mean)/sd)**3,0)/n;
+  const lean=skew>.5?"Leans right: a few cars have far more than the rest. A log scale may suit a model.":skew<-.5?"Leans left: a few cars have far less than the rest.":dist<=5?`Only ${dist} values: treat it as a factor, not a number, in a model.`:"Fairly even on both sides of the middle.";
+  const d=Math.abs(mean)>=100?0:2;
+  openCard(`<h2>${v}</h2><span class="ctx">${LAB[v]||"no label"} · Space or a click on a variable</span>
+  <div class="figbox">${histSvg(x,640,170)}</div>
+  <div class="rows" style="grid-template-columns:repeat(4,auto 1fr);gap:6px 14px">
+   <span class="note">Mean</span><b>${mean.toFixed(d)}</b><span class="note">Median</span><b>${q(.5).toFixed(d)}</b><span class="note">SD</span><b>${sd.toFixed(d)}</b><span class="note">Middle half</span><b>${q(.25).toFixed(d)} to ${q(.75).toFixed(d)}</b>
+   <span class="note">Range</span><b>${s[0]} to ${s[n-1]}</b><span class="note">Distinct</span><b>${dist} of ${n}</b><span class="note">Missing</span><b>none</b><span class="note">Largest</span><b>${N.names[imax]}</b>
+  </div>
+  <p><b>${lean}</b></p>
+  <div class="foot"><button class="btn" onclick="toast('Mockup: draws it in the Graph tab')">Histogram in Graph</button><button class="btn" onclick="toast('Mockup: summary(cars$${v}) in Results')">Summary in Results</button><button class="btn" onclick="navigator.clipboard?.writeText('${v}');toast('Copied')">Copy</button><span class="esc">Esc closes · ↑ ↓ next variable</span></div>`);
+}
+
+/* ---------- problems guide (idea 13) ---------- */
+function guide(){
+  const r=(p,pd,look,does,sw)=>`<tr><td><b>${p}</b><small>${pd}</small></td><td>${look}<br><span class="lnk" style="font-size:12.5px" onclick="toast('Mockup: opens the diagnostics dialog')">Diagnostics in RCraft</span></td><td>${does}</td><td>${sw}<br><a href="${UCLA}" target="_blank" rel="noopener" style="font-size:12.5px">UCLA pages ›</a></td></tr>`;
+  openCard(`<h2>When a model has a problem</h2><span class="ctx">Help › Problems guide</span>
+  <table class="guide" style="margin-top:12px"><thead><tr><th>Problem</th><th>What to look for</th><th>Does to estimates · tests</th><th>Usual switch</th></tr></thead><tbody>
+  ${r("Overdispersed counts","Counts vary more than a Poisson model allows.","Residual deviance / df well above 1; a dispersion test; a rootogram.","Estimates fine; errors and p too small.","Poisson → negative binomial (MASS::glm.nb), or quasi-Poisson")}
+  ${r("Too many zeros","More zeros than the count model expects.","Observed against predicted zeros; a Vuong test.","Estimates biased; poor fit.","Poisson or negative binomial → zero-inflated or hurdle model (pscl)")}
+  ${r("Correlated errors","Rows in one group (pupils in a school, visits of a patient) are alike.","Intraclass correlation; residuals plotted by group; the design effect.","Estimates usually fine; errors too small, so false findings.","Regression → clustered standard errors (sandwich::vcovCL), or a mixed model (lme4)")}
+  ${r("Serial autocorrelation","In data over time, each error follows the one before.","Durbin–Watson far from 2; Breusch–Godfrey test; ACF plot.","Estimates usually fine; errors and p too small.","Regression → Newey–West (HAC) errors, or GLS with AR(1) errors (nlme::gls)")}
+  ${r("Non-convergence","The fitting stopped before it settled; in logit often separation.","A convergence warning; huge estimates or errors; probabilities of 0 or 1.","Estimates and tests not usable.","Logit → Firth logistic (logistf); mixed models → simpler random effects")}
+  ${r("Not concave","The likelihood is flat or bent the wrong way at that step.","\"not concave\" in the iteration log: fine early, a problem at the end.","If it lasts: errors missing or not to be trusted.","Rescale variables, drop near-duplicate terms, try another optimizer (BFGS)")}
+  </tbody></table>
+  ${links("Problems and remedies","statistical methods and data analytics")}${sources(["wool","cm"])}${foot()}`);
+}
+$("#helpMenu").addEventListener("click",guide);
+
+/* ---------- data tab ---------- */
+const DCOLS=Object.keys(COLS);
+$("#data").innerHTML=`<table><thead><tr><th></th>${DCOLS.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${N.names.map((nm,i)=>`<tr><td>${nm}</td>${DCOLS.map(c=>`<td>${COLS[c][i]}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+$("#rtabs").addEventListener("click",e=>{const t=e.target.dataset.t;if(!t)return;document.querySelectorAll("#rtabs span").forEach(s=>s.classList.toggle("on",s.dataset.t===t));["res","data","graph"].forEach(id=>$("#"+id).hidden=id!==t);});
+
+/* ---------- command: errors that offer the fix (idea 5) ---------- */
+function lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length];}
+function runCmd(src){
+  src=src.trim();if(!src)return;
+  const out=document.createElement("div");out.className="block";
+  const m=src.match(/lm\(\s*([^,]+?)\s*,/);
+  let html=`<div class="echo">&gt; ${esc(src)}</div>`;
+  if(m){
+    const names=m[1].split(/[~+*:\s]+/).filter(x=>x&&!/^\d/.test(x));
+    const bad=names.find(n=>!(n in COLS));
+    if(bad){const best=Object.keys(COLS).map(k=>[k,lev(bad,k)]).sort((a,b)=>a[1]-b[1])[0];
+      const fixed=src.replace(new RegExp("\\b"+bad+"\\b"),best[0]);
+      html+=`<div class="err"><b>cars has no variable called ${esc(bad)}</b><p style="margin:6px 0">Did you mean <code class="c">${best[0]}</code>${LAB[best[0]]?` (${LAB[best[0]].toLowerCase()})`:""}? It is ${best[1]} letter${best[1]>1?"s":""} away.</p><div class="code" style="background:#fff">${esc(fixed)}</div>
+      <div class="foot" style="margin-top:8px"><button class="btn run small" data-fix="${esc(fixed)}">Use ${best[0]} and run again</button><button class="btn small" onclick="document.querySelector('#vars').scrollIntoView({behavior:'smooth'})">Show the variables</button><button class="btn small" onclick="toast('Mockup: opens the error\\'s explanation card')">Explain this error</button></div>
+      <div class="note">Also close: hp. Ctrl+Z puts your line back as it was.</div><div class="said">R said: Error in eval(predvars, data, env) : object '${esc(bad)}' not found</div></div>`;
+    }else html+=`<div class="note">Mockup: this model would run and get its own linked output, checks and visualizations, like the one above.</div>`;
+  }else html+=`<div class="note">Mockup: only <code class="c">lm(...)</code> lines are acted on here. Try <code class="c">lm(mpg ~ wgt + hp, data = cars)</code>.</div>`;
+  out.innerHTML=html;$("#res").appendChild(out);out.scrollIntoView({behavior:"smooth",block:"center"});
+  out.querySelector("[data-fix]")?.addEventListener("click",e=>runCmd(e.target.dataset.fix));
+  HIST.push(src.length>36?src.slice(0,34)+"…":src);drawHist();
+}
+$("#cmd").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();runCmd(e.target.value);e.target.value="";}});
+$("#runBtn").addEventListener("click",()=>{runCmd($("#cmd").value);$("#cmd").value="";});
+
+/* ---------- keys ---------- */
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape")closeCard();
+  const typing=/TEXTAREA|INPUT/.test(document.activeElement.tagName);
+  if(e.key===" "&&!typing&&!$("#ov").classList.contains("on")){e.preventDefault();peek(selVar||"hp");}
+  if((e.key==="ArrowDown"||e.key==="ArrowUp")&&$("#ov").classList.contains("on")&&selVar){e.preventDefault();const i=VARS.indexOf(selVar)+(e.key==="ArrowDown"?1:-1);selVar=VARS[(i+VARS.length)%VARS.length];document.querySelectorAll("#vars div").forEach(x=>x.classList.toggle("sel",x.dataset.v===selVar));peek(selVar);}
+});
+</script>
+</body>
+</html>
