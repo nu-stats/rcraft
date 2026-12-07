@@ -73,16 +73,7 @@ pub(crate) fn header(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, id: 
             .on_hover_text("Copy the table; it pastes as cells into a spreadsheet or a document")
             .clicked()
         {
-            // the HTML table, with the cells as plain text beside it; plain
-            // text alone if the clipboard will not take HTML
-            let note = match copy_html(table) {
-                Ok(()) => "Copied.".to_string(),
-                Err(_) => {
-                    ui.ctx().copy_text(table.tsv());
-                    "Copied as text.".to_string()
-                }
-            };
-            ui.data_mut(|d| d.insert_temp(id, note));
+            copy_table(ui, table, id);
         }
         if ui.small_button("Save as CSV…").clicked() {
             let note = save_csv(table);
@@ -92,6 +83,20 @@ pub(crate) fn header(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, id: 
             ui.label(RichText::new(note).small().color(pal.dim));
         }
     });
+}
+
+/// Copies `table`: the HTML table, with the cells as plain text beside it;
+/// plain text alone if the clipboard will not take HTML. What it did is kept
+/// under `id` for the line to show.
+pub(crate) fn copy_table(ui: &mut egui::Ui, table: &ResultTable, id: egui::Id) {
+    let note = match copy_html(table) {
+        Ok(()) => "Copied.".to_string(),
+        Err(_) => {
+            ui.ctx().copy_text(table.tsv());
+            "Copied as text.".to_string()
+        }
+    };
+    ui.data_mut(|d| d.insert_temp(id, note));
 }
 
 /// Draws the grid of `table`, as R printed it.

@@ -258,6 +258,13 @@ fn a_linear_models_summary_brings_its_numbers_for_the_cards() {
     let close = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-6);
     assert!(close(f.r2, 0.836879), "{f:?}");
     assert!(close(f.t_crit, 2.048407), "{f:?}");
+    // the data's rows, the outcome's range, and the misses for the cards
+    assert_eq!(f.rows, Some(32.0));
+    assert_eq!((f.y_min, f.y_max), (Some(10.4), Some(33.9)));
+    assert!(close(f.resid_q1, -1.837433), "{f:?}");
+    assert!(close(f.resid_q3, 0.968137), "{f:?}");
+    assert!(close(f.biggest, 5.707833), "{f:?}");
+    assert_eq!(f.biggest_row, "Toyota Corolla");
     let wt = f.term("wt").cloned().unwrap_or_default();
     assert_eq!(wt.label, "Weight (1,000 lb)");
     assert!((wt.estimate - -3.227954).abs() < 1e-6);

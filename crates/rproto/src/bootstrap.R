@@ -293,6 +293,23 @@ local({
       line("tcrit", num(tcrit)),
       line("sdy", num(sdy))
     )
+    # the data's rows, the outcome's range in it, and the misses
+    if (is.data.frame(d)) {
+      out <- c(out, line("rows", num(nrow(d))))
+      yv <- if (y %in% names(d)) d[[y]] else NULL
+      if (is.numeric(yv) && any(is.finite(yv))) {
+        r <- range(yv[is.finite(yv)])
+        out <- c(out, line("yrange", num(r[[1L]]), num(r[[2L]])))
+      }
+    }
+    res <- v$residuals
+    if (is.numeric(res) && length(res) > 0L && all(is.finite(res))) {
+      q <- stats::quantile(res, c(0.25, 0.5, 0.75), names = FALSE)
+      out <- c(out, line("resid", num(q[[1L]]), num(q[[2L]]), num(q[[3L]])))
+      big <- which.max(abs(res))
+      big_name <- if (is.null(names(res))) "" else word(names(res)[[big]])
+      out <- c(out, line("biggest", num(res[[big]]), big_name))
+    }
     for (i in seq_len(nrow(cf))) {
       name <- rownames(cf)[i]
       b <- cf[i, 1L]
