@@ -13,6 +13,10 @@
 //! df       <model df>  <residual df>
 //! r2 | adjr2 | sigma | tcrit | sdy   <number>
 //! f        <F>  <its p>
+//! rows     <the data frame's rows>
+//! yrange   <the outcome's smallest>  <largest>, in the data frame
+//! resid    <residuals' 1st quartile>  <median>  <3rd quartile>
+//! biggest  <the residual furthest from 0>  <its row's name>
 //! term     <name> <estimate> <se> <t> <p> <low> <high> <beta> <sd> <mean> <label>
 //! ```
 //!
@@ -51,6 +55,18 @@ pub struct LmFacts {
     pub t_crit: Option<f64>,
     /// The response's standard deviation (for standardized slopes).
     pub sd_y: Option<f64>,
+    /// The data frame's rows (more than `n` when some were left out).
+    pub rows: Option<f64>,
+    /// The outcome's smallest and largest value in the data frame.
+    pub y_min: Option<f64>,
+    pub y_max: Option<f64>,
+    /// The residuals' quartiles.
+    pub resid_q1: Option<f64>,
+    pub resid_median: Option<f64>,
+    pub resid_q3: Option<f64>,
+    /// The residual furthest from zero, and its row's name.
+    pub biggest: Option<f64>,
+    pub biggest_row: String,
     pub terms: Vec<TermFacts>,
 }
 
@@ -146,6 +162,20 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             }
             "tcrit" => facts.t_crit = number(next()),
             "sdy" => facts.sd_y = number(next()),
+            "rows" => facts.rows = number(next()),
+            "yrange" => {
+                facts.y_min = number(next());
+                facts.y_max = number(next());
+            }
+            "resid" => {
+                facts.resid_q1 = number(next());
+                facts.resid_median = number(next());
+                facts.resid_q3 = number(next());
+            }
+            "biggest" => {
+                facts.biggest = number(next());
+                facts.biggest_row = words(next());
+            }
             "term" if facts.terms.len() < MAX_TERMS => {
                 let name = words(next());
                 let mut n = || number(next());
@@ -194,6 +224,10 @@ mod tests {
         f\t47.8839238415892\t3.76830236826147e-11\n\
         tcrit\t2.04840714179524\n\
         sdy\t6.0269480520891\n\
+        rows\t32\n\
+        yrange\t10.4\t33.9\n\
+        resid\t-1.83743272017268\t-0.509922938073589\t0.968136907997376\n\
+        biggest\t5.70783262075688\tToyota Corolla\n\
         term\t(Intercept)\t29.3949344581365\t6.15630336511379\t4.77477029879816\t5.13367815303997e-05\t16.7843186779793\t42.0055502382936\tNA\tNA\tNA\t\n\
         term\twt\t-3.22795405462965\t0.796398311619574\t-4.05319047960462\t0.00036429613462881\t-4.85930204386486\t-1.59660606539444\t-0.524048928758645\t0.978457442989742\t3.21725\tWeight (1,000 lb)\n\
         term\thp\t-0.0322304032498208\t0.00892454338118451\t-3.61143443123059\t0.00117841456578498\t-0.0505115016491007\t-0.013949304850541\t-0.366654711518428\t68.5628684893219\t146.6875\t\n\
@@ -208,6 +242,12 @@ mod tests {
         assert_eq!(f.n, Some(32.0));
         assert_eq!((f.df_model, f.df_resid), (Some(3.0), Some(28.0)));
         assert_eq!(f.terms.len(), 4);
+        assert_eq!(
+            (f.rows, f.y_min, f.y_max),
+            (Some(32.0), Some(10.4), Some(33.9))
+        );
+        assert_eq!(f.resid_q3, Some(0.968136907997376));
+        assert_eq!(f.biggest_row, "Toyota Corolla");
         let wt = f.term("wt").cloned().unwrap_or_default();
         assert_eq!(wt.label, "Weight (1,000 lb)");
         assert!(!wt.is_null());
