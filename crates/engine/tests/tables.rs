@@ -312,3 +312,134 @@ fn a_linear_models_summary_brings_its_numbers_for_the_cards() {
     assert_eq!(f.data, "");
     assert_eq!(f.n, Some(21.0));
 }
+
+/// The model numbers R sent with the first table `code` printed.
+fn facts(e: &mut Engine, code: &str) -> rcraft_engine::explain::LmFacts {
+    let items = run(e, code);
+    items
+        .into_iter()
+        .find_map(|(_, t)| t.and_then(|t| t.model))
+        .map(|f| *f)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_linear_models_checks_come_with_its_summary_and_their_steps_run() {
+    use rcraft_catalog::model_checks::{self, Fit};
+    use rcraft_engine::checks::{CheckKind, CheckStatus};
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    // P8.7.2: the owner's numbers for lm(mpg ~ wt + hp + drat) on mtcars
+    run(&mut e, "fit <- lm(mpg ~ wt + hp + drat, data = mtcars)");
+    let f = facts(&mut e, "summary(fit)");
+    assert_eq!(f.object, "fit");
+    assert_eq!(f.call, "lm(formula = mpg ~ wt + hp + drat, data = mtcars)");
+    let check = |k| {
+        f.check(k)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {k:?} check: {f:?}"))
+    };
+    let near = |a: Option<f64>, b: f64, tol: f64| a.is_some_and(|a| (a - b).abs() < tol);
+    let spread = check(CheckKind::Spread);
+    assert_eq!(spread.status, CheckStatus::Fine);
+    assert!(
+        near(spread.p, 0.659686, 1e-6),
+        "lmtest::bptest's p: {spread:?}"
+    );
+    let normal = check(CheckKind::Normal);
+    assert_eq!(normal.status, CheckStatus::Look);
+    assert!(
+        near(normal.p, 0.017442, 1e-6),
+        "shapiro.test's p: {normal:?}"
+    );
+    let form = check(CheckKind::Form);
+    assert_eq!(form.status, CheckStatus::Look);
+    assert!(
+        near(form.p, 0.0150216, 1e-6),
+        "lmtest::resettest's p: {form:?}"
+    );
+    assert_eq!((form.df1, form.df2), (Some(2.0), Some(26.0)));
+    let tangle = check(CheckKind::Tangle);
+    assert_eq!(
+        (tangle.status, tangle.word.as_str()),
+        (CheckStatus::Fine, "wt")
+    );
+    assert!(
+        near(Some(tangle.number), 2.869445, 1e-6),
+        "car::vif's: {tangle:?}"
+    );
+    let pull = check(CheckKind::Pull);
+    assert_eq!(pull.status, CheckStatus::Look);
+    assert!(near(Some(pull.number), 0.349147, 1e-6), "{pull:?}");
+    let mut rows: Vec<&str> = f.cases.iter().map(|c| c.row.as_str()).collect();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Chrysler Imperial",
+            "Lotus Europa",
+            "Maserati Bora",
+            "Toyota Corolla"
+        ]
+    );
+
+    // summary(lm(...)) typed: the call, all plain, is run again
+    let f2 = facts(&mut e, "summary(lm(mpg ~ wt + hp + drat, mtcars))");
+    assert_eq!(f2.object, "");
+    assert_eq!(f2.checks, f.checks);
+    // a data argument that is an expression is never run again: no checks
+    let f3 = facts(
+        &mut e,
+        "summary(lm(mpg ~ wt, data = subset(mtcars, cyl > 4)))",
+    );
+    assert!(f3.checks.is_empty() && f3.call.is_empty(), "{f3:?}");
+    // a weighted model: no checks
+    let f4 = facts(&mut e, "summary(lm(mpg ~ wt, mtcars, weights = carb))");
+    assert!(f4.checks.is_empty(), "{f4:?}");
+    // a square beside its variable: the tangle comes from the design
+    let f5 = facts(&mut e, "summary(lm(mpg ~ wt + I(wt^2) + hp, mtcars))");
+    assert_eq!(
+        f5.check(CheckKind::Tangle).map(|c| c.status),
+        Some(CheckStatus::Design)
+    );
+
+    // the steps run in R as written
+    let fit = Fit {
+        object: "fit",
+        call: &f.call,
+        data: "mtcars",
+    };
+    let hc3 = model_checks::robust_hc3(fit).unwrap_or_default();
+    let text: String = run(&mut e, &hc3).into_iter().map(|(t, _)| t).collect();
+    assert!(text.contains("HC3 robust standard errors"), "{text}");
+    let has_sandwich = run(&mut e, "cat(requireNamespace('sandwich', quietly = TRUE))");
+    if has_sandwich.first().is_some_and(|(t, _)| t == "TRUE") {
+        // the same numbers as sandwich's
+        let same = hc3.replace(
+            "stats::printCoefmat(out)",
+            "cat(isTRUE(all.equal(unname(out[, 2]), unname(sqrt(diag(sandwich::vcovHC(fit, type = \"HC3\")))))))",
+        );
+        let text: String = run(&mut e, &same).into_iter().map(|(t, _)| t).collect();
+        assert!(text.ends_with("TRUE"), "{text}");
+    }
+    let rows: Vec<&str> = f.cases.iter().map(|c| c.row.as_str()).collect();
+    let refit = model_checks::refit_without(fit, &rows).unwrap_or_default();
+    let text: String = run(&mut e, &refit).into_iter().map(|(t, _)| t).collect();
+    assert!(text.contains("Without the 4"), "{text}");
+    let (show, name) = model_checks::show_rows(fit, &rows).unwrap_or_default();
+    run(&mut e, &show);
+    let text: String = run(&mut e, &format!("cat(nrow({name}))"))
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(text, "4");
+    for code in [
+        model_checks::bootstrap(fit),
+        model_checks::add_squares(fit, &["wt", "hp", "drat"]),
+        model_checks::correlations(fit),
+    ] {
+        let code = code.unwrap_or_default();
+        assert!(!code.is_empty());
+        run(&mut e, &code);
+    }
+}

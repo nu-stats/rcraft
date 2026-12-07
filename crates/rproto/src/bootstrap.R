@@ -328,7 +328,158 @@ local({
                          num(b - tcrit * se), num(b + tcrit * se), num(beta), num(sdx),
                          num(meanx), label_of(name)))
     }
+    out <- c(out, tryCatch(lm_checks(v, num, word, line), error = function(e) character()))
     paste(out, collapse = "\n")
+  }
+  # P8.7.2: the fitted model behind a linear model's summary, for its checks.
+  # It is the object `summary(x)` names when that is the model the summary
+  # came from; otherwise the call is run again, only when it is `lm()` and
+  # every argument is a name, a formula or a constant (a data argument that is
+  # an expression is never run again). NULL when neither gives this model.
+  cur_expr <- NULL
+  lm_model <- function(v) {
+    e <- cur_expr
+    if (printed_summary(e)) e <- e[[2L]]
+    obj <- ""
+    m <- NULL
+    if (is.call(e) && length(e) == 2L && is.null(names(e)) && is.name(e[[2L]]) &&
+        (identical(e[[1L]], quote(summary)) || identical(e[[1L]], quote(base::summary)))) {
+      obj <- as.character(e[[2L]])
+      m <- get0(obj, envir = globalenv(), inherits = FALSE)
+    }
+    cl <- v$call
+    head_lm <- is.call(cl) && (identical(cl[[1L]], quote(stats::lm)) ||
+      (identical(cl[[1L]], quote(lm)) && identical(get0("lm", envir = globalenv()), stats::lm)))
+    plain <- head_lm && all(vapply(as.list(cl)[-1L], function(a) {
+      is.name(a) || (is.atomic(a) && length(a) <= 1L) ||
+        (is.call(a) && identical(a[[1L]], as.name("~")))
+    }, TRUE))
+    if (!identical(class(m), "lm")) {
+      obj <- ""
+      m <- if (plain) {
+        tryCatch(suppressWarnings(eval(cl, globalenv())), error = function(err) NULL)
+      }
+    }
+    if (!identical(class(m), "lm") ||
+        !isTRUE(all.equal(unname(stats::residuals(m)), unname(v$residuals)))) {
+      return(NULL)
+    }
+    text <- if (plain) paste(deparse(cl, width.cutoff = 500L), collapse = " ") else ""
+    if (nchar(text) > 1000L || grepl("[[:cntrl:]]", text)) text <- ""
+    list(m = m, obj = obj, call = text)
+  }
+  # The checks of an unweighted linear model, by fixed rules in base R:
+  # `check<TAB>kind<TAB>status<TAB>number<TAB>p<TAB>df1<TAB>df2<TAB>cut<TAB>word`
+  # lines (status fine, look or design), `vif` lines per term and `case` lines
+  # for the cases that pull the line (see crates/rproto/src/model.rs).
+  lm_checks <- function(v, num, word, line) {
+    found <- lm_model(v)
+    if (is.null(found)) return(character())
+    m <- found$m
+    out <- c(line("object", word(found$obj)), line("call", found$call))
+    if (!is.null(m$weights) || !is.null(m$offset) || m$rank < 1L) return(out)
+    e <- stats::residuals(m)
+    n <- length(e)
+    p <- m$rank
+    if (n < p + 3L || n > 1e7 || !all(is.finite(e))) return(out)
+    X <- stats::model.matrix(m)
+    keep <- m$qr$pivot[seq_len(p)]
+    X <- X[, keep, drop = FALSE]
+    fit <- stats::fitted(m)
+    y <- fit + e
+    has_int <- identical(as.integer(attr(stats::terms(m), "intercept")), 1L)
+    check <- function(kind, look, stat, pv = NA, df1 = NA, df2 = NA, cut = NA, what = "") {
+      status <- if (identical(look, "design")) "design" else if (isTRUE(look)) "look" else "fine"
+      line("check", kind, status, num(stat), num(pv), num(df1), num(df2), num(cut), word(what))
+    }
+    # spread: Breusch and Pagan's test in Koenker's studentized form, n times
+    # the R-squared of the squared residuals on the model's predictors
+    u <- e^2
+    if (has_int && p >= 2L && stats::var(u) > 0) {
+      a <- stats::lm.fit(X, u)
+      r2 <- 1 - sum(a$residuals^2) / sum((u - mean(u))^2)
+      bp <- n * r2
+      pb <- stats::pchisq(bp, p - 1L, lower.tail = FALSE)
+      out <- c(out, check("spread", pb < 0.05, bp, pb, p - 1L))
+    }
+    # normal residuals: Shapiro and Wilk's test (R's own, for 3 to 5000 rows)
+    if (n >= 3L && n <= 5000L && diff(range(e)) > 0) {
+      sw <- stats::shapiro.test(e)
+      out <- c(out, check("normal", sw$p.value < 0.05, sw$statistic[[1L]], sw$p.value))
+    }
+    # functional form: Ramsey's RESET, the squares and cubes of the fitted
+    # values added (centered and scaled, which spans the same columns), an F test
+    sf <- stats::sd(fit)
+    if (has_int && p >= 2L && is.finite(sf) && sf > 0) {
+      z <- (fit - mean(fit)) / sf
+      b <- stats::lm.fit(cbind(X, z^2, z^3), y)
+      rss0 <- sum(e^2)
+      rss1 <- sum(b$residuals^2)
+      df2 <- n - b$rank
+      if (b$rank == p + 2L && df2 >= 1L && rss1 > 0) {
+        f <- ((rss0 - rss1) / 2) / (rss1 / df2)
+        pf <- stats::pf(f, 2, df2, lower.tail = FALSE)
+        out <- c(out, check("form", pf < 0.05, f, pf, 2L, df2))
+      }
+    }
+    # predictors not tangled: the variance inflation factor of each term,
+    # generalized (Fox and Monette 1992) for a term of several columns and
+    # given on the VIF's scale, GVIF^(1/df). Over 5 is worth a look, unless
+    # each such term shares a variable with another (x and its square, x and
+    # x:z): then the tangle comes from the design.
+    labels <- attr(stats::terms(m), "term.labels")
+    asg <- m$assign[keep]
+    if (has_int && length(labels) >= 2L && ncol(X) >= 3L && ncol(X) <= 200L) {
+      cols <- which(asg > 0L)
+      R <- suppressWarnings(stats::cor(X[, cols, drop = FALSE]))
+      dR <- if (all(is.finite(R))) det(R) else NA
+      if (is.finite(dR) && dR > 0) {
+        at <- asg[cols]
+        vars <- lapply(labels, function(l) {
+          tryCatch(all.vars(str2lang(l)), error = function(err) l)
+        })
+        flagged <- 0L
+        design <- TRUE
+        best <- -Inf
+        best_term <- ""
+        for (j in sort(unique(at))) {
+          J <- which(at == j)
+          g <- if (length(J) == length(at)) 1 else
+            det(R[J, J, drop = FALSE]) * det(R[-J, -J, drop = FALSE]) / dR
+          value <- g^(1 / length(J))
+          if (!is.finite(value) || j > length(labels)) next
+          out <- c(out, line("vif", word(labels[[j]]), num(value), num(length(J))))
+          if (value > best) {
+            best <- value
+            best_term <- labels[[j]]
+          }
+          if (value > 5) {
+            flagged <- flagged + 1L
+            shares <- any(vapply(setdiff(seq_along(labels), j), function(k) {
+              length(intersect(vars[[j]], vars[[k]])) > 0L
+            }, TRUE))
+            if (!shares) design <- FALSE
+          }
+        }
+        if (is.finite(best)) {
+          look <- if (flagged == 0L) FALSE else if (design) "design" else TRUE
+          out <- c(out, check("tangle", look, best, what = best_term))
+        }
+      }
+    }
+    # cases that pull the line: Cook's distance over 4/n, the largest first
+    cd <- stats::cooks.distance(m)
+    ok <- is.finite(cd)
+    if (any(ok)) {
+      cut <- 4 / n
+      rows <- if (is.null(names(cd))) as.character(seq_along(cd)) else names(cd)
+      big <- which(ok & cd > cut)
+      big <- big[order(cd[big], decreasing = TRUE)]
+      top <- which.max(ifelse(ok, cd, -Inf))
+      out <- c(out, check("pull", length(big) > 0L, cd[[top]], NA, length(big), NA, cut, rows[[top]]))
+      for (i in utils::head(big, 20L)) out <- c(out, line("case", word(rows[[i]]), num(cd[[i]])))
+    }
+    out
   }
   write_table <- function(id, title, g, text, above = "", below = "", model = "") {
     table_no <<- table_no + 1L
@@ -414,6 +565,7 @@ local({
         allowInterrupts({
           exprs <- parse(text = code, keep.source = FALSE)
           for (e in exprs) {
+            cur_expr <<- e
             # print(summary(m)), as the model dialogs write it so that their
             # code prints under source() too: a linear model's summary comes
             # to Results as summary(m) typed alone does (P8.7.1)

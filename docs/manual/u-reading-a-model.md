@@ -65,3 +65,28 @@ A high R² does not mean the model is right or causal; look at the residuals too
 ## The F test
 
 The F test asks whether all the slopes are zero together. A small p says the predictors together tell you something about the outcome, but not which one. It is almost always small with real predictors, so it is rarely the finding a paper reports. To test one model against a larger one, use **Objects > Model > Compare models**.
+
+## Model checks
+
+Under the fit measures a **Model checks** line sums up how the model stands up to five checks: how many are fine, how many are worth a look, and how many come from the design. Click it for the full checks. They are worked out by R from fixed rules on the model you fitted (base R only, nothing installed); nothing is sent anywhere. They come with a model fitted by `lm()` without weights, when RCraft can find the model: the object you gave `summary()`, or the `lm()` call, which is run again only when all its arguments are plain names, formulas or numbers.
+
+Each check is a chip with its test and number:
+
+- **Spread**: Breusch–Pagan, in Koenker's studentized form. A small p says the residuals spread out more for some fitted values than others.
+- **Normal residuals**: Shapiro–Wilk (for 3 to 5,000 rows). A small p says the residuals stray from a normal curve.
+- **Functional form**: Ramsey's RESET, with the squares and cubes of the fitted values. A small p says a straight line may be the wrong shape.
+- **Predictors not tangled**: the variance inflation factor (VIF) of each term; for a term of several columns, such as a factor, the generalized VIF on the same scale. Over 5 is worth a look. When each term over 5 shares a variable with another (x beside its square, or x in an interaction), the tangle comes from the design.
+- **Cases that pull the line**: Cook's distance, with the cases over 4/n named, the largest first.
+
+A p below 0.05 is worth a look. Click a chip for a card that reads the check for this model. A check that is worth a look offers what **you could** do, each a command Results runs and shows with its R code:
+
+- **Robust HC3 errors**: the same coefficients with standard errors that do not assume a constant spread (MacKinnon and White's HC3, written out in base R).
+- **Bootstrap intervals**: 95% intervals from 2,000 resamples of the rows (seed 1), which do not assume normal residuals.
+- **Try a curve**: the model with a square of each numeric predictor added, and the F test of the curve.
+- **See how they correlate**: the correlations between the predictors.
+- **Refit without them**: the model again without the cases that pull the line, beside the model with them.
+- **Show them in Data**: a new data frame of those rows (named after the data, for example `mtcars_cases`), shown in Data.
+
+Under the chips, the **Assumptions** table has a row for each assumption: the check and its result, what to look for, what a failure does to the estimates and to the p-values, and a **Try** link to the usual remedy. Its last row, independent rows, comes from the design (how the rows were collected), so no test on the residuals settles it: its Try link opens **Objects > Model > Robust standard errors**, where you name the variable whose groups hold related rows. A mixed model is the other usual answer.
+
+A check is a prompt to look, not a verdict: with many rows a test flags departures too small to matter, and with few it can miss real ones. The plots in **Objects > Model > Diagnostic plots** show what the numbers sum up.

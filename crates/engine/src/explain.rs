@@ -9,7 +9,7 @@
 //! notation; below 0.00001 they read "p-value: < .00001" (the owner's rule,
 //! 2026-12-07).
 
-pub use rcraft_rproto::model::{LmFacts, TermFacts};
+pub use rcraft_rproto::model::{CheckKind, LmFacts, TermFacts};
 
 /// The manual page the cards' Read more opens.
 pub const MANUAL_PAGE: &str = "u-reading-a-model";
@@ -28,6 +28,8 @@ pub enum Topic {
     /// A coefficient's significance stars: its exact p.
     Stars(String),
     Measure(Measure),
+    /// One of the model checks (P8.7.2).
+    Check(CheckKind),
 }
 
 /// The fit measures shown as tiles under the table.
@@ -119,6 +121,33 @@ pub struct Card {
     pub read_more: ManualLink,
     pub elsewhere: Elsewhere,
     pub sources: Vec<&'static str>,
+    /// "You could" steps, run from the card (P8.7.2).
+    pub actions: Vec<Remedy>,
+}
+
+/// A step a card or the assumptions table offers (P8.7.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remedy {
+    /// The button's words.
+    pub label: String,
+    /// What it does, on hover.
+    pub hover: String,
+    pub step: Step,
+}
+
+/// What a remedy does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Run this R as a command (`what` names it in History), then show the
+    /// data frame `show` in Data, when there is one.
+    Run {
+        what: String,
+        code: String,
+        show: Option<String>,
+    },
+    /// Open Objects > Model > Robust standard errors on this model object,
+    /// where a cluster variable can be named.
+    RobustDialog(String),
 }
 
 impl Card {
@@ -128,7 +157,7 @@ impl Card {
     }
 }
 
-const FOX: &str =
+pub(crate) const FOX: &str =
     "Fox, J. (2016). Applied Regression Analysis and Generalized Linear Models (3rd ed.). Sage.";
 const ASA: &str = "Wasserstein, R. L., & Lazar, N. A. (2016). The ASA statement on p-values: Context, process, and purpose. The American Statistician, 70(2), 129–133.";
 const GELMAN_HILL: &str = "Gelman, A., & Hill, J. (2007). Data Analysis Using Regression and Multilevel/Hierarchical Models. Cambridge University Press.";
@@ -144,7 +173,7 @@ const ELSEWHERE: Elsewhere = Elsewhere {
     label: "UCLA statistics pages › regression output, annotated",
 };
 
-fn manual(section: &str) -> ManualLink {
+pub(crate) fn manual(section: &str) -> ManualLink {
     ManualLink {
         slug: MANUAL_PAGE,
         label: format!("Reading a linear model › {section}"),
@@ -383,7 +412,7 @@ fn rows(f: &LmFacts) -> String {
 }
 
 /// "in mpg ~ wt + hp + drat".
-fn in_model(f: &LmFacts) -> String {
+pub(crate) fn in_model(f: &LmFacts) -> String {
     if f.formula.is_empty() {
         "in this linear model".into()
     } else {
@@ -433,6 +462,7 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
         }
         Topic::Stars(name) => f.term(name).map(|t| stars_card(f, t)),
         Topic::Measure(m) => measure_card(f, *m, places),
+        Topic::Check(kind) => crate::checks::card(f, *kind, places),
     }
 }
 
@@ -611,6 +641,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         } else {
             vec![GELMAN_HILL, ASA]
         },
+        actions: Vec::new(),
     }
 }
 
@@ -691,6 +722,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         read_more: manual("The intercept"),
         elsewhere: ELSEWHERE,
         sources: vec![AIKEN_WEST, GELMAN_HILL],
+        actions: Vec::new(),
     }
 }
 
@@ -761,6 +793,7 @@ fn stars_card(f: &LmFacts, t: &TermFacts) -> Card {
         read_more: manual("Stars and p-values"),
         elsewhere: ELSEWHERE,
         sources: vec![ASA, APA],
+        actions: Vec::new(),
     }
 }
 
@@ -1038,6 +1071,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         read_more: manual(section),
         elsewhere: ELSEWHERE,
         sources,
+        actions: Vec::new(),
     })
 }
 

@@ -16,6 +16,7 @@ pub mod inference;
 pub mod iv;
 pub mod meta;
 pub mod ml;
+pub mod model_checks;
 pub mod models;
 pub mod multilevel;
 pub mod multivariate;

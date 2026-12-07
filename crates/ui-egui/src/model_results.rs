@@ -9,9 +9,16 @@
 //! what was clicked, which stays in view with a ring round it. R's printout
 //! opens R's own table and text, with Copy and Save as CSV; Copy table takes
 //! R's own cells.
+//!
+//! P8.7.2: under the tiles a "Model checks" line sums up the checks (fine,
+//! worth a look, comes from the design); a click opens a strip of chips, one
+//! per check with its test and number, and the assumptions table. A chip
+//! opens its card, whose "You could" buttons, like the table's Try links,
+//! hand a [`Step`] to the app ([`take_step`]).
 
 use eframe::egui::{self, RichText};
-use rcraft_engine::explain::{self, Card, LmFacts, Measure, Note, TermFacts, Tone, Topic};
+use rcraft_engine::checks::{self, Check, CheckStatus};
+use rcraft_engine::explain::{self, Card, LmFacts, Measure, Note, Step, TermFacts, Tone, Topic};
 use rcraft_engine::ResultTable;
 
 use crate::look::{self, Palette};
@@ -51,6 +58,276 @@ fn open(ui: &egui::Ui, card: Card, anchor: egui::Rect) {
 
 fn close(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp::<Option<Open>>(card_id(), None));
+}
+
+/// Where a step asked for (a card's "You could" button, a Try link) waits
+/// for the app.
+fn step_id() -> egui::Id {
+    egui::Id::new("rcraft-model-check-step")
+}
+
+fn request(ctx: &egui::Context, step: Step) {
+    ctx.data_mut(|d| d.insert_temp(step_id(), Some(step)));
+}
+
+/// The step asked for since the last call, if any: R to run, or a dialog to
+/// open.
+pub fn take_step(ctx: &egui::Context) -> Option<Step> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Step>>(step_id()))
+        .flatten()
+}
+
+/// A status's color: green when fine, the accent when worth a look, dim
+/// when it comes from the design.
+fn status_color(pal: &Palette, status: CheckStatus) -> egui::Color32 {
+    match status {
+        CheckStatus::Fine => GOOD,
+        CheckStatus::Look => pal.accent,
+        CheckStatus::Design => pal.dim,
+    }
+}
+
+/// A dot in `color`, the height of a line of text.
+fn dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 14.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+/// The "Model checks" line and, when opened, the chips and the assumptions
+/// table (P8.7.2).
+fn checks_section(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    facts: &LmFacts,
+    id: egui::Id,
+    places: usize,
+    clicked: &mut Option<(Topic, egui::Rect)>,
+) {
+    let Some(summary) = checks::summary(facts) else {
+        return;
+    };
+    let open_id = id.with("checks-open");
+    let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let worst = if facts.checks.iter().any(|c| c.status == CheckStatus::Look) {
+        CheckStatus::Look
+    } else if facts.checks.iter().any(|c| c.status == CheckStatus::Design) {
+        CheckStatus::Design
+    } else {
+        CheckStatus::Fine
+    };
+    ui.add_space(12.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        dot(ui, status_color(pal, worst));
+        ui.label(
+            RichText::new("Model checks")
+                .font(look::bold(ui.ctx(), 15.0))
+                .color(pal.text),
+        );
+        let words = format!("{summary} {}", if open { "‹" } else { "›" });
+        let hover = if open {
+            "Hide the checks"
+        } else {
+            "Open the full checks: each test, its number, and the assumptions table"
+        };
+        if hot(ui, RichText::new(words).color(pal.link), true, hover).clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(open_id, open));
+        }
+    });
+    if !open {
+        return;
+    }
+    ui.add_space(8.0);
+    // wrapped at the visible pane's right (Results scrolls sideways, so its
+    // own width is no guide)
+    let room = ui.clip_rect().right() - ui.cursor().left() - 12.0;
+    let per_row = ((room + CHIP_GAP) / (CHIP_WIDTH + 24.0 + CHIP_GAP)).floor();
+    let per_row = if per_row.is_finite() && per_row >= 1.0 {
+        (per_row as usize).min(facts.checks.len().max(1))
+    } else {
+        1
+    };
+    for row in facts.checks.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = CHIP_GAP;
+            for c in row {
+                let r = check_chip(ui, pal, c, places);
+                if r.clicked() {
+                    *clicked = Some((Topic::Check(c.kind), r.rect));
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new("Click a check for what it means here and what you could do · computed by R, fixed rules")
+            .small()
+            .color(pal.dim),
+    );
+    ui.add_space(10.0);
+    assumptions_table(ui, pal, facts, id, places, clicked);
+}
+
+/// A chip's width inside its margins, and the gap between chips.
+const CHIP_WIDTH: f32 = 212.0;
+const CHIP_GAP: f32 = 10.0;
+
+/// A check's chip: a dot in its status's color and its name, over its test
+/// and number.
+fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check, places: usize) -> egui::Response {
+    let frame = egui::Frame::none()
+        .fill(pal.field)
+        .rounding(egui::Rounding::same(10.0))
+        .inner_margin(egui::Margin::symmetric(12.0, 7.0))
+        .show(ui, |ui| {
+            ui.set_width(CHIP_WIDTH);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    dot(ui, status_color(pal, c.status));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(checks::name(c.kind))
+                                .small()
+                                .underline()
+                                .color(pal.link),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                });
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{} · {}",
+                            checks::test(c.kind),
+                            checks::chip_number(c, places)
+                        ))
+                        .small()
+                        .color(pal.text),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
+                );
+            });
+        });
+    ui.interact(
+        frame.response.rect,
+        ui.id().with(("check-chip", c.kind)),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(format!(
+        "{}: {}",
+        checks::name(c.kind),
+        checks::status_words(c.status)
+    ))
+}
+
+/// The assumptions table (P8.7k): for each assumption its check and result,
+/// what to look for, what a failure does to the estimates and to the
+/// p-values, and a Try link to the usual remedy.
+fn assumptions_table(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    facts: &LmFacts,
+    id: egui::Id,
+    places: usize,
+    clicked: &mut Option<(Topic, egui::Rect)>,
+) {
+    let rows = checks::assumptions(facts, places);
+    if rows.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new("Assumptions")
+            .font(look::bold(ui.ctx(), 14.0))
+            .color(pal.text),
+    );
+    ui.add_space(4.0);
+    let cell = |ui: &mut egui::Ui, width: f32, text: RichText| {
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            ui.add(egui::Label::new(text).wrap());
+        });
+    };
+    const WIDTHS: [f32; 6] = [165.0, 145.0, 130.0, 120.0, 120.0, 135.0];
+    egui::ScrollArea::horizontal()
+        .id_salt(id.with("assumptions"))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            egui::Grid::new(id.with("assumptions-grid"))
+                .striped(true)
+                .spacing([14.0, 8.0])
+                .show(ui, |ui| {
+                    for (head, width) in [
+                        "Assumption",
+                        "Check and result",
+                        "What to look for",
+                        "If it fails: the estimates",
+                        "If it fails: the p-values",
+                        "Try",
+                    ]
+                    .into_iter()
+                    .zip(WIDTHS)
+                    {
+                        cell(
+                            ui,
+                            width,
+                            RichText::new(head).small().strong().color(pal.dim),
+                        );
+                    }
+                    ui.end_row();
+                    for row in &rows {
+                        ui.horizontal(|ui| {
+                            ui.set_width(WIDTHS[0]);
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            dot(ui, status_color(pal, row.status));
+                            match row.kind {
+                                Some(kind) => {
+                                    let r = hot(
+                                        ui,
+                                        RichText::new(row.name).color(pal.link),
+                                        true,
+                                        "What this check means in this model",
+                                    );
+                                    if r.clicked() {
+                                        *clicked = Some((Topic::Check(kind), r.rect));
+                                    }
+                                }
+                                None => {
+                                    ui.label(RichText::new(row.name).color(pal.text));
+                                }
+                            }
+                        });
+                        cell(ui, WIDTHS[1], RichText::new(&row.result).color(pal.text));
+                        cell(ui, WIDTHS[2], RichText::new(row.look_for).color(pal.text));
+                        cell(ui, WIDTHS[3], RichText::new(row.estimates).color(pal.text));
+                        cell(ui, WIDTHS[4], RichText::new(row.p_values).color(pal.text));
+                        ui.vertical(|ui| {
+                            ui.set_width(WIDTHS[5]);
+                            match &row.try_it {
+                                Some(remedy) => {
+                                    let r = hot(
+                                        ui,
+                                        RichText::new(&remedy.label).color(pal.link),
+                                        true,
+                                        &remedy.hover,
+                                    );
+                                    if r.clicked() {
+                                        request(ui.ctx(), remedy.step.clone());
+                                    }
+                                }
+                                None => {
+                                    ui.label(RichText::new("—").color(pal.dim));
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+        });
 }
 
 /// The green of a note that says all is well.
@@ -296,6 +573,7 @@ pub fn show(
             }
         }
     });
+    checks_section(ui, pal, facts, id, places, &mut clicked);
     if printout {
         ui.add_space(10.0);
         egui::Frame::none()
@@ -572,6 +850,18 @@ fn card_body(
         for n in &card.notes {
             note(ui, pal, n);
         }
+    }
+    if !card.actions.is_empty() {
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("You could").strong().color(pal.dim));
+            for a in &card.actions {
+                if ui.button(&a.label).on_hover_text(&a.hover).clicked() {
+                    request(ui.ctx(), a.step.clone());
+                    *shut = true;
+                }
+            }
+        });
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
