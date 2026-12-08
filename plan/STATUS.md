@@ -6269,3 +6269,44 @@ Built in `crates/statatr/src/data_r/postest.rs`, with `xtregar.rs` taking factor
 `returned.rs`. Checked against Stata 19 in three corpus files (`contrast_areg`, `contrast_xtregar`, `postest_xtregar`), the full
 corpus passes. Rules decoded are in `plan/stata/postest.md`. Probes 80.7% -> 80.7% (+27 translated lines), packages 94.7% unchanged.
 On hold: contrast/pwcompare after `areg` with an omitted factor level (probe 443; areg refuses it), `manovatest`, `tebalance`.
+
+## P8.6a: Plan my analysis, the questions and the plan, 2026-12-05
+
+- **Done** (`crates/catalog/src/plan.rs`; `crates/ui-egui/src/plan_window.rs`; `crates/engine/tests/plan.rs`; the manual's Statistics page):
+  - The rules: `plan::plan(&Answers, Option<&Context>)` gives a `Plan` (question, main step, simpler step, checks, cautions). A step is a catalog dialog with the values it opens with; `Step::code` is that dialog's own `generate`, so the plan's R is what Run sends. Describe: summary statistics or frequencies (histogram, box plot), survival curves, survey means or tables. Compare: Welch t-test or Mann-Whitney, one-way ANOVA (Tukey) or Kruskal-Wallis with Levene's test, paired t-test or signed-rank (two measures side by side), cross-tabulation with the chi-squared test or Fisher's, ordinal model, Poisson or negative binomial, log-rank test. Relate or predict: linear, logistic, multinomial, ordinal, Poisson, Cox. Explain a cause: treatment effects (AIPW with covariates) with the regression as the simpler step, and the cause-and-effect caution. Repeated or grouped: linear mixed model with fixed-effects regression as the simpler step, logistic or Poisson mixed model, Cox with clustered errors. Survey: survey regression (gaussian, quasibinomial, quasipoisson), survey means (a 0 or 1 outcome as a share) or tables. One series: ARIMA, with the series plot, unit-root test and autocorrelations as checks. Change over time: a random slope for time when repeated.
+  - Stata lines only where Stata mode translates them: `mixed`, `melogit`, `mepoisson`, `svy: regress/logit/poisson/tabulate`, `tabulate, exact` and `teffects` are not translated yet, so those steps show none. A column name that is not a Stata name gives no line.
+  - The window: the questions on one page (the group-count question only for comparing numbers or ordered outcomes; the person or group count only when repeated or grouped; the row count filled from the data frame), the plan on the next; Open dialog and Open hand a step to the app, which opens the dialog and sets its values (`SpecDialog::set_value`: a name, a list, a check box). With no data the plan is still written, without R or Stata lines.
+  - Tests: in `plan.rs`, every answer's steps name widgets their dialogs have with values that fit, every main and simpler step writes its R with the columns filled in, the usual choices, cautions following the numbers, a plan with no data, number-only checks, Stata names, hostile names. `crates/engine/tests/plan.rs` runs every distinct plan's R (main and simpler, every answer) in R and translates every Stata line the plans show. `plan_my_analysis_writes_a_plan_and_opens_its_dialog_filled_in` (`app.rs`) opens the window, makes a plan and opens its dialog filled in.
+
+## P8.6b: Find data (No data yet), 2026-12-05
+
+- **Done** (`crates/catalog/src/sources.rs`; `crates/ui-egui/src/sources_window.rs`; the manual's Statistics and menus pages; `docs/network.md`):
+  - The list: `sources::SOURCES` (name, front-page URL, topics, access marks easiest first, what, terms) and `sources::find(topic, access, text)`, public first, then by name. Catalog entry `Find data` (Help).
+  - The window: topic and access drop-downs, a search box, what each access mark means, then Public and Restricted groups; each source's name is a link that opens the browser on a click. Plan my analysis has a "No data yet? Find data…" button.
+  - Front pages checked to answer on 2026-12-05 (several refuse scripts with 403 but are the sites' own addresses). Terms are summarised conservatively; where unsure the note says "terms on the site", and the window says to read each site's terms.
+  - Also fixed: the Plan my analysis hover text had a stray line break and spaces.
+  - Tests: every source complete, named once, https, access marks easiest first, sentences end with a full stop and stay short; every topic has a public source and every access mark is used; `find` filters and puts public first; hostile search text; `find_data_opens_from_help_and_from_the_plan` (`app.rs`).
+
+## P8.6c: the plan kept in the project, 2026-12-06
+
+- **Done**:
+  - **Files:** `crates/catalog/src/plan_file.rs`, `crates/ui-egui/src/plan_window.rs` and `crates/ui-egui/src/app.rs`, and the manual's Statistics and projects pages.
+  - **The file:** `plan_file::Kept` holds:
+    - the answers, the data frame and the date made;
+    - the checklist items (role, name, menu, why, date done);
+    - the changes.
+
+    `to_markdown` writes `plan.md`, and `parse` reads only its closing block, strictly: at most 256 KB, 100 items, 500 changes and 2,000 characters a line; tabs, line breaks and comment ends are taken out.
+  - **The checklist:** `ran(menu, date)` ticks the items with that menu. A Statistics dialog in none of them is logged as a change, once.
+  - **Report and export:** `report_text` and `report_step` (Add text to report, filled in) give the report paragraph, and `preregistration(date, code)` gives the export.
+  - **The window:** "Keep this plan", the Done boxes, the changes with a note box, Add to report and Export as a pre-registration. It asks the app for these through `PlanOut`, which replaces the old find-data flag.
+  - **The app:**
+    - It writes `plan.md` in `script_folder()` and reads it back when the window opens.
+    - It ticks the checklist from the history: menu runs that ended without an error, in order.
+    - Save project and Open project carry the plan.
+    - Add to report opens as a Reports dialog, with no data frame needed.
+  - **Catalog entries:** Save the plan, Add the plan to the report, Export the plan as a pre-registration (all under Statistics).
+  - **Tests:**
+    - In `plan_file.rs`: every answer's plan reads back as it was; runs tick the checklist and other dialogs are logged once; the report text and the pre-registration; damaged and hostile files are refused or bounded.
+    - In `app.rs`, `a_kept_plan_is_written_read_back_reported_and_exported`: a plan is kept, a note is written, another session reads it back, the export is written, Add to report opens filled in, and someone else's `plan.md` is left alone.
+    - `plan_my_analysis_writes_a_plan_and_opens_its_dialog_filled_in` now also keeps the plan, then runs a planned check and an unplanned Statistics dialog in R. The box ticks and the change is logged in `plan.md`.
