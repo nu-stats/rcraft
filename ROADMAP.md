@@ -1038,6 +1038,17 @@ Each family is its own set of dialogs over a named CRAN package.
   through webR, about two weeks of work, best done after P8.2; the shared crates build for wasm now.
   The build itself is not started. On hold since 2026-12-05, the owner's call: no browser edition
   for now. Still to build later)
+- P8.6 Plan my analysis: a pre-analysis session where the user says what they want to find out and what data they have, and gets a written plan built from RCraft's own dialogs (the owner, 2026-12-05). Worked out on the computer from fixed rules; no AI service, not even an optional one (the owner's call)
+- P8.6a The questions and the plan (done 2026-12-05): Statistics > Plan my analysis asks the aim (describe, compare groups, relate or predict, explain a cause, change over time), the outcome (a number, yes or no, categories, ordered, a count, time until an event), how the data was collected (once, repeated, grouped, a survey with weights, one series), the columns for each role and about how many rows and groups. The plan gives the suggested dialog and a simpler one, each with why, its R on the user's columns (the dialogs' own code) and "Open dialog" filled in; what to check first, with Open buttons; cautions from the answers (few groups, rows per predictor, cause and effect, survey design); and, in Stata mode, the Stata command where Stata mode translates it. The rules are `crates/catalog/src/plan.rs`
+- P8.6b No data yet (done 2026-12-05): Help > Find data, also "No data yet? Find data" in Plan my analysis, lists 34 real data sources by topic (economics and finance, health and medicine, education, society and politics, population and work, environment and climate, machine learning, many fields), each marked open download, free sign-up, application or fee, with what is there and how to get it and the terms, in RCraft's own words. Public sources first, then restricted; filters by topic, access and a word. Links open in the browser only on a click; RCraft contacts none of the sites. The list is `crates/catalog/src/sources.rs`
+- P8.6c The plan kept in the project (done 2026-12-06): Keep this plan, in Plan my analysis, saves the plan as `plan.md` beside the script (plain Markdown, with a block at its end RCraft reads back). Once kept, the plan page shows:
+  - a checklist whose boxes tick, with the date, when a planned dialog runs without an error (or by hand);
+  - the changes from the plan, where a Statistics dialog run outside the plan is logged once and a note can be added;
+  - Add to report, which opens Add text to report with the plan in a paragraph;
+  - Export as a pre-registration: Markdown under RCraft's own eight headings, with the main step's R when its data frame is open.
+
+  Plan my analysis reopens on the kept plan, and Save project and Open project carry `plan.md`. A `plan.md` that RCraft did not write is never written over. The file is `crates/catalog/src/plan_file.rs`
+- P8.6d Free text read into the questions (on hold since 2026-12-05, the owner's call: "hold off on the free form text for now"). Still to build later, on this computer only
 
 ## Phase 9: Extensibility
 
