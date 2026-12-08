@@ -13,6 +13,7 @@ pub mod package_index;
 pub mod results;
 pub mod sources;
 pub mod transcript;
+pub mod visuals;
 pub mod workspace;
 
 pub use engine::{Engine, EngineError, Polled, QueryId, QueryResult};

@@ -17,6 +17,7 @@ mod help_window;
 mod import_dialog;
 pub mod look;
 mod model_results;
+mod model_shelf;
 mod plan_window;
 pub(crate) use rcraft_engine::manual;
 mod package_window;

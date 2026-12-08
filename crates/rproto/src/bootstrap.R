@@ -328,6 +328,25 @@ local({
                          num(b - tcrit * se), num(b + tcrit * se), num(beta), num(sdx),
                          num(meanx), label_of(name)))
     }
+    # P8.7.3: what the Visualizations shelf draws a prediction from: the
+    # coefficients' covariance (sigma^2 times the unscaled one), and each
+    # predictor's range in the data frame
+    vc <- v$cov.unscaled * v$sigma^2
+    if (nrow(cf) <= 30L && is.matrix(vc) && identical(rownames(vc), rownames(cf)) &&
+        identical(colnames(vc), rownames(cf))) {
+      for (i in seq_len(nrow(vc))) {
+        out <- c(out, paste(c("vcov", word(rownames(vc)[i]), vapply(vc[i, ], num, "")), collapse = "\t"))
+      }
+    }
+    if (is.data.frame(d)) {
+      for (name in rownames(cf)) {
+        xv <- if (name %in% names(d)) d[[name]] else NULL
+        if (is.numeric(xv) && any(is.finite(xv))) {
+          r <- range(xv[is.finite(xv)])
+          out <- c(out, line("xrange", word(name), num(r[[1L]]), num(r[[2L]])))
+        }
+      }
+    }
     out <- c(out, tryCatch(lm_checks(v, num, word, line), error = function(e) character()))
     paste(out, collapse = "\n")
   }

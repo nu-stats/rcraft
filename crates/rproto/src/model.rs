@@ -23,6 +23,8 @@
 //! check    <kind> <status> <number> <p> <df1> <df2> <cut> <word>
 //! vif      <term> <VIF, or GVIF^(1/df)> <df>
 //! case     <row name> <Cook's distance>
+//! vcov     <term> <its covariance with each term, in term order>   (P8.7.3)
+//! xrange   <term> <its smallest value in the data frame> <largest>
 //! ```
 //!
 //! The `check` lines are the model checks (P8.7.2): `kind` is `spread`,
@@ -40,6 +42,8 @@ pub const MAX_TERMS: usize = 500;
 const MAX_WORDS: usize = 200;
 /// Longest model call kept, in characters; a longer one is dropped.
 const MAX_CALL: usize = 1000;
+/// Most rows of the covariance matrix read.
+const MAX_COV: usize = 30;
 /// Most cases that pull the line read.
 pub const MAX_CASES: usize = 20;
 /// Most rows, normal Q–Q points and smooth points read for the checks'
@@ -106,6 +110,11 @@ pub struct LmFacts {
     pub smooth: Vec<[f64; 2]>,
     /// The residuals' shape.
     pub shape: Option<Shape>,
+    /// The coefficients' covariance matrix, one row per term in the order R
+    /// sent them (P8.7.3); empty when R sent none that lines up.
+    pub cov: Vec<(String, Vec<f64>)>,
+    /// Each numeric predictor's smallest and largest value in the data frame.
+    pub ranges: Vec<(String, f64, f64)>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -259,6 +268,21 @@ impl LmFacts {
     /// The terms other than the intercept.
     pub fn slopes(&self) -> impl Iterator<Item = &TermFacts> {
         self.terms.iter().filter(|t| !t.is_intercept())
+    }
+
+    /// The covariance of the coefficients `a` and `b`, when R sent it.
+    pub fn covariance(&self, a: &str, b: &str) -> Option<f64> {
+        let j = self.cov.iter().position(|(name, _)| name == b)?;
+        let (_, row) = self.cov.iter().find(|(name, _)| name == a)?;
+        row.get(j).copied()
+    }
+
+    /// The predictor `name`'s smallest and largest value in the data frame.
+    pub fn range(&self, name: &str) -> Option<(f64, f64)> {
+        self.ranges
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map(|(_, lo, hi)| (*lo, *hi))
     }
 
     /// The check of `kind`, when R sent one.
@@ -415,6 +439,24 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     });
                 }
             }
+            "vcov" if facts.cov.len() < MAX_COV => {
+                let name = words(next());
+                let row: Vec<f64> = std::iter::from_fn(&mut next)
+                    .map_while(|x| number(Some(x)))
+                    .collect();
+                if !name.is_empty() {
+                    facts.cov.push((name, row));
+                }
+            }
+            "xrange" if facts.ranges.len() < MAX_TERMS => {
+                let name = words(next());
+                let (lo, hi) = (number(next()), number(next()));
+                if let (false, Some(lo), Some(hi)) = (name.is_empty(), lo, hi) {
+                    if lo <= hi {
+                        facts.ranges.push((name, lo, hi));
+                    }
+                }
+            }
             "term" if facts.terms.len() < MAX_TERMS => {
                 let name = words(next());
                 let mut n = || number(next());
@@ -443,6 +485,17 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             }
             _ => {}
         }
+    }
+    // a covariance that is not square, or does not name the terms in order,
+    // is no covariance
+    let square = facts.cov.len() == facts.terms.len()
+        && facts
+            .cov
+            .iter()
+            .zip(&facts.terms)
+            .all(|((name, row), t)| *name == t.name && row.len() == facts.terms.len());
+    if !square {
+        facts.cov.clear();
     }
     (kind && !facts.terms.is_empty()).then_some(facts)
 }
@@ -602,6 +655,36 @@ mod tests {
         assert_eq!(f.slopes().count(), 3);
     }
 
+    #[test]
+    fn the_covariance_and_ranges_read_back_and_odd_ones_are_left_out() {
+        let terms = "term\ta\t1\t1\t1\t0.5\t0\t2\nterm\tb\t1\t1\t1\t0.5\t0\t2\n";
+        let ok = format!(
+            "kind\tlm\n{terms}vcov\ta\t4\t-1\nvcov\tb\t-1\t2\nxrange\tb\t1.5\t9\nxrange\tc\t3\t1\nxrange\td\tx\t1\n"
+        );
+        let f = parse_lm(&ok).unwrap_or_default();
+        assert_eq!(f.covariance("a", "b"), Some(-1.0));
+        assert_eq!(f.covariance("b", "b"), Some(2.0));
+        assert_eq!(f.covariance("a", "z"), None);
+        assert_eq!(f.range("b"), Some((1.5, 9.0)));
+        assert_eq!(f.range("c"), None, "upside-down range");
+        assert_eq!(f.range("d"), None, "not a number");
+        // a matrix that is short, out of order or not numbers is no matrix
+        for bad in [
+            "vcov\ta\t4\t-1\n",
+            "vcov\tb\t4\t-1\nvcov\ta\t-1\t2\n",
+            "vcov\ta\t4\nvcov\tb\t-1\t2\n",
+            "vcov\ta\t4\tx\nvcov\tb\t-1\t2\n",
+        ] {
+            let f = parse_lm(&format!("kind\tlm\n{terms}{bad}")).unwrap_or_default();
+            assert!(f.cov.is_empty(), "{bad}");
+        }
+        // at most 30 rows are read
+        let many: String = std::iter::once("kind\tlm\n".to_string())
+            .chain((0..40).map(|i| format!("vcov\tx{i}\t1\n")))
+            .chain(std::iter::once(terms.to_string()))
+            .collect();
+        assert!(parse_lm(&many).unwrap_or_default().cov.is_empty());
+    }
     #[test]
     fn odd_text_gives_no_facts_and_no_panic() {
         assert!(parse_lm("").is_none());

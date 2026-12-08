@@ -68,7 +68,7 @@ fn step_id() -> egui::Id {
     egui::Id::new("rcraft-model-check-step")
 }
 
-fn request(ctx: &egui::Context, step: Step) {
+pub(crate) fn request(ctx: &egui::Context, step: Step) {
     ctx.data_mut(|d| d.insert_temp(step_id(), Some(step)));
 }
 
@@ -358,7 +358,7 @@ fn assumptions_table(
 }
 
 /// The green of a note that says all is well.
-const GOOD: egui::Color32 = egui::Color32::from_rgb(106, 160, 90);
+pub(crate) const GOOD: egui::Color32 = egui::Color32::from_rgb(106, 160, 90);
 
 /// A number for the grid: `places` decimals, ASCII minus, like R's cells.
 fn grid_num(x: f64, places: usize) -> String {
@@ -366,7 +366,12 @@ fn grid_num(x: f64, places: usize) -> String {
 }
 
 /// Text that opens a card on a click; `underline` draws it as a link at rest.
-fn hot(ui: &mut egui::Ui, text: RichText, underline: bool, hover: &str) -> egui::Response {
+pub(crate) fn hot(
+    ui: &mut egui::Ui,
+    text: RichText,
+    underline: bool,
+    hover: &str,
+) -> egui::Response {
     let text = if underline { text.underline() } else { text };
     let r = ui
         .add(
@@ -403,7 +408,7 @@ fn block<R>(ui: &mut egui::Ui, width: f32, lead: f32, add: impl FnOnce(&mut egui
 }
 
 /// A cell aligned to the right.
-fn right<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(crate) fn right<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add)
         .inner
 }
@@ -683,6 +688,7 @@ pub fn show(
         }
     });
     checks_section(ui, pal, facts, id, &mut clicked);
+    crate::model_shelf::section(ui, pal, facts);
     if printout {
         ui.add_space(10.0);
         egui::Frame::none()
@@ -871,7 +877,7 @@ fn title_line(ui: &mut egui::Ui, pal: &Palette, card: &Card) {
 }
 
 /// A note: a dot in its tone, then its lead in bold and its text.
-fn note(ui: &mut egui::Ui, pal: &Palette, n: &Note) {
+pub(crate) fn note(ui: &mut egui::Ui, pal: &Palette, n: &Note) {
     let dot = match n.tone {
         Tone::Good => GOOD,
         Tone::Warn => pal.accent,
@@ -900,7 +906,7 @@ fn note(ui: &mut egui::Ui, pal: &Palette, n: &Note) {
 }
 
 /// A number on a picture's axis, with as many decimals as its range needs.
-fn tick(value: f64, span: f64) -> String {
+pub(crate) fn tick(value: f64, span: f64) -> String {
     let places = if span >= 50.0 {
         0
     } else if span >= 5.0 {
@@ -925,7 +931,7 @@ fn tick(value: f64, span: f64) -> String {
 /// A check's picture (P8.7.2): its points or bars on a field, with its
 /// level line, its dashed Q–Q line, its smooth curve, and the marked points
 /// named. Drawn here from R's numbers; nothing is run again.
-fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
+pub(crate) fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
     let width = ui.available_width().min(520.0);
     let (outer, _) = ui.allocate_exact_size(egui::vec2(width, 240.0), egui::Sense::hover());
     let painter = ui.painter_at(outer);
@@ -943,6 +949,7 @@ fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
         .iter()
         .chain(&pic.curve)
         .map(|p| p[0])
+        .chain(pic.band.iter().map(|b| b[0]))
         .filter(|x| x.is_finite());
     let (mut x0, mut x1) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
         (a.min(x), b.max(x))
@@ -952,6 +959,7 @@ fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
         .iter()
         .chain(&pic.curve)
         .map(|p| p[1])
+        .chain(pic.band.iter().flat_map(|b| [b[1], b[2]]))
         .chain(pic.level.as_ref().map(|l| l.0))
         .filter(|y| y.is_finite());
     let (mut y0, mut y1) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), y| {
@@ -1110,6 +1118,20 @@ fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
             clip.circle_filled(at(p[0], p[1]), r + 0.6, pal.accent);
         }
     }
+    // the band round the curve, as strips between neighbouring settings
+    for pair in pic.band.windows(2) {
+        let [a, b] = pair else { continue };
+        clip.add(egui::Shape::convex_polygon(
+            vec![
+                at(a[0], a[1]),
+                at(b[0], b[1]),
+                at(b[0], b[2]),
+                at(a[0], a[2]),
+            ],
+            look::mix(pal.accent, pal.field, 28),
+            egui::Stroke::NONE,
+        ));
+    }
     if pic.curve.len() >= 2 {
         let line: Vec<egui::Pos2> = pic.curve.iter().map(|p| at(p[0], p[1])).collect();
         clip.add(egui::Shape::line(
@@ -1154,7 +1176,7 @@ fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
 }
 
 /// A link that leaves the card, underlined at rest.
-fn card_link(ui: &mut egui::Ui, pal: &Palette, text: &str) -> egui::Response {
+pub(crate) fn card_link(ui: &mut egui::Ui, pal: &Palette, text: &str) -> egui::Response {
     ui.add(
         egui::Label::new(RichText::new(text).underline().color(pal.link))
             .sense(egui::Sense::click()),

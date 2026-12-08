@@ -484,3 +484,93 @@ fn a_linear_models_checks_come_with_its_summary_and_their_steps_run() {
         run(&mut e, &code);
     }
 }
+
+#[test]
+fn the_visualizations_shelf_is_drawn_from_rs_numbers_and_its_code_runs() {
+    use rcraft_engine::visuals::{self, Viz};
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    // P8.7.3: lm(mpg ~ wt + hp + drat) on mtcars, the owner's pictures
+    // (the data frame is looked for in the workspace, where RCraft puts a loaded one)
+    run(&mut e, "mtcars <- datasets::mtcars");
+    run(&mut e, "fit <- lm(mpg ~ wt + hp + drat, data = mtcars)");
+    let f = facts(&mut e, "summary(fit)");
+    assert_eq!(visuals::offered(&f), Viz::ALL.to_vec(), "{f:?}");
+    assert_eq!(f.cov.len(), 4, "the covariance matrix");
+    assert_eq!(f.range("wt"), Some((1.513, 5.424)));
+    assert_eq!(f.range("hp"), Some((52.0, 335.0)));
+    // the prediction at 3,000 lb, 150 hp, axle ratio 3.6, as predict() gives it
+    let p = visuals::predict(&f, &[3.0, 150.0, 3.6]).unwrap_or_else(|| panic!("no prediction"));
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-4;
+    assert!(near(p.fit, 20.69069), "{p:?}");
+    assert!(
+        near(p.average.0, 19.68625) && near(p.average.1, 21.69513),
+        "{p:?}"
+    );
+    assert!(near(p.one.0, 15.34889) && near(p.one.1, 26.03248), "{p:?}");
+    let mut r = |expr: &str| -> String { printed(&mut e, expr) };
+    let from_r =
+        r("predict(fit, data.frame(wt = 3, hp = 150, drat = 3.6), interval = 'prediction')");
+    assert!(
+        from_r.contains("15.34889") && from_r.contains("26.03248"),
+        "{from_r}"
+    );
+    // the standardized slopes and their intervals are the ones the plot draws
+    let std = visuals::coef_rows(&f, true);
+    let from_r = r(
+        "round(coef(lm(scale(mpg) ~ scale(wt) + scale(hp) + scale(drat), data = mtcars))[-1], 4)",
+    );
+    assert!(
+        from_r.contains("-0.5240") || from_r.contains("-0.524"),
+        "{from_r}"
+    );
+    assert!(std
+        .iter()
+        .any(|row| row.name == "wt" && (row.est + 0.524049).abs() < 1e-5));
+
+    // every tile's code runs in R
+    let table = visuals::apa(&f).unwrap_or_else(|| panic!("no table"));
+    let dir = std::env::temp_dir().join(format!("rcraft-shelf-{}", std::process::id()));
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    for viz in Viz::ALL {
+        let c = visuals::code(&f, viz, true, "wt", &[3.0, 150.0, 3.6])
+            .unwrap_or_else(|| panic!("no code for {viz:?}"));
+        let text: String = run(&mut e, &c.code).into_iter().map(|(t, _)| t).collect();
+        if viz == Viz::Table {
+            // R writes the table the way the window shows it
+            for row in &table.rows {
+                assert!(text.contains(&row[1]) && text.contains(&row[3]), "{text}");
+            }
+            assert!(text.contains(&table.note), "{text}");
+        }
+        if viz == Viz::WhatIf {
+            assert!(
+                text.contains("15.34889") && text.contains("19.68625"),
+                "{text}"
+            );
+        }
+        // a plot saves to a PNG and a PDF, and the device is closed again
+        if let Some(body) = c.body {
+            for ext in ["png", "pdf"] {
+                let path = dir.join(format!("{viz:?}.{ext}"));
+                let code =
+                    rcraft_catalog::model_shelf::to_file(&body, &path.to_string_lossy(), ext)
+                        .unwrap_or_default();
+                run(&mut e, &code);
+                assert!(
+                    std::fs::metadata(&path).is_ok_and(|m| m.len() > 1000),
+                    "{viz:?} {ext}"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    // a model with a factor: the plot of its own units, no table, no prediction
+    let f2 = facts(&mut e, "summary(lm(mpg ~ wt + factor(cyl), mtcars))");
+    let tiles = visuals::offered(&f2);
+    assert!(
+        tiles.contains(&Viz::Coef) && !tiles.contains(&Viz::Table),
+        "{tiles:?}"
+    );
+    assert!(!tiles.contains(&Viz::WhatIf), "{tiles:?}");
+}

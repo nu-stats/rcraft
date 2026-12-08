@@ -23,7 +23,7 @@ pub struct Fit<'a> {
 
 impl Fit<'_> {
     /// `fit <- ...`: the object, else the call. `None` when there is neither.
-    fn line(&self) -> Option<String> {
+    pub fn line(&self) -> Option<String> {
         if !self.object.is_empty() {
             Some(format!("  fit <- {}\n", r_name(self.object)))
         } else if !self.call.is_empty() {

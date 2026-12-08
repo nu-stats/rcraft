@@ -140,6 +140,8 @@ pub struct Picture {
     pub line: Option<(f64, f64)>,
     /// A level line and its label ("0", "4/n = 0.125", "VIF 5").
     pub level: Option<(f64, String)>,
+    /// A band round the curve: each x with its lower and upper edge (P8.7.3).
+    pub band: Vec<[f64; 3]>,
     /// A smooth curve through the points.
     pub curve: Vec<[f64; 2]>,
     /// The bars' names, under them.
@@ -183,6 +185,13 @@ pub enum Step {
     /// Open Objects > Model > Robust standard errors on this model object,
     /// where a cluster variable can be named.
     RobustDialog(String),
+    /// Ask where to save, then run `body` (R that draws a picture) onto a
+    /// `png` or `pdf` file there (P8.7.3).
+    SaveAs {
+        what: String,
+        body: String,
+        ext: &'static str,
+    },
 }
 
 impl Card {
