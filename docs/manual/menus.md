@@ -50,5 +50,5 @@ Finding, installing and updating the R packages that some dialogs need. See [pac
 - **RCraft manual** opens this manual.
 - **Search R help** opens R's own help pages for the packages installed here.
 - **Vignettes and package manuals** lists the long-form guides that packages ship with.
-- **Find data** lists real places to get data for a project, by topic, marked by how each is reached: an open download, a free sign-up, an application, or a fee. It is also under **No data yet?** in Plan my analysis, on [the Statistics menu](statistics-dialogs) page.
+- **Find data** lists real places to get data for a project, by topic, marked by how each is reached: an open download, a free sign-up, an application, or a fee. It is also under **No data yet?** in Plan my analysis, on [the Statistics menu](statistics-dialogs) page. It starts with practice data for each kind of question, and links to [Data sources by subject](data-sources), the full list.
 - **Stata and R: what differs** explains where R's results differ from Stata's, command by command.

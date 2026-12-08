@@ -95,6 +95,7 @@ pub const VOLUMES: &[Volume] = &[
             "u-troubleshooting",
             "data-dialogs",
             "statistics-dialogs",
+            "data-sources",
             "u-reading-a-model",
             "graphs-dialogs",
         ]),
@@ -107,6 +108,7 @@ pub const VOLUMES: &[Volume] = &[
         holds: Holds::Dialogs(&[
             "File",
             "Data",
+            "Help > Find data",
             "Objects > Rename",
             "Objects > Remove",
             "Objects > Save",

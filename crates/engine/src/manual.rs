@@ -68,6 +68,11 @@ pub const PAGES: &[Page] = &[
         text: include_str!("../../../docs/manual/statistics-dialogs.md"),
     },
     Page {
+        slug: "data-sources",
+        title: "Data sources by subject",
+        text: include_str!("../../../docs/manual/data-sources.md"),
+    },
+    Page {
         slug: "graphs-dialogs",
         title: "The Graphs menu",
         text: include_str!("../../../docs/manual/graphs-dialogs.md"),
@@ -234,10 +239,15 @@ pub enum Target {
     Page(&'static str),
     /// R's help page for a topic.
     Help(HelpCommand),
+    /// A web page (an https address), opened in the browser on a click.
+    Web(String),
 }
 
 /// What a link's target means, or `None` when it names nothing that exists.
 pub fn resolve(target: &str) -> Option<Target> {
+    if target.starts_with("https://") && !target.contains(char::is_whitespace) {
+        return Some(Target::Web(target.to_string()));
+    }
     match target.strip_prefix("help:") {
         Some(topic) => page_of(topic).map(Target::Help),
         None => page(target).map(|p| Target::Page(p.slug)),

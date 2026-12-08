@@ -4,7 +4,17 @@
 //! opens in the browser only when it is clicked, and RCraft sends nothing.
 
 use eframe::egui::{self, RichText};
+use rcraft_catalog::practice::{Practice, PRACTICE};
 use rcraft_catalog::sources::{self, Access, Source, Topic};
+
+/// What the window asks the app to do.
+#[derive(Debug)]
+pub enum SourcesOut {
+    /// Open the practice data dialog with this example chosen.
+    Practice(&'static Practice),
+    /// Open the manual page listing every source by subject.
+    AllSources,
+}
 
 #[derive(Default)]
 pub struct SourcesWindow {
@@ -12,6 +22,7 @@ pub struct SourcesWindow {
     topic: Option<Topic>,
     access: Option<Access>,
     search: String,
+    out: Vec<SourcesOut>,
 }
 
 impl SourcesWindow {
@@ -21,6 +32,16 @@ impl SourcesWindow {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// What the window asked for since the last call.
+    pub fn take(&mut self) -> Vec<SourcesOut> {
+        std::mem::take(&mut self.out)
+    }
+
+    #[cfg(test)]
+    pub fn push(&mut self, o: SourcesOut) {
+        self.out.push(o);
     }
 
     /// The sources the filters show now.
@@ -44,7 +65,11 @@ impl SourcesWindow {
             .open(&mut open)
             .default_width(640.0)
             .default_height(720.0)
-            .show(ctx, |ui| self.body(ui));
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.body(ui));
+            });
         if !open {
             self.open = false;
         }
@@ -63,6 +88,42 @@ impl SourcesWindow {
             )
             .weak(),
         );
+        if crate::look::link(
+            ui,
+            "Every source RCraft knows of, by subject, in the manual",
+        )
+        .on_hover_text("Help > Manual > Data sources by subject")
+        .clicked()
+        {
+            self.out.push(SourcesOut::AllSources);
+        }
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new("Practice data, by kind of question")
+            .id_salt("sources-practice")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(
+                        "Data that comes with R, one for each kind of question Plan my \
+                         analysis answers. Open loads it; nothing runs until you press Run.",
+                    )
+                    .weak(),
+                );
+                egui::Grid::new("sources-practice-grid")
+                    .num_columns(3)
+                    .spacing([12.0, 4.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for p in PRACTICE {
+                            ui.label(RichText::new(p.kind).strong());
+                            ui.label(p.label());
+                            if ui.small_button("Open").clicked() {
+                                self.out.push(SourcesOut::Practice(p));
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("sources-topic")
@@ -99,25 +160,20 @@ impl SourcesWindow {
             });
         ui.add_space(4.0);
         let shown = self.shown();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                if shown.is_empty() {
-                    ui.label("No source matches. Try another topic or word.");
-                }
-                let (public, restricted): (Vec<_>, Vec<_>) =
-                    shown.into_iter().partition(|s| s.is_public());
-                group(ui, "Public: download now or after a free sign-up", &public);
-                group(ui, "Restricted: application or fee", &restricted);
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(
-                        "To practise first, File > Example data has small data sets to try \
-                         every dialog on.",
-                    )
+        ui.scope(|ui| {
+            if shown.is_empty() {
+                ui.label("No source matches. Try another topic or word.");
+            }
+            let (public, restricted): (Vec<_>, Vec<_>) =
+                shown.into_iter().partition(|s| s.is_public());
+            group(ui, "Public: download now or after a free sign-up", &public);
+            group(ui, "Restricted: application or fee", &restricted);
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("More small data sets to try every dialog on: File > Example data.")
                     .weak(),
-                );
-            });
+            );
+        });
     }
 }
 

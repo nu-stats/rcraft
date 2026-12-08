@@ -26,6 +26,7 @@ pub mod plan_file;
 pub mod plot_export;
 pub mod plugin;
 pub mod postest;
+pub mod practice;
 pub mod report;
 pub mod resampling;
 pub mod save;
@@ -121,7 +122,7 @@ const fn planned(name: &'static str, area: Area) -> Entry {
 /// Every dialog of the catalog, once each (a spec listed in two menus is not
 /// repeated).
 pub fn all_specs() -> Vec<&'static rcraft_rcodegen::dialog::Spec> {
-    let lists: [&[&'static rcraft_rcodegen::dialog::Spec]; 11] = [
+    let lists: [&[&'static rcraft_rcodegen::dialog::Spec]; 12] = [
         data::SPECS,
         data::OBJECT_SPECS,
         stats::SPECS,
@@ -131,6 +132,7 @@ pub fn all_specs() -> Vec<&'static rcraft_rcodegen::dialog::Spec> {
         report::TABLE_REPORTS,
         report::REPORT_SPECS,
         examples::SPECS,
+        practice::SPECS,
         save::SPECS,
         plot_export::PLOT_SPECS,
     ];
@@ -147,6 +149,8 @@ pub fn all_specs() -> Vec<&'static rcraft_rcodegen::dialog::Spec> {
 pub const ENTRIES: &[Entry] = &[
     verified("Use my file", Area::File),
     verified("Example data", Area::File),
+    verified("Practice data", Area::File),
+    verified("Practice survey data", Area::Help),
     verified("Text file", Area::File),
     verified("Excel workbook", Area::File),
     verified("Stata, SPSS or SAS", Area::File),
