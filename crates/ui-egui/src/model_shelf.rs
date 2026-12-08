@@ -97,6 +97,10 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
 
 /// Width of a tile's picture.
 const TILE_WIDTH: f32 = 214.0;
+/// Height of a tile's picture: the same for every tile.
+const THUMB_HEIGHT: f32 = 104.0;
+/// Height of a whole tile (picture, title, two lines of words, Open).
+const TILE_HEIGHT: f32 = 176.0;
 
 /// A tile: a small picture of the figure, its title and what it shows.
 fn tile(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz) -> egui::Response {
@@ -105,19 +109,27 @@ fn tile(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz) -> egui::Re
         .rounding(egui::Rounding::same(12.0))
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
-            ui.set_width(TILE_WIDTH);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let (rect, _) =
-                ui.allocate_exact_size(egui::vec2(TILE_WIDTH, 104.0), egui::Sense::hover());
-            thumbnail(ui, pal, facts, viz, rect);
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(viz.title())
-                    .font(look::bold(ui.ctx(), 14.0))
-                    .color(pal.text),
-            );
-            ui.label(RichText::new(viz.about()).small().color(pal.dim));
-            ui.label(RichText::new("Open ›").small().underline().color(pal.link));
+            // Top-down inside the tile (the shelf's own layout runs left to
+            // right), every tile the same size.
+            ui.vertical(|ui| {
+                ui.set_width(TILE_WIDTH);
+                ui.set_min_height(TILE_HEIGHT);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(TILE_WIDTH, THUMB_HEIGHT),
+                    egui::Sense::hover(),
+                );
+                thumbnail(ui, pal, facts, viz, rect);
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(viz.title())
+                        .font(look::bold(ui.ctx(), 14.0))
+                        .color(pal.text),
+                );
+                ui.label(RichText::new(viz.about()).small().color(pal.dim));
+                ui.add_space(2.0);
+                ui.label(RichText::new("Open ›").small().underline().color(pal.link));
+            });
         });
     ui.interact(
         frame.response.rect,
@@ -234,7 +246,7 @@ fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz, rect: egui
         }
         Viz::Table => {
             if let Some(t) = visuals::apa(facts) {
-                let mono = egui::FontId::monospace(8.5);
+                let mono = egui::FontId::monospace(9.5);
                 let line = |y: f32, text: String, color: egui::Color32| {
                     painter.text(
                         egui::pos2(inner.left(), y),
@@ -247,12 +259,12 @@ fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz, rect: egui
                 line(inner.top(), "Table 1".into(), pal.text);
                 painter.hline(
                     inner.x_range(),
-                    inner.top() + 13.0,
+                    inner.top() + 15.0,
                     egui::Stroke::new(0.8_f32, pal.dim),
                 );
                 for (i, row) in t.rows.iter().take(5).enumerate() {
                     line(
-                        inner.top() + 16.0 + 11.0 * i as f32,
+                        inner.top() + 19.0 + 14.0 * i as f32,
                         format!(
                             "{:<8} {:>8} {:>5} {:>5}",
                             cut(&row[0], 8),
@@ -268,7 +280,7 @@ fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz, rect: egui
         Viz::WhatIf => {
             let set = visuals::settings(facts);
             for (i, s) in set.iter().take(2).enumerate() {
-                let y = inner.top() + 12.0 + 18.0 * i as f32;
+                let y = inner.top() + 14.0 + 24.0 * i as f32;
                 painter.text(
                     egui::pos2(inner.left(), y - 8.0),
                     egui::Align2::LEFT_TOP,
