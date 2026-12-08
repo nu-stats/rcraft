@@ -119,11 +119,12 @@ pub fn residuals_plot(fit: Fit) -> Option<String> {
     ))
 }
 
-/// A table for a paper: b with stars, SE and the standardized β of each
-/// slope, then the note. `labels` is each predictor's name and the words the
-/// table shows for it. The words match [`rcraft_engine`]'s table text.
-pub fn apa_table(fit: Fit, labels: &[(&str, &str)]) -> Option<String> {
-    let line = line(fit)?;
+/// The R that builds the table for a paper: `out`, a data frame of b with
+/// stars, SE and the standardized β of each slope, and `note`. `labels` is each
+/// predictor's name and the words the table shows for it. The words match
+/// [`rcraft_engine`]'s table text. The lines run inside `local({ ... })`, after
+/// the one that names the model.
+fn apa_build(labels: &[(&str, &str)]) -> Option<String> {
     let names: Vec<String> = labels
         .iter()
         .take(MAX_NAMES)
@@ -133,8 +134,7 @@ pub fn apa_table(fit: Fit, labels: &[(&str, &str)]) -> Option<String> {
         return None;
     }
     Some(format!(
-        "local({{\n{line}  \
-         s <- summary(fit)\n  \
+        "  s <- summary(fit)\n  \
          cf <- stats::coef(s)\n  \
          cf <- cf[rownames(cf) != \"(Intercept)\", , drop = FALSE]\n  \
          X <- stats::model.matrix(fit)[, rownames(cf), drop = FALSE]\n  \
@@ -147,12 +147,72 @@ pub fn apa_table(fit: Fit, labels: &[(&str, &str)]) -> Option<String> {
          out <- data.frame(Predictor = unname(labels[rownames(cf)]), b = paste0(fmt(cf[, 1]), stars),\n    \
          SE = fmt(cf[, 2]), beta = nolead(beta))\n  \
          names(out)[4] <- \"\\u03b2\"\n  \
-         cat(\"Table 1\\n\\n\")\n  \
-         print(out, row.names = FALSE, right = FALSE)\n  \
-         cat(sprintf(\"\\nNote. N = %d. R\\u00b2 = %s. * p < .05. ** p < .01. *** p < .001.\\n\",\n    \
-         length(stats::residuals(fit)), sub(\"^0\\\\.\", \".\", sprintf(\"%.2f\", s$r.squared))))\n}})",
+         note <- sprintf(\"Note. N = %d. R\\u00b2 = %s. * p < .05. ** p < .01. *** p < .001.\",\n    \
+         length(stats::residuals(fit)), sub(\"^0\\\\.\", \".\", sprintf(\"%.2f\", s$r.squared)))\n",
         names.join(", ")
     ))
+}
+
+/// A table for a paper: b with stars, SE and the standardized β of each
+/// slope, then the note.
+pub fn apa_table(fit: Fit, labels: &[(&str, &str)]) -> Option<String> {
+    let line = line(fit)?;
+    let build = apa_build(labels)?;
+    Some(format!(
+        "local({{\n{line}{build}  \
+         cat(\"Table 1\\n\\n\")\n  \
+         print(out, row.names = FALSE, right = FALSE)\n  \
+         cat(\"\\n\", note, \"\\n\", sep = \"\")\n}})"
+    ))
+}
+
+/// The table for a paper written to `path` as `csv` or `docx`: the card's
+/// table, so the same numbers. The CSV (base R's `write.csv`, in UTF-8) has a
+/// fifth column, the exact p of each slope as the cards write it: a plain
+/// decimal to five places, "< .00001" below that, never scientific notation.
+/// The Word file (the `flextable` and `officer` packages, which the code
+/// checks for first) has the title above the table and the note below it.
+pub fn apa_file(fit: Fit, labels: &[(&str, &str)], path: &str, ext: &str) -> Option<String> {
+    let (before, after) = apa_file_parts(fit, labels, ext)?;
+    Some(with_path(&before, &after, path))
+}
+
+/// The code of [`apa_file`] before and after the file's path, which the window
+/// does not know until the file is chosen.
+pub fn apa_file_parts(fit: Fit, labels: &[(&str, &str)], ext: &str) -> Option<(String, String)> {
+    let line = line(fit)?;
+    let build = apa_build(labels)?;
+    let write = match ext {
+        "csv" => {
+            "  out$p <- ifelse(is.na(cf[, 4]), \"NA\",\n    \
+             ifelse(cf[, 4] < 0.00001, \"< .00001\", sprintf(\"%.5f\", pmin(cf[, 4], 1))))\n  \
+             utils::write.csv(out, path, row.names = FALSE, fileEncoding = \"UTF-8\")\n"
+        }
+        "docx" => {
+            "  for (pkg in c(\"flextable\", \"officer\")) {\n    \
+             if (!requireNamespace(pkg, quietly = TRUE)) stop(\"Saving as Word needs the R package \", pkg,\n      \
+             \", which is not installed. Install it with install.packages(\\\"\", pkg, \"\\\"), then try again.\", call. = FALSE)\n  }\n  \
+             ft <- flextable::flextable(out)\n  \
+             ft <- flextable::add_header_lines(ft, \"Table 1\")\n  \
+             ft <- flextable::add_footer_lines(ft, note)\n  \
+             ft <- flextable::autofit(ft)\n  \
+             flextable::save_as_docx(ft, path = path)\n"
+        }
+        _ => return None,
+    };
+    Some((
+        format!("local({{\n{line}{build}  path <- "),
+        format!(
+            "\n{write}  \
+             if (!isTRUE(file.size(path) > 0)) stop(\"R wrote no file; check that the folder exists and can be written to\")\n  \
+             cat(\"Wrote \", path, \"\\n\", sep = \"\")\n}})"
+        ),
+    ))
+}
+
+/// The two halves of [`apa_file_parts`] with `path` between them, as an R string.
+pub fn with_path(before: &str, after: &str, path: &str) -> String {
+    format!("{before}{}{after}", r_string(&path.replace('\\', "/")))
 }
 
 /// What the model predicts at these settings: the average outcome of cars
@@ -227,6 +287,36 @@ mod tests {
         assert_eq!(what_if(FIT, &[("a b", 1.0)]), None);
         assert_eq!(r_num(-0.0000001), "0");
         assert_eq!(r_num(2.5), "2.5");
+    }
+
+    #[test]
+    fn the_table_is_saved_as_csv_and_as_word_from_the_same_numbers() {
+        let labels = [("wt", "Weight (1,000 lb)"), ("hp", "hp")];
+        let table = apa_table(FIT, &labels).unwrap_or_default();
+        let csv = apa_file(FIT, &labels, "C:\\Users\\me\\t.csv", "csv").unwrap_or_default();
+        let docx = apa_file(FIT, &labels, "t.docx", "docx").unwrap_or_default();
+        // the table is built by the same lines as the one the card prints
+        let build = apa_build(&labels).unwrap_or_default();
+        for code in [&table, &csv, &docx] {
+            assert!(code.contains(&build), "{code}");
+            assert!(code.starts_with("local({\n  fit <- fit\n"), "{code}");
+        }
+        assert!(csv.contains("path <- \"C:/Users/me/t.csv\"\n"), "{csv}");
+        assert!(csv.contains("sprintf(\"%.5f\", pmin(cf[, 4], 1))"), "{csv}");
+        assert!(csv.contains("\"< .00001\""), "{csv}");
+        assert!(csv.contains("write.csv(out, path, row.names = FALSE, fileEncoding = \"UTF-8\")"));
+        assert!(!csv.contains("flextable"));
+        assert!(
+            docx.contains("flextable::save_as_docx(ft, path = path)"),
+            "{docx}"
+        );
+        assert!(docx.contains("requireNamespace(pkg, quietly = TRUE)"));
+        assert!(docx.contains("Saving as Word needs the R package"));
+        assert!(docx.contains("add_footer_lines(ft, note)"));
+        assert!(docx.contains("file.size(path)") && docx.ends_with("\n})"));
+        assert_eq!(apa_file(FIT, &labels, "t.xlsx", "xlsx"), None);
+        assert_eq!(apa_file(FIT, &[], "t.csv", "csv"), None);
+        assert_eq!(apa_file(Fit::default(), &labels, "t.csv", "csv"), None);
     }
 
     #[test]

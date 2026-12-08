@@ -3,7 +3,8 @@
 //! shown with the model, each drawn from it; a click opens a card with the
 //! picture, a reading in plain words, the R it adds to the Script and the
 //! buttons Add to Results, Save as PNG, Save as PDF and Copy R code (a table
-//! copies as cells for Word; the prediction panel has sliders). The numbers
+//! copies as cells for Word and also saves as Word and CSV, P8.7.3b; the
+//! prediction panel has sliders). The numbers
 //! and the R come from [`rcraft_engine::visuals`]; a button hands a
 //! [`Step`](rcraft_engine::explain::Step) to the app, as the checks' do.
 
@@ -640,6 +641,40 @@ fn body(
                         },
                     );
                     *shut = true;
+                }
+            }
+        }
+        if viz == Viz::Table {
+            for (text, ext, hover) in [
+                (
+                    "Save as Word",
+                    "docx",
+                    "Choose a file; the table is written to it as a Word document (needs the R packages flextable and officer)",
+                ),
+                (
+                    "Save as CSV",
+                    "csv",
+                    "Choose a file; the table is written to it as a CSV, with the exact p of each slope",
+                ),
+            ] {
+                let parts = visuals::table_file(&open.facts, ext);
+                if ui
+                    .add_enabled(parts.is_some(), egui::Button::new(text))
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    if let Some((before, after)) = parts {
+                        request(
+                            ui.ctx(),
+                            Step::SaveTable {
+                                what: format!("{what} ({})", ext.to_uppercase()),
+                                before,
+                                after,
+                                ext,
+                            },
+                        );
+                        *shut = true;
+                    }
                 }
             }
         }

@@ -192,6 +192,15 @@ pub enum Step {
         body: String,
         ext: &'static str,
     },
+    /// Ask where to save, then run R that writes the table for a paper as a
+    /// `csv` or `docx` file there: `before` and `after` are the code on either
+    /// side of the file's path (P8.7.3b).
+    SaveTable {
+        what: String,
+        before: String,
+        after: String,
+        ext: &'static str,
+    },
 }
 
 impl Card {

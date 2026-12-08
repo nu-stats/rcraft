@@ -574,3 +574,143 @@ fn the_visualizations_shelf_is_drawn_from_rs_numbers_and_its_code_runs() {
     );
     assert!(!tiles.contains(&Viz::WhatIf), "{tiles:?}");
 }
+
+/// The CSV's cells: a small reader for what R's `write.csv` writes (every text
+/// field in double quotes, a quote inside doubled).
+fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .map(|line| {
+            let mut cells = Vec::new();
+            let mut cell = String::new();
+            let mut quoted = false;
+            let mut chars = line.chars().peekable();
+            while let Some(c) = chars.next() {
+                match (c, quoted) {
+                    ('"', true) if chars.peek() == Some(&'"') => {
+                        cell.push('"');
+                        chars.next();
+                    }
+                    ('"', _) => quoted = !quoted,
+                    (',', false) => cells.push(std::mem::take(&mut cell)),
+                    _ => cell.push(c),
+                }
+            }
+            cells.push(cell);
+            cells
+        })
+        .collect()
+}
+
+#[test]
+fn the_table_for_a_paper_saves_as_csv_and_as_word() {
+    use rcraft_engine::explain::p_value;
+    use rcraft_engine::visuals;
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    // P8.7.3b: the owner's model (keep drat), and one with a very small p
+    run(&mut e, "mtcars <- datasets::mtcars");
+    let dir = std::env::temp_dir().join(format!("rcraft-apa-{}", std::process::id()));
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    let word_ready = ["flextable", "officer"].iter().all(|p| {
+        let items = run(
+            &mut e,
+            &format!("cat(requireNamespace('{p}', quietly = TRUE))"),
+        );
+        items.first().is_some_and(|(t, _)| t == "TRUE")
+    });
+    for (i, model) in [
+        "lm(mpg ~ wt + hp + drat, data = mtcars)",
+        "lm(mpg ~ wt + hp, data = mtcars)",
+    ]
+    .iter()
+    .enumerate()
+    {
+        run(&mut e, &format!("fit <- {model}"));
+        let f = facts(&mut e, "summary(fit)");
+        let table = visuals::apa(&f).unwrap_or_else(|| panic!("no table"));
+
+        // the CSV is the card's table, with the exact p as the cards write it
+        let (before, after) =
+            visuals::table_file(&f, "csv").unwrap_or_else(|| panic!("no CSV code"));
+        let path = dir.join(format!("t{i}.csv"));
+        let code = rcraft_catalog::model_shelf::with_path(&before, &after, &path.to_string_lossy());
+        let text: String = run(&mut e, &code).into_iter().map(|(t, _)| t).collect();
+        assert!(text.contains("Wrote "), "{text}");
+        let written = std::fs::read(&path).unwrap_or_default();
+        let written = String::from_utf8(written).unwrap_or_default();
+        let rows = csv_rows(&written);
+        assert_eq!(
+            rows.first().map(|r| r.join("|")),
+            Some("Predictor|b|SE|β|p".to_string()),
+            "{written}"
+        );
+        assert_eq!(rows.len(), table.rows.len() + 1, "{written}");
+        for (row, (card, term)) in rows[1..].iter().zip(table.rows.iter().zip(f.slopes())) {
+            assert_eq!(row[..4], card[..], "{written}");
+            assert_eq!(row[4], p_value(term.p), "{written}");
+            assert!(!row[4].contains('e'), "{written}");
+        }
+        if i == 0 {
+            // the owner's example: wt's p is a plain decimal
+            let wt = f.slopes().find(|t| t.name == "wt").map(|t| p_value(t.p));
+            assert!(wt.is_some_and(|p| p.starts_with("0.000")), "{written}");
+        } else {
+            assert!(written.contains("\"< .00001\""), "{written}");
+        }
+
+        // the Word file is written, is not empty, and holds the card's table
+        let (before, after) =
+            visuals::table_file(&f, "docx").unwrap_or_else(|| panic!("no Word code"));
+        let path = dir.join(format!("t{i}.docx"));
+        let docx = rcraft_catalog::model_shelf::with_path(&before, &after, &path.to_string_lossy());
+        if word_ready {
+            run(&mut e, &docx);
+            assert!(
+                std::fs::metadata(&path).is_ok_and(|m| m.len() > 1000),
+                "no Word file"
+            );
+            let p = path.to_string_lossy().replace('\\', "/");
+            let check = run(
+                &mut e,
+                &format!(
+                    "local({{ s <- officer::docx_summary(officer::read_docx('{p}')); \
+                     x <- s$text[!is.na(s$text)]; cat(paste(x, collapse = '\\n')) }})"
+                ),
+            );
+            let words: String = check.into_iter().map(|(t, _)| t).collect();
+            assert!(
+                words.contains("Table 1") && words.contains(&table.note),
+                "{words}"
+            );
+            for row in &table.rows {
+                for cell in row {
+                    assert!(words.contains(cell.as_str()), "{cell} in {words}");
+                }
+            }
+        } else {
+            eprintln!("skipped the Word file: flextable and officer are not installed");
+        }
+        if i == 0 {
+            // without the packages the code stops with a plain message, not a crash
+            let missing = docx.replace(
+                "c(\"flextable\", \"officer\")",
+                "c(\"notAnInstalledPackage\")",
+            );
+            let text: String = run(
+                &mut e,
+                &format!(
+                    "tryCatch({missing}, error = function(e) cat('CAUGHT:', conditionMessage(e)))"
+                ),
+            )
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+            assert!(
+                text.contains("CAUGHT: Saving as Word needs the R package notAnInstalledPackage, which is not installed")
+                    && text.contains("install.packages(\"notAnInstalledPackage\")"),
+                "{text}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

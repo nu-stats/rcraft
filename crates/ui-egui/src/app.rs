@@ -3544,6 +3544,36 @@ Click to choose another folder"
                     }
                 }
             }
+            // the table for a paper, saved as Word or CSV (P8.7.3b)
+            Some(rcraft_engine::explain::Step::SaveTable {
+                what,
+                before,
+                after,
+                ext,
+            }) => {
+                let mut chooser = rfd::FileDialog::new()
+                    .set_title("Save the table")
+                    .set_file_name(format!("table.{ext}"))
+                    .add_filter(
+                        if ext == "docx" {
+                            "Word document"
+                        } else {
+                            "CSV"
+                        },
+                        &[ext],
+                    );
+                if let Some(dir) = self.script_folder() {
+                    chooser = chooser.set_directory(dir);
+                }
+                if let Some(path) = chooser.save_file() {
+                    let code = rcraft_catalog::model_shelf::with_path(
+                        &before,
+                        &after,
+                        &path.to_string_lossy(),
+                    );
+                    out.push(Action::Submit(Source::Menu(what), code));
+                }
+            }
             None => {}
         }
     }
