@@ -6,7 +6,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 
 | Entries | Verified | Partial | Planned |
 |---:|---:|---:|---:|
-| 162 | 162 | 0 | 0 |
+| 164 | 164 | 0 | 0 |
 
 ## File
 
@@ -14,6 +14,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 |---|---|
 | Use my file | verified |
 | Example data | verified |
+| Practice data | verified |
 | Text file | verified |
 | Excel workbook | verified |
 | Stata, SPSS or SAS | verified |
@@ -204,6 +205,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 
 | Entry | Status |
 |---|---|
+| Practice survey data | verified |
 | Help topic | verified |
 | Search help | verified |
 | Vignettes | verified |

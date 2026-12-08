@@ -488,6 +488,7 @@ pub fn question(a: &Answers) -> String {
                 name_or(&a.second, "the second measure")
             )
         }
+        Aim::Compare if a.group.is_empty() => format!("Does {y} differ between the groups?"),
         Aim::Compare => format!("Does {y} differ between the groups of {g}?"),
         Aim::Relate => format!(
             "How is {y} related to {}{others}?",

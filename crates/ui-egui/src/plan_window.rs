@@ -11,6 +11,7 @@
 use eframe::egui::{self, RichText};
 use rcraft_catalog::plan::{self, Aim, Answers, Design, Field, Groups, Outcome, Plan, Step};
 use rcraft_catalog::plan_file::{Kept, Role};
+use rcraft_catalog::practice::{self, Practice};
 use rcraft_rcodegen::dialog::{Context, Style};
 
 /// The data the plan may use: the data frame's columns and its row count.
@@ -32,6 +33,8 @@ pub enum PlanOut {
     Changed,
     /// Export the kept plan as a pre-registration.
     Export,
+    /// Open the practice data dialog with this example chosen.
+    Practice(&'static Practice),
 }
 
 #[derive(Default)]
@@ -51,6 +54,11 @@ pub struct PlanWindow {
     kept_where: String,
     /// The note being typed for the changes from the plan.
     note: String,
+    /// Practice data opened from the plan: once its data frame is shown,
+    /// the plan is made again on it.
+    practice: Option<&'static Practice>,
+    /// The plan on screen was made on practice data.
+    on_practice: bool,
     out: Vec<PlanOut>,
 }
 
@@ -116,6 +124,23 @@ impl PlanWindow {
         self.plan.as_ref()
     }
 
+    #[cfg(test)]
+    pub fn made(&self) -> Option<&Answers> {
+        self.made.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn is_on_practice(&self) -> bool {
+        self.on_practice
+    }
+
+    /// Open example: asks the app for the practice data dialog, and waits
+    /// for its data frame to make the plan on it.
+    pub fn ask_practice(&mut self, ex: &'static Practice) {
+        self.practice = Some(ex);
+        self.out.push(PlanOut::Practice(ex));
+    }
+
     /// The plan shown, kept as it is now (Keep this plan).
     pub fn keep_now(&self, dataset: &str, today: &str) -> Option<Kept> {
         match (&self.plan, &self.made) {
@@ -124,8 +149,27 @@ impl PlanWindow {
         }
     }
 
+    /// Practice data asked for from the plan has come in as the data shown:
+    /// its answers go into the questions and the plan is made on it.
+    pub fn practice_arrived(&mut self, d: &PlanData) {
+        let Some(p) = self.practice else {
+            return;
+        };
+        if d.ctx.dataset != p.frame {
+            return;
+        }
+        self.practice = None;
+        let a = p.plan_answers();
+        self.size = d.rows.to_string();
+        self.clusters = a.clusters.map(|n| n.to_string()).unwrap_or_default();
+        self.answers = a;
+        self.make(Some(d));
+        self.on_practice = true;
+    }
+
     /// Makes the plan from the answers (also the Make my plan button).
     pub fn make(&mut self, data: Option<&PlanData>) {
+        self.on_practice = false;
         let mut a = self.answers.clone();
         a.size = self.size.trim().parse().ok();
         a.clusters = self.clusters.trim().parse().ok();
@@ -166,6 +210,7 @@ impl PlanWindow {
                 self.filled_from = Some(d.ctx.dataset.clone());
                 self.size = d.rows.to_string();
             }
+            self.practice_arrived(d);
         }
         let mut open = true;
         egui::Window::new("Plan my analysis")
@@ -239,7 +284,13 @@ impl PlanWindow {
                     "No data frame is open. You can still make a plan; choose the columns \
                      once your data is in (File > Use my file).",
                 );
-                ui.label(RichText::new("To practise first: File > Example data.").weak());
+                ui.label(
+                    RichText::new(
+                        "To practise first, make the plan: it suggests practice data that \
+                         comes with R and fits your answers.",
+                    )
+                    .weak(),
+                );
             }
         }
         if ui
@@ -338,6 +389,42 @@ impl PlanWindow {
                 today,
                 &mut changed,
             );
+        }
+        let mut practice_asked = None;
+        if let Some(ex) = self.made.as_ref().and_then(practice::for_answers) {
+            heading(ui, "Practice with example data");
+            let shown = data.is_some_and(|d| d.ctx.dataset == ex.frame);
+            if self.on_practice || shown {
+                ui.label(
+                    RichText::new(format!(
+                        "This plan is on the practice data: {}.",
+                        ex.label()
+                    ))
+                    .weak(),
+                );
+            } else {
+                let from = if ex.needs_survey() {
+                    "It comes with the R package survey, which the survey dialogs need too."
+                } else {
+                    "It comes with R."
+                };
+                ui.label(format!("{}. {from}", ex.label()));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Open example")
+                        .on_hover_text("Opens File > Practice data with this example chosen")
+                        .clicked()
+                    {
+                        practice_asked = Some(ex);
+                    }
+                    ui.label(
+                        RichText::new(
+                            "Loads it and makes this plan on it. Nothing runs until you press Run.",
+                        )
+                        .weak(),
+                    );
+                });
+            }
         }
         heading(ui, "Check first");
         for c in &p.checks {
@@ -463,6 +550,9 @@ impl PlanWindow {
         let back = ui.button("Back to the questions").clicked();
         if let Some(s) = open {
             self.out.push(PlanOut::Open(s));
+        }
+        if let Some(ex) = practice_asked {
+            self.ask_practice(ex);
         }
         if changed {
             self.out.push(PlanOut::Changed);

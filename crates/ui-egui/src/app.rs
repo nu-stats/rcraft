@@ -37,7 +37,7 @@ use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
 use crate::project;
 use crate::script_file::ScriptFile;
 use crate::script_tools;
-use crate::sources_window::SourcesWindow;
+use crate::sources_window::{SourcesOut, SourcesWindow};
 use crate::spec_dialog::{self, SpecAction, SpecDialog};
 use crate::stata_mode::{self, After, StataMode};
 
@@ -1154,9 +1154,10 @@ impl App {
             Action::ExportPlanTo(path) => self.export_plan(&path),
             Action::OpenFindData => self.sources_window.open(),
             Action::OpenPlanStep(step) => {
-                // Add to report (P8.6c) needs no data frame
+                // Add to report (P8.6c) and practice data (P8.6e) need no data frame
                 let free = rcraft_catalog::report::REPORT_SPECS
                     .iter()
+                    .chain(rcraft_catalog::practice::SPECS)
                     .any(|s| s.entry == step.spec.entry && s.menu == step.spec.menu);
                 if free {
                     self.perform(ctx, Action::OpenFreeSpec(step.spec));
@@ -1760,6 +1761,7 @@ impl App {
         match asked {
             PlanOut::Open(step) => self.perform(ctx, Action::OpenPlanStep(Box::new(step))),
             PlanOut::FindData => self.perform(ctx, Action::OpenFindData),
+            PlanOut::Practice(ex) => self.perform(ctx, Action::OpenPlanStep(Box::new(ex.step()))),
             PlanOut::Keep(kept) => self.keep_plan(*kept),
             PlanOut::Changed => self.write_plan(),
             PlanOut::Export => {
@@ -2529,6 +2531,14 @@ impl App {
         if self.sources_window.is_open() {
             self.sources_window.show(ctx);
         }
+        for asked in self.sources_window.take() {
+            match asked {
+                SourcesOut::Practice(ex) => {
+                    self.perform(ctx, Action::OpenPlanStep(Box::new(ex.step())));
+                }
+                SourcesOut::AllSources => self.perform(ctx, Action::OpenManualPage("data-sources")),
+            }
+        }
 
         if self.prefs_window.is_open() {
             if let Some(PrefsOut::Changed) = self.prefs_window.show(ctx, &mut self.prefs) {
@@ -2656,6 +2666,14 @@ impl App {
                     .clicked()
                 {
                     out.push(Action::OpenFreeSpec(&rcraft_catalog::examples::EXAMPLE_DATA));
+                    ui.close_menu();
+                }
+                if ui
+                    .button("Practice data…")
+                    .on_hover_text("Data that comes with R, one for each kind of question Plan my analysis answers")
+                    .clicked()
+                {
+                    out.push(Action::OpenFreeSpec(&rcraft_catalog::practice::PRACTICE_DATA));
                     ui.close_menu();
                 }
                 if ui
@@ -4558,6 +4576,7 @@ impl App {
             .chain(rcraft_catalog::report::TABLE_REPORTS)
             .chain(rcraft_catalog::report::REPORT_SPECS)
             .chain(rcraft_catalog::examples::SPECS)
+            .chain(rcraft_catalog::practice::SPECS)
             .chain(rcraft_catalog::save::SPECS)
             .chain(rcraft_catalog::plot_export::PLOT_SPECS)
             .find(|s| s.entry.eq_ignore_ascii_case(entry))
@@ -4565,6 +4584,7 @@ impl App {
         if rcraft_catalog::report::REPORT_SPECS
             .iter()
             .chain(rcraft_catalog::examples::SPECS)
+            .chain(rcraft_catalog::practice::SPECS)
             .any(|s| s.entry == spec.entry)
         {
             self.perform(ctx, Action::OpenFreeSpec(spec));
@@ -4797,6 +4817,85 @@ mod tests {
         run_frame(&mut app, &ctx, vec![], 700.0);
         assert!(app.sources_window.is_open());
         assert!(app.plan_window.take().is_empty());
+
+        // P8.6e: its practice data opens the practice dialog with that
+        // example chosen, and its link opens the manual's full list
+        let ex = rcraft_catalog::practice::PRACTICE
+            .iter()
+            .find(|p| p.frame == "quine")
+            .expect("an example");
+        app.sources_window.push(SourcesOut::Practice(ex));
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        assert_eq!(
+            app.spec_dialog.menu_path().as_deref(),
+            Some("File > Practice data > Practice data")
+        );
+        let code = app.spec_dialog.code().and_then(Result::ok);
+        assert_eq!(code.as_deref(), Some(ex.code));
+        app.sources_window.push(SourcesOut::AllSources);
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        assert_eq!(app.help_window.shown_manual(), Some("data-sources"));
+    }
+
+    #[test]
+    fn practice_data_opens_from_the_plan_and_the_plan_is_made_on_it() {
+        use rcraft_catalog::plan::{Aim, Design, Groups, Outcome};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        app.perform(&ctx, Action::OpenPlan);
+        let a = app.plan_window.answers_mut();
+        a.aim = Aim::Compare;
+        a.outcome = Outcome::Number;
+        a.design = Design::Once;
+        a.groups = Groups::Two;
+        app.plan_window.make(None);
+        let ex = app
+            .plan_window
+            .made()
+            .and_then(rcraft_catalog::practice::for_answers)
+            .expect("practice data for comparing two groups");
+        assert_eq!(ex.frame, "ToothGrowth");
+        app.plan_window.ask_practice(ex);
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        assert_eq!(
+            app.spec_dialog.menu_path().as_deref(),
+            Some("File > Practice data > Practice data")
+        );
+        let code = app.spec_dialog.code().and_then(Result::ok);
+        assert_eq!(code.as_deref(), Some(ex.code));
+        // the survey example opens its own dialog, which needs survey
+        let survey = rcraft_catalog::practice::PRACTICE
+            .iter()
+            .find(|p| p.needs_survey())
+            .expect("the survey example");
+        assert_eq!(survey.step().spec.needs, &["survey"]);
+
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        if !app.is_ready() {
+            eprintln!("skipped: R did not start");
+            return;
+        }
+        // Run, as the dialog runs it: the data frame is shown, and the plan
+        // is made again on its columns
+        let menu = app.spec_dialog.menu_path().unwrap_or_default();
+        app.perform(&ctx, Action::Submit(Source::Menu(menu), ex.code.into()));
+        app.perform(&ctx, Action::ShowWhenListed(ex.frame.into()));
+        assert!(frames_until(&mut app, &ctx, |a| {
+            a.dataset.as_deref() == Some(ex.frame)
+                && a.engine().is_some_and(|e| e.table(ex.frame).is_some())
+        }));
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        assert!(app.plan_window.is_on_practice());
+        let made = app.plan_window.made().cloned().unwrap_or_default();
+        assert_eq!((made.y.as_str(), made.group.as_str()), ("len", "supp"));
+        assert_eq!(made.size, Some(60));
+        let main = app.plan_window.plan().map(|p| p.main.clone());
+        let main = main.expect("a plan");
+        let dialog_ctx = app.dialog_context(ex.frame).expect("its columns");
+        let code = main
+            .code(&dialog_ctx, rcraft_rcodegen::dialog::Style::Base)
+            .unwrap_or_default();
+        assert!(code.contains("len ~ supp"), "{code}");
     }
 
     #[test]

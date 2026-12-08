@@ -83,7 +83,7 @@ fn page_link(spans: &[Span]) -> Option<String> {
     }
     match manual::resolve(target)? {
         Target::Page(slug) => Some(slug.to_string()),
-        Target::Help(_) => None,
+        Target::Help(_) | Target::Web(_) => None,
     }
 }
 

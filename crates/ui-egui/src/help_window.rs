@@ -1131,6 +1131,11 @@ fn spans_row(
                             *next = Some(request);
                         }
                     }
+                    Some(Target::Web(url)) => {
+                        if crate::look::link(ui, text).on_hover_text(&url).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        }
+                    }
                     None => {
                         ui.label(text);
                     }
