@@ -99,3 +99,17 @@ A p below .05 is worth a look. The card reads the check for this model, and a ch
 Under the chips, the **Assumptions** table has a row for each assumption: the check and its result, **why flagged** (a short phrase from this model's results, such as "a long upper tail" or "4 cases pull hard", or why not; click it for the card), what a failure does to the estimates and to the p-values, and a **Try** link to the usual remedy. Its last row, independent rows, comes from the design (how the rows were collected), so no test on the residuals settles it: its Try link opens **Objects > Model > Robust standard errors**, where you name the variable whose groups hold related rows. A mixed model is the other usual answer.
 
 A check is a prompt to look, not a verdict: with many rows a test flags departures too small to matter, and with few it can miss real ones. The cards draw up to 2,000 rows, evenly spread; **Objects > Model > Diagnostic plots** draws R's own plots of every row.
+
+## Visualizations
+
+Under the model checks a **Visualizations** shelf shows the tables and figures usually shown with a linear model, each drawn from the model you fitted. It needs what Model checks needs (the model saved as an object, as in `fit <- lm(...)`, then `summary(fit)`, or an `lm()` call whose arguments are plain names), and the predicted-outcome tiles also need the data frame to be in your workspace under the name the call uses. A tile whose figure the model cannot give is left off (a table of standardized β needs every predictor to be a plain number; a prediction needs every predictor to be one).
+
+Click a tile to open its card: the figure, a reading in plain words, the R it adds to your Script, and the buttons **Add to Results** (which runs that R; a picture appears in the Graph tab and the code in the Script), **Save as PNG** and **Save as PDF** (you choose the file; the picture is drawn again onto it), **Copy R code** and, for a table or a prediction, a copy of its text. The R is base R, so it runs in plain R as it stands.
+
+- **Coefficient plot**: each slope with its 95% interval, the largest effect first. Standardized β puts every predictor on one scale (standard deviations of the outcome per standard deviation of the predictor), so the lengths can be compared; Slopes in their own units shows R's numbers. A slope whose interval reaches zero is drawn faded.
+- **Predicted outcome**: the outcome along one predictor, with the others held at their means, and the 95% interval of the average at each setting. Choose the predictor in the card.
+- **Residuals vs fitted**: the standardized residuals against the fitted values, with the smooth and the cases that pull the line named. It is the picture Model checks uses for the spread and the form.
+- **Table for a paper**: b with stars (\* p < .05, \*\* p < .01, \*\*\* p < .001), SE and standardized β for each slope, with the note, in APA style. Copy table pastes as cells into Word.
+- **What would it predict?**: a slider for each predictor, from its smallest to its largest value in the data. It gives the predicted outcome, the 95% interval of the average case at those settings and the wider interval for one case, and says when a setting is outside the data, where the straight line is only a guess.
+
+The numbers are R's, sent with the summary (the coefficients' covariance and each predictor's range, besides what the cards use); the window draws from them, and the same predictions are what `predict()` gives. Nothing is sent anywhere.

@@ -3510,6 +3510,9 @@ Click to choose another folder"
         if let Some(slug) = crate::model_results::card_window(ui.ctx(), pal) {
             out.push(Action::OpenManualPage(slug));
         }
+        if let Some(slug) = crate::model_shelf::window(ui.ctx(), pal) {
+            out.push(Action::OpenManualPage(slug));
+        }
         // a model check's "you could" step or Try link (P8.7.2)
         match crate::model_results::take_step(ui.ctx()) {
             Some(rcraft_engine::explain::Step::Run { what, code, show }) => {
@@ -3523,6 +3526,23 @@ Click to choose another folder"
                     &rcraft_catalog::postest::ROBUST,
                     model,
                 ));
+            }
+            // a picture from the Visualizations shelf, saved to a file (P8.7.3)
+            Some(rcraft_engine::explain::Step::SaveAs { what, body, ext }) => {
+                let mut chooser = rfd::FileDialog::new()
+                    .set_title("Save the picture")
+                    .set_file_name(format!("model.{ext}"))
+                    .add_filter(ext.to_uppercase(), &[ext]);
+                if let Some(dir) = self.script_folder() {
+                    chooser = chooser.set_directory(dir);
+                }
+                if let Some(path) = chooser.save_file() {
+                    if let Some(code) =
+                        rcraft_catalog::model_shelf::to_file(&body, &path.to_string_lossy(), ext)
+                    {
+                        out.push(Action::Submit(Source::Menu(what), code));
+                    }
+                }
             }
             None => {}
         }

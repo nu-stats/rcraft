@@ -1,0 +1,832 @@
+//! P8.7.3: the Visualizations shelf of a linear model in Results. Under the
+//! model checks, tiles show the tables and figures usually shown with this
+//! kind of model, each drawn from the model's own numbers (R's, sent with the
+//! summary, see [`rcraft_rproto::model`]): a coefficient plot, the predicted
+//! outcome along one predictor with the others at their means, the residuals
+//! against the fitted values, a table for a paper and a "what would it
+//! predict?" panel with sliders. Each gives the R it adds to the Script
+//! ([`rcraft_catalog::model_shelf`]); nothing here is run until the user
+//! clicks Add to Results or a Save button. The words come from fixed rules,
+//! no AI service.
+
+use rcraft_catalog::model_checks::Fit;
+use rcraft_catalog::model_shelf;
+use rcraft_rcodegen::is_syntactic;
+
+use crate::explain::{
+    fixed, manual, num, Elsewhere, LmFacts, ManualLink, Note, Picture, TermFacts, Tone,
+    UCLA_REGRESSION_OUTPUT,
+};
+
+/// One of the shelf's tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Viz {
+    Coef,
+    Predicted,
+    Resid,
+    Table,
+    WhatIf,
+}
+
+impl Viz {
+    pub const ALL: [Viz; 5] = [
+        Viz::Coef,
+        Viz::Predicted,
+        Viz::Resid,
+        Viz::Table,
+        Viz::WhatIf,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Viz::Coef => "Coefficient plot",
+            Viz::Predicted => "Predicted outcome",
+            Viz::Resid => "Residuals vs fitted",
+            Viz::Table => "Table for a paper",
+            Viz::WhatIf => "What would it predict?",
+        }
+    }
+
+    /// The line under a tile's title.
+    pub fn about(self) -> &'static str {
+        match self {
+            Viz::Coef => "Standardized β with 95% intervals",
+            Viz::Predicted => "Others held at their means",
+            Viz::Resid => "Checks the straight line",
+            Viz::Table => "APA style, with stars",
+            Viz::WhatIf => "Move a slider, read the outcome",
+        }
+    }
+
+    /// Whether a picture file can be saved (not a table or a prediction).
+    pub fn is_plot(self) -> bool {
+        matches!(self, Viz::Coef | Viz::Predicted | Viz::Resid)
+    }
+}
+
+/// The model the shelf's R works on.
+pub fn fit_of(f: &LmFacts) -> Fit<'_> {
+    Fit {
+        object: &f.object,
+        call: &f.call,
+        data: &f.data,
+    }
+}
+
+/// The outcome's name for a reader: its label, else R's name.
+/// The outcome as a sentence holds it: a label starts in lower case.
+pub fn outcome_in_words(f: &LmFacts) -> String {
+    let out = outcome(f);
+    let mut chars = out.chars();
+    match (chars.next(), chars.next()) {
+        (Some(a), Some(b))
+            if a.is_uppercase() && !b.is_uppercase() && !f.response_label.is_empty() =>
+        {
+            a.to_lowercase().chain(out.chars().skip(1)).collect()
+        }
+        _ => out,
+    }
+}
+
+pub fn outcome(f: &LmFacts) -> String {
+    if f.response_label.is_empty() {
+        f.response.clone()
+    } else {
+        f.response_label.clone()
+    }
+}
+
+fn label_of(t: &TermFacts) -> String {
+    if t.label.is_empty() {
+        t.name.clone()
+    } else {
+        t.label.clone()
+    }
+}
+
+/// Whether every slope is a plain numeric predictor with a standardized
+/// slope (so the standardized plot and the table's β are R's too).
+pub fn standardized_ok(f: &LmFacts) -> bool {
+    f.slopes().next().is_some()
+        && f.sd_y.is_some_and(|s| s > 0.0)
+        && f.slopes().all(|t| t.beta.is_some() && t.sd.is_some())
+        && f.terms.iter().any(TermFacts::is_intercept)
+}
+
+/// The plain numeric predictors a prediction can move: each has a mean, a
+/// range in the data, and a name R can write in `data.frame()`. Empty unless
+/// every slope is one, and R sent the covariance.
+pub fn predictors(f: &LmFacts) -> Vec<&TermFacts> {
+    let all: Vec<&TermFacts> = f
+        .slopes()
+        .filter(|t| {
+            t.beta.is_some()
+                && t.mean.is_some()
+                && is_syntactic(&t.name)
+                && f.range(&t.name).is_some()
+        })
+        .collect();
+    let ok = !all.is_empty()
+        && all.len() == f.slopes().count()
+        && f.terms.iter().any(TermFacts::is_intercept)
+        && !f.cov.is_empty()
+        && f.sigma.is_some()
+        && f.t_crit.is_some();
+    if ok {
+        all
+    } else {
+        Vec::new()
+    }
+}
+
+/// The tiles this model gets: those the model's numbers can draw, and only
+/// when R sent the model's object or call (the code needs one).
+pub fn offered(f: &LmFacts) -> Vec<Viz> {
+    if fit_of(f).line().is_none() || f.slopes().next().is_none() {
+        return Vec::new();
+    }
+    Viz::ALL
+        .into_iter()
+        .filter(|v| match v {
+            Viz::Coef => true,
+            Viz::Resid => !f.points.is_empty(),
+            Viz::Table => standardized_ok(f),
+            Viz::Predicted | Viz::WhatIf => !predictors(f).is_empty(),
+        })
+        .collect()
+}
+
+/// The predictor the curve starts with: the one with the largest standardized
+/// slope.
+pub fn default_predictor(f: &LmFacts) -> Option<String> {
+    predictors(f)
+        .into_iter()
+        .max_by(|a, b| {
+            let (x, y) = (a.beta.unwrap_or(0.0).abs(), b.beta.unwrap_or(0.0).abs());
+            x.total_cmp(&y)
+        })
+        .map(|t| t.name.clone())
+}
+
+// ---- the coefficient plot ----
+
+/// One row of the coefficient plot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoefRow {
+    pub name: String,
+    pub label: String,
+    pub est: f64,
+    pub low: f64,
+    pub high: f64,
+    /// The interval reaches zero: drawn faded.
+    pub null: bool,
+}
+
+/// Each slope with its 95% interval, the largest effect first. Standardized,
+/// each is scaled by the predictor's SD over the outcome's.
+pub fn coef_rows(f: &LmFacts, standardized: bool) -> Vec<CoefRow> {
+    let standardized = standardized && standardized_ok(f);
+    let mut rows: Vec<CoefRow> = f
+        .slopes()
+        .filter_map(|t| {
+            let k = if standardized { t.sd? / f.sd_y? } else { 1.0 };
+            let (est, low, high) = (t.estimate * k, t.low * k, t.high * k);
+            (est.is_finite() && low.is_finite() && high.is_finite()).then(|| CoefRow {
+                name: t.name.clone(),
+                label: label_of(t),
+                est,
+                low,
+                high,
+                null: t.is_null(),
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| b.est.abs().total_cmp(&a.est.abs()));
+    rows
+}
+
+fn more_or_less(x: f64) -> &'static str {
+    if x < 0.0 {
+        "less"
+    } else {
+        "more"
+    }
+}
+
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Reading the coefficient plot, in plain words.
+pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> String {
+    let standardized = standardized && standardized_ok(f);
+    let rows = coef_rows(f, standardized);
+    let out = outcome_in_words(f);
+    let Some(top) = rows.first() else {
+        return String::new();
+    };
+    let mut text = if standardized {
+        format!(
+            "{} matters most: one standard deviation more in it goes with {} standard deviations {} {out}, with the other predictors held fixed.",
+            top.label,
+            num(top.est.abs(), places),
+            more_or_less(top.est)
+        )
+    } else {
+        format!(
+            "Each row is the change in {out} for one more unit of that predictor, with the other predictors held fixed. The units differ, so the lengths cannot be compared with each other; switch to standardized β for that."
+        )
+    };
+    if standardized {
+        if let Some(next) = rows.get(1) {
+            text.push_str(&format!(
+                " {} comes next ({} standard deviations {}).",
+                next.label,
+                num(next.est.abs(), places),
+                more_or_less(next.est)
+            ));
+        }
+    }
+    let nulls: Vec<String> = rows
+        .iter()
+        .filter(|r| r.null)
+        .map(|r| r.label.clone())
+        .collect();
+    if !nulls.is_empty() {
+        text.push_str(&format!(
+            " {}'s interval crosses zero, so it is drawn faded: the data do not show a link with {out} at the 5% level, which is not proof of none.",
+            and_list(&nulls)
+        ));
+    }
+    text
+}
+
+// ---- predictions ----
+
+/// The outcome the model predicts at one setting of the predictors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prediction {
+    pub fit: f64,
+    /// The 95% interval of the average outcome at this setting.
+    pub average: (f64, f64),
+    /// The 95% interval of one new case at this setting.
+    pub one: (f64, f64),
+}
+
+/// The predictors, as a slider needs them: each with its range and mean.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub name: String,
+    pub label: String,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+}
+
+/// The sliders' ranges: each predictor's smallest and largest value in the
+/// data, its mean in the rows the model used.
+pub fn settings(f: &LmFacts) -> Vec<Setting> {
+    predictors(f)
+        .into_iter()
+        .filter_map(|t| {
+            let (min, max) = f.range(&t.name)?;
+            Some(Setting {
+                name: t.name.clone(),
+                label: label_of(t),
+                min,
+                max,
+                mean: t.mean?,
+            })
+        })
+        .collect()
+}
+
+/// The prediction at `values`, one for each predictor in [`settings`]' order.
+pub fn predict(f: &LmFacts, values: &[f64]) -> Option<Prediction> {
+    let set = settings(f);
+    if set.len() != values.len() || values.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let x = |name: &str| -> Option<f64> {
+        if name == "(Intercept)" {
+            Some(1.0)
+        } else {
+            let i = set.iter().position(|s| s.name == name)?;
+            values.get(i).copied()
+        }
+    };
+    let mut fit = 0.0;
+    let mut var = 0.0;
+    for a in &f.terms {
+        let xa = x(&a.name)?;
+        fit += a.estimate * xa;
+        for b in &f.terms {
+            var += xa * x(&b.name)? * f.covariance(&a.name, &b.name)?;
+        }
+    }
+    let (sigma, t) = (f.sigma?, f.t_crit?);
+    if !(fit.is_finite() && var.is_finite()) || var < -1e-9 {
+        return None;
+    }
+    let var = var.max(0.0);
+    let (se_average, se_one) = (var.sqrt(), (var + sigma * sigma).sqrt());
+    Some(Prediction {
+        fit,
+        average: (fit - t * se_average, fit + t * se_average),
+        one: (fit - t * se_one, fit + t * se_one),
+    })
+}
+
+/// The curve along `var`, the others at their means: x, the fit and the
+/// edges of the 95% interval of the average.
+pub fn curve(f: &LmFacts, var: &str) -> Option<Vec<[f64; 4]>> {
+    let set = settings(f);
+    let i = set.iter().position(|s| s.name == var)?;
+    let at = set.get(i)?;
+    let steps = model_shelf::CURVE_POINTS;
+    let mut out = Vec::with_capacity(steps);
+    for k in 0..steps {
+        let x = at.min + (at.max - at.min) * k as f64 / (steps - 1) as f64;
+        let values: Vec<f64> = set
+            .iter()
+            .enumerate()
+            .map(|(j, s)| if j == i { x } else { s.mean })
+            .collect();
+        let p = predict(f, &values)?;
+        out.push([x, p.fit, p.average.0, p.average.1]);
+    }
+    Some(out)
+}
+
+/// The picture of the curve with its band.
+pub fn curve_picture(f: &LmFacts, var: &str) -> Option<Picture> {
+    let rows = curve(f, var)?;
+    let set = settings(f);
+    let at = set.iter().find(|s| s.name == var)?;
+    Some(Picture {
+        curve: rows.iter().map(|r| [r[0], r[1]]).collect(),
+        band: rows.iter().map(|r| [r[0], r[2], r[3]]).collect(),
+        x_label: at.label.clone(),
+        y_label: outcome(f),
+        ..Picture::default()
+    })
+}
+
+/// Reading the predicted curve.
+pub fn curve_reading(f: &LmFacts, var: &str, places: usize) -> String {
+    let (Some(rows), Some(at)) = (
+        curve(f, var),
+        settings(f).into_iter().find(|s| s.name == var),
+    ) else {
+        return String::new();
+    };
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return String::new();
+    };
+    let others = settings(f).len() > 1;
+    format!(
+        "From {} to {} {}, the model predicts {} to {} {}{}. The band is the 95% interval of the average at each setting; a single case varies much more, as the “What would it predict?” panel shows.",
+        num(at.min, places),
+        num(at.max, places),
+        at.label,
+        num(first[1], places),
+        num(last[1], places),
+        outcome_in_words(f),
+        if others {
+            ", with the other predictors at their means"
+        } else {
+            ""
+        },
+    )
+}
+
+/// Notes under the sliders: whether the settings are inside the data.
+pub fn what_if_notes(f: &LmFacts, values: &[f64], places: usize) -> Vec<Note> {
+    let set = settings(f);
+    let outside: Vec<String> = set
+        .iter()
+        .zip(values)
+        .filter(|(s, v)| **v < s.min - 1e-9 || **v > s.max + 1e-9)
+        .map(|(s, _)| s.label.clone())
+        .collect();
+    let mut notes = Vec::new();
+    if outside.is_empty() {
+        notes.push(Note {
+            tone: Tone::Good,
+            lead: "Inside the data:".into(),
+            text: "every setting is within the values measured.".into(),
+        });
+    } else {
+        notes.push(Note {
+            tone: Tone::Warn,
+            lead: "Outside the data:".into(),
+            text: format!(
+                "{} {} beyond the values measured, so this is a guess from the straight line.",
+                and_list(&outside),
+                if outside.len() == 1 { "is" } else { "are" }
+            ),
+        });
+    }
+    if let Some(p) = predict(f, values) {
+        notes.push(Note {
+            tone: Tone::Plain,
+            lead: "Reading it:".into(),
+            text: format!(
+                "the model pins down the average for cases like this to {} to {} {}, but a single case could land anywhere from {} to {}.",
+                num(p.average.0, places),
+                num(p.average.1, places),
+                outcome_in_words(f),
+                num(p.one.0, places),
+                num(p.one.1, places)
+            ),
+        });
+    }
+    notes
+}
+
+// ---- the table for a paper ----
+
+/// The table as it is written in a paper.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Apa {
+    pub header: [&'static str; 4],
+    pub rows: Vec<[String; 4]>,
+    pub note: String,
+}
+
+/// APA's stars: * p < .05, ** p < .01, *** p < .001.
+fn apa_stars(p: f64) -> &'static str {
+    if p < 0.001 {
+        "***"
+    } else if p < 0.01 {
+        "**"
+    } else if p < 0.05 {
+        "*"
+    } else {
+        ""
+    }
+}
+
+/// A number with its leading zero dropped, as APA writes a β or an R².
+fn no_lead(text: String) -> String {
+    if let Some(rest) = text.strip_prefix("−0.") {
+        format!("−.{rest}")
+    } else if let Some(rest) = text.strip_prefix("0.") {
+        format!(".{rest}")
+    } else {
+        text
+    }
+}
+
+/// The table: b with stars, SE and β for each slope, and its note.
+pub fn apa(f: &LmFacts) -> Option<Apa> {
+    if !standardized_ok(f) {
+        return None;
+    }
+    let rows = f
+        .slopes()
+        .map(|t| {
+            [
+                label_of(t),
+                format!("{}{}", fixed(t.estimate, 2), apa_stars(t.p)),
+                fixed(t.se, 2),
+                no_lead(fixed(t.beta.unwrap_or(0.0), 2)),
+            ]
+        })
+        .collect();
+    let mut note = format!("Note. N = {}.", num(f.n?, 0));
+    if let Some(r2) = f.r2 {
+        note.push_str(&format!(" R² = {}.", no_lead(fixed(r2, 2))));
+    }
+    note.push_str(" * p < .05. ** p < .01. *** p < .001.");
+    Some(Apa {
+        header: ["Predictor", "b", "SE", "β"],
+        rows,
+        note,
+    })
+}
+
+impl Apa {
+    /// The table as tab-separated lines, which paste as cells into Word.
+    pub fn text(&self) -> String {
+        let mut out = String::from("Table 1\n");
+        out.push_str(&self.header.join("\t"));
+        out.push('\n');
+        for row in &self.rows {
+            out.push_str(&row.join("\t"));
+            out.push('\n');
+        }
+        out.push_str(&self.note);
+        out.push('\n');
+        out
+    }
+}
+
+// ---- the R each tile adds ----
+
+/// The R a tile adds, with the picture's drawing alone as `body` when it can
+/// be saved. `standardized` and `var` are the tile's choices; `values` the
+/// sliders'.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Code {
+    pub code: String,
+    /// The R that draws a picture, to run onto a file, for the plots.
+    pub body: Option<String>,
+}
+
+pub fn code(f: &LmFacts, viz: Viz, standardized: bool, var: &str, values: &[f64]) -> Option<Code> {
+    let fit = fit_of(f);
+    let out = outcome(f);
+    let body = match viz {
+        Viz::Coef => model_shelf::coef_plot(fit, standardized && standardized_ok(f), &out)?,
+        Viz::Predicted => {
+            let others: Vec<&str> = predictors(f)
+                .into_iter()
+                .map(|t| t.name.as_str())
+                .filter(|n| *n != var)
+                .collect();
+            model_shelf::predicted_plot(fit, var, &others, &out)?
+        }
+        Viz::Resid => model_shelf::residuals_plot(fit)?,
+        Viz::Table => {
+            let labels: Vec<(&str, String)> =
+                f.slopes().map(|t| (t.name.as_str(), label_of(t))).collect();
+            let labels: Vec<(&str, &str)> = labels.iter().map(|(n, l)| (*n, l.as_str())).collect();
+            return Some(Code {
+                code: model_shelf::apa_table(fit, &labels)?,
+                body: None,
+            });
+        }
+        Viz::WhatIf => {
+            let set = settings(f);
+            if set.len() != values.len() {
+                return None;
+            }
+            let pairs: Vec<(&str, f64)> = set
+                .iter()
+                .map(|s| s.name.as_str())
+                .zip(values.iter().copied())
+                .collect();
+            return Some(Code {
+                code: model_shelf::what_if(fit, &pairs)?,
+                body: None,
+            });
+        }
+    };
+    Some(Code {
+        code: body.clone(),
+        body: Some(body),
+    })
+}
+
+// ---- the residuals' picture ----
+
+/// The residuals against the fitted values, the cases that pull the line
+/// named.
+pub fn residuals_picture(f: &LmFacts) -> Option<Picture> {
+    let points: Vec<[f64; 2]> = f.points.iter().map(|p| [p.fitted, p.resid]).collect();
+    if points.is_empty() {
+        return None;
+    }
+    let marked = f
+        .cases
+        .iter()
+        .filter_map(|c| {
+            let p = f.points.iter().find(|p| Some(p.row) == c.index)?;
+            Some(([p.fitted, p.resid], c.row.clone()))
+        })
+        .collect();
+    Some(Picture {
+        points,
+        marked,
+        level: Some((0.0, "0".into())),
+        curve: f.smooth.clone(),
+        x_label: "Fitted values".into(),
+        y_label: "Standardized residuals".into(),
+        ..Picture::default()
+    })
+}
+
+/// Reading the residuals' picture.
+pub fn residuals_reading(f: &LmFacts) -> String {
+    let mut text = String::from(
+        "A good fit shows an even cloud around the line at 0, with the smooth (the curve) staying close to it. A bend in the smooth says the straight line misses a curve; a funnel says the spread of the errors changes with the fitted value; points far from the rest pull the line.",
+    );
+    if !f.cases.is_empty() {
+        let names: Vec<String> = f.cases.iter().take(4).map(|c| c.row.clone()).collect();
+        text.push_str(&format!(
+            " Marked: {}, the cases Model checks finds pulling the line most.",
+            and_list(&names)
+        ));
+    }
+    text
+}
+
+// ---- the words round each tile ----
+
+pub const GELMAN_PASARICA: &str = "Gelman, A., Pasarica, C., & Dodhia, R. (2002). Let’s practice what we preach: Turning tables into graphs. The American Statistician, 56(2), 121–130.";
+pub const KASTELLEC: &str = "Kastellec, J. P., & Leoni, E. L. (2007). Using graphs instead of tables in political science. Perspectives on Politics, 5(4), 755–771.";
+pub const APA_MANUAL: &str = "American Psychological Association. (2020). Publication Manual of the American Psychological Association (7th ed.).";
+pub const GELMAN_HILL: &str = "Gelman, A., & Hill, J. (2007). Data Analysis Using Regression and Multilevel/Hierarchical Models. Cambridge University Press.";
+
+/// Why a tile is drawn, with the references.
+pub fn sources(viz: Viz) -> Vec<&'static str> {
+    match viz {
+        Viz::Coef => vec![GELMAN_PASARICA, KASTELLEC],
+        Viz::Predicted | Viz::WhatIf => vec![GELMAN_HILL],
+        Viz::Resid => vec![crate::explain::FOX, GELMAN_HILL],
+        Viz::Table => vec![APA_MANUAL, GELMAN_PASARICA],
+    }
+}
+
+/// Where the manual and the UCLA pages say more.
+pub fn read_more() -> ManualLink {
+    manual("Visualizations")
+}
+
+pub const ELSEWHERE: Elsewhere = Elsewhere {
+    url: UCLA_REGRESSION_OUTPUT,
+    label: "UCLA statistics pages › regression output, annotated",
+};
+
+/// What a tile cannot be drawn without, for the line under the shelf when
+/// the shelf is empty.
+pub fn why_none(f: &LmFacts) -> &'static str {
+    if fit_of(f).line().is_none() {
+        "The shelf needs the model saved as an object, as in fit <- lm(...) then summary(fit)."
+    } else {
+        "No figure can be drawn from this model."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcraft_rproto::model::parse_lm;
+
+    /// R 4.4.3's numbers for `lm(mpg ~ wt + hp + drat, data = mtcars)`.
+    fn mtcars() -> LmFacts {
+        parse_lm(include_str!("../tests/mtcars_model.txt")).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_shelf_offers_what_the_model_can_draw() {
+        let f = mtcars();
+        assert_eq!(offered(&f), Viz::ALL.to_vec());
+        // no object or call: no shelf
+        let bare = LmFacts {
+            object: String::new(),
+            call: String::new(),
+            ..f.clone()
+        };
+        assert!(offered(&bare).is_empty());
+        assert!(why_none(&bare).contains("saved as an object"));
+        // no covariance: no prediction tiles
+        let no_cov = LmFacts {
+            cov: Vec::new(),
+            ..f.clone()
+        };
+        let tiles = offered(&no_cov);
+        assert!(!tiles.contains(&Viz::WhatIf) && !tiles.contains(&Viz::Predicted));
+        assert!(tiles.contains(&Viz::Coef));
+        // a factor predictor (no standardized slope): no table
+        let mut factor = f;
+        if let Some(t) = factor.terms.iter_mut().find(|t| t.name == "hp") {
+            t.beta = None;
+        }
+        assert!(!offered(&factor).contains(&Viz::Table));
+        assert!(offered(&factor).contains(&Viz::Coef));
+    }
+
+    #[test]
+    fn the_coefficient_plot_orders_by_effect_and_fades_the_null() {
+        let f = mtcars();
+        let rows = coef_rows(&f, true);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["wt", "hp", "drat"]);
+        let wt = rows.first().cloned().unwrap_or_else(|| panic!("no row"));
+        assert!((wt.est + 0.524).abs() < 1e-3, "{wt:?}");
+        assert!((wt.low + 0.789).abs() < 1e-2 && (wt.high + 0.259).abs() < 1e-2);
+        assert!(rows.last().is_some_and(|r| r.null));
+        // own units keep R's estimates
+        let own = coef_rows(&f, false);
+        assert!(own
+            .first()
+            .is_some_and(|r| r.name == "hp" || r.name == "wt"));
+        assert!(own
+            .iter()
+            .any(|r| r.name == "wt" && (r.est + 3.228).abs() < 1e-3));
+        let text = coef_reading(&f, true, 2);
+        assert!(text.starts_with("Weight (1,000 lb) matters most"), "{text}");
+        assert!(text.contains("drat"), "{text}");
+        assert!(text.contains("less miles per gallon"), "{text}");
+        assert!(
+            text.contains("drawn faded") || text.contains("faded"),
+            "{text}"
+        );
+        assert!(coef_reading(&f, false, 2).contains("cannot be compared"));
+    }
+
+    #[test]
+    fn a_prediction_uses_the_coefficients_and_their_covariance() {
+        let f = mtcars();
+        let set = settings(&f);
+        assert_eq!(set.len(), 3);
+        // at the means the average's interval is the narrowest
+        let at_means: Vec<f64> = set.iter().map(|s| s.mean).collect();
+        let p = predict(&f, &at_means).unwrap_or_else(|| panic!("no prediction"));
+        assert!((p.fit - 20.0906).abs() < 1e-3, "{p:?}");
+        // the pictures' numbers, as R's predict() gives them
+        let q = predict(&f, &[3.0, 150.0, 3.6]).unwrap_or_else(|| panic!("no prediction"));
+        assert!((q.fit - 20.69069).abs() < 1e-4, "{q:?}");
+        assert!((q.average.0 - 19.68625).abs() < 1e-4 && (q.average.1 - 21.69513).abs() < 1e-4);
+        assert!((q.one.0 - 15.34889).abs() < 1e-4 && (q.one.1 - 26.03248).abs() < 1e-4);
+        let wide = predict(&f, &[5.0, 300.0, 3.0]).unwrap_or_else(|| panic!("no prediction"));
+        assert!(wide.average.1 - wide.average.0 > p.average.1 - p.average.0);
+        // one case varies more than the average of cases
+        assert!(p.one.1 - p.one.0 > p.average.1 - p.average.0);
+        assert_eq!(predict(&f, &[1.0]), None);
+        assert_eq!(predict(&f, &[f64::NAN, 1.0, 1.0]), None);
+        let c = curve(&f, "wt").unwrap_or_default();
+        assert_eq!(c.len(), model_shelf::CURVE_POINTS);
+        assert!(c.first().is_some_and(|r| r[1] > r[0] || r[1] > 20.0));
+        assert!(curve(&f, "nope").is_none());
+        assert_eq!(default_predictor(&f).as_deref(), Some("wt"));
+        let notes = what_if_notes(&f, &[3.0, 150.0, 3.6], 1);
+        assert!(notes.iter().any(|n| n.tone == Tone::Good));
+        let notes = what_if_notes(&f, &[9.0, 150.0, 3.6], 1);
+        assert!(notes
+            .iter()
+            .any(|n| n.tone == Tone::Warn && n.text.contains("Weight (1,000 lb) is beyond")));
+    }
+
+    #[test]
+    fn the_table_for_a_paper_is_written_as_apa_writes_it() {
+        let f = mtcars();
+        let t = apa(&f).unwrap_or_else(|| panic!("no table"));
+        assert_eq!(t.rows.first().map(|r| r[1].as_str()), Some("−3.23***"));
+        assert_eq!(t.rows.get(1).map(|r| r[3].as_str()), Some("−.37"));
+        assert_eq!(t.rows.get(2).map(|r| r[3].as_str()), Some(".14"));
+        assert_eq!(
+            t.note,
+            "Note. N = 32. R² = .84. * p < .05. ** p < .01. *** p < .001."
+        );
+        assert!(t.text().starts_with("Table 1\nPredictor\tb\tSE\tβ\n"));
+    }
+
+    #[test]
+    fn each_tile_has_its_code_and_the_plots_a_body_to_save() {
+        let f = mtcars();
+        let coef = code(&f, Viz::Coef, true, "wt", &[]).unwrap_or_default();
+        assert!(coef.body.is_some() && coef.code.contains("dotchart"));
+        let pred = code(&f, Viz::Predicted, true, "wt", &[]).unwrap_or_default();
+        assert!(pred.code.contains("hp = mean(mf$hp)") && !pred.code.contains("wt = mean"));
+        let table = code(&f, Viz::Table, true, "", &[]).unwrap_or_default();
+        assert!(table.body.is_none() && table.code.contains("Table 1"));
+        let what = code(&f, Viz::WhatIf, true, "", &[3.0, 150.0, 3.6]).unwrap_or_default();
+        assert!(what
+            .code
+            .contains("new <- data.frame(wt = 3, hp = 150, drat = 3.6)"));
+        assert_eq!(code(&f, Viz::WhatIf, true, "", &[3.0]), None);
+        for v in Viz::ALL {
+            assert_eq!(
+                v.is_plot(),
+                code(&f, v, true, "wt", &[3.0, 150.0, 3.6])
+                    .and_then(|c| c.body)
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn the_residuals_picture_names_the_cases_that_pull() {
+        let mut f = mtcars();
+        f.points = vec![
+            rcraft_rproto::model::Point {
+                row: 17,
+                fitted: 12.0,
+                resid: 2.2,
+                cooks: Some(0.3),
+            },
+            rcraft_rproto::model::Point {
+                row: 1,
+                fitted: 20.0,
+                resid: 0.1,
+                cooks: None,
+            },
+        ];
+        if let Some(c) = f.cases.first_mut() {
+            c.index = Some(17);
+        }
+        let pic = residuals_picture(&f).unwrap_or_default();
+        assert_eq!(pic.points.len(), 2);
+        assert_eq!(pic.marked.len(), 1);
+        assert!(residuals_reading(&f).contains("Chrysler Imperial"));
+        f.points.clear();
+        assert!(residuals_picture(&f).is_none());
+    }
+}
