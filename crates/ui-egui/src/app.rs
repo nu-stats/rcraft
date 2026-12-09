@@ -24,6 +24,7 @@ use rcraft_rpkg::search::Filters;
 
 use crate::data_view::{self, ObjectClick, TypeFilter, VariableClick};
 use crate::dofile_window::{DoFileOut, DoFileWindow};
+use crate::error_card::{Click as FixClick, ErrorFixes};
 use crate::feedback_window::FeedbackWindow;
 use crate::graph_view::GraphView;
 use crate::help_window::{HelpOut, HelpWindow};
@@ -158,6 +159,7 @@ struct SessionUi {
     tab_pending: Option<TabAsk>,
     stata: StataMode,
     script_file: ScriptFile,
+    fixes: ErrorFixes,
 }
 
 impl SessionUi {
@@ -197,6 +199,7 @@ impl SessionUi {
             tab_pending: None,
             stata: StataMode::default(),
             script_file: ScriptFile::unnamed(SCRIPT_START),
+            fixes: ErrorFixes::default(),
         }
     }
 }
@@ -211,6 +214,9 @@ enum Action {
         package: String,
         rerun: Option<(Source, String)>,
     },
+    /// A click on the card under an error that names something R could not
+    /// find (P8.7e).
+    ErrorFix(FixClick),
     /// Stata, typed or from the Script, translated after the lines before it
     /// and run (P2B.7).
     SubmitStata(Source, String),
@@ -417,6 +423,8 @@ pub struct App {
     tab_pending: Option<TabAsk>,
     /// Installs offered in Results for commands that needed a package.
     offers: InstallOffers,
+    /// The cards under errors that name something R could not find (P8.7e).
+    fixes: ErrorFixes,
     /// Whether choices (the working folder) are kept between runs. Pictures and
     /// tests turn it off, so they never touch the user's own settings.
     keep_settings: bool,
@@ -540,6 +548,7 @@ impl App {
             completions: Vec::new(),
             tab_pending: None,
             offers: InstallOffers::default(),
+            fixes: ErrorFixes::default(),
             keep_settings: true,
             stata: StataMode::default(),
             dofile: DoFileWindow::default(),
@@ -595,6 +604,7 @@ impl App {
         swap(&mut self.tab_pending, &mut other.tab_pending);
         swap(&mut self.stata, &mut other.stata);
         swap(&mut self.script_file, &mut other.script_file);
+        swap(&mut self.fixes, &mut other.fixes);
         if let Some(slot) = self.sessions.get_mut(i) {
             *slot = other;
         }
@@ -918,6 +928,7 @@ impl App {
                     }
                 }
             }
+            Action::ErrorFix(click) => self.error_click(ctx, click),
             Action::InstallNeeded { package, rerun } => {
                 if let EngineState::Ready(engine) = &mut self.engine {
                     let code = offer_install_code(&package, engine.library().as_deref());
@@ -1976,6 +1987,44 @@ impl App {
         self.stata.complete(line, &variables, folder.as_deref())
     }
 
+    /// Cards under errors that name something R could not find (P8.7e): asks R
+    /// what the failing line names, and turns the answers into offers.
+    fn follow_errors(&mut self) {
+        let EngineState::Ready(engine) = &mut self.engine else {
+            return;
+        };
+        self.fixes.update(engine, self.dataset.as_deref(), &|code| {
+            stata_mode::parts(code).is_some()
+        });
+    }
+
+    /// A click on a card under an error.
+    fn error_click(&mut self, ctx: &egui::Context, click: FixClick) {
+        match click {
+            // the corrected line is a new command: History, the log and the Script show it
+            FixClick::Run(line) => self.perform(ctx, Action::Submit(Source::Typed, line)),
+            FixClick::ShowVariables(command) => {
+                self.side_tab = SideTab::Variables;
+                // a data frame of the session the line names is the one shown
+                let frame = self.fixes.frame_named(command).map(str::to_string);
+                let listed = frame.filter(|name| {
+                    self.engine().is_some_and(|e| {
+                        e.workspace()
+                            .iter()
+                            .any(|w| &w.name == name && w.is_data_frame())
+                    })
+                });
+                if let Some(name) = listed {
+                    if self.dataset.as_deref() != Some(name.as_str()) {
+                        self.perform(ctx, Action::SelectDataset(Some(name)));
+                    }
+                }
+                self.fixes.toggle_columns(command);
+            }
+            FixClick::Explain(command) => self.fixes.toggle_explain(command),
+        }
+    }
+
     /// An install started from an offer in Results has ended: if it worked,
     /// note it and run the command again when that was asked for.
     fn follow_offered_install(&mut self) {
@@ -2187,6 +2236,7 @@ impl App {
         }
         self.poll(ctx);
         self.follow_offered_install();
+        self.follow_errors();
         // the dialogs' file choosers open in the folder R is working in
         let folder = self
             .engine()
@@ -3504,7 +3554,13 @@ Click to choose another folder"
                 EngineState::Ready(engine) => {
                     let cran =
                         |name: &str| self.package_index.index().map(|ix| ix.get(name).is_some());
-                    results_list(ui, pal, engine, self.stata.on, &self.offers, &cran, out)
+                    let ask = ResultsAsk {
+                        stata: self.stata.on,
+                        offers: &self.offers,
+                        fixes: &self.fixes,
+                        on_cran: &cran,
+                    };
+                    results_list(ui, pal, engine, &ask, out)
                 }
             });
         if let Some(slug) = crate::model_results::card_window(ui.ctx(), pal) {
@@ -3898,6 +3954,15 @@ fn history_list(
     }
 }
 
+/// What Results needs besides the engine: Stata mode, the installs and
+/// fixes offered under commands, and what CRAN has.
+struct ResultsAsk<'a> {
+    stata: bool,
+    offers: &'a InstallOffers,
+    fixes: &'a ErrorFixes,
+    on_cran: &'a dyn Fn(&str) -> Option<bool>,
+}
+
 /// The commands and what they printed. A Stata-mode command shows its Stata
 /// as Stata does (`. summarize y`), the R it became under it and the notes;
 /// in Stata mode a click on its Stata puts that line back.
@@ -3905,11 +3970,15 @@ fn results_list(
     ui: &mut egui::Ui,
     pal: &Palette,
     engine: &Engine,
-    stata: bool,
-    offers: &InstallOffers,
-    on_cran: &dyn Fn(&str) -> Option<bool>,
+    ask: &ResultsAsk,
     out: &mut Vec<Action>,
 ) {
+    let ResultsAsk {
+        stata,
+        offers,
+        fixes,
+        on_cran,
+    } = *ask;
     for block in engine.results().blocks() {
         // a Stata command's output reads as Stata's text, never as a grid
         let mut as_stata = false;
@@ -3971,6 +4040,13 @@ fn results_list(
                     );
                 }
             }
+        }
+        // an error that names something R could not find: the close names, the
+        // corrected line and the buttons (P8.7e); a Stata line's R is not what was typed
+        if block.outcome == Some(Outcome::Error) && !as_stata {
+            let mut clicks = Vec::new();
+            fixes.show(ui, pal, block.command, engine.is_busy(), &mut clicks);
+            out.extend(clicks.into_iter().map(Action::ErrorFix));
         }
         if block.outcome.is_some() {
             if let Some((package, need)) = needed_package(&block.items) {
@@ -6640,6 +6716,79 @@ display sw7b * 10";
             .engine()
             .and_then(|e| e.history().entries().last().map(|h| h.code.clone()));
         assert_eq!(last.as_deref(), Some("stop('no')"));
+    }
+
+    #[test]
+    fn a_mistyped_name_gets_a_card_whose_buttons_work() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        if !app.is_ready() {
+            eprintln!("skipped: R did not start");
+            return;
+        }
+        app.perform(
+            &ctx,
+            Action::Submit(Source::Typed, "lm(mpg ~ wtt, data = mtcars)".into()),
+        );
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        let failed = app
+            .engine()
+            .and_then(|e| e.results().blocks().last().map(|b| b.command))
+            .unwrap_or_default();
+        // R is asked out of sight, and the card appears with the answer
+        assert!(frames_until(&mut app, &ctx, |a| a
+            .fixes
+            .offer(failed)
+            .is_some()));
+        let offer = app.fixes.offer(failed).cloned();
+        let line = offer
+            .as_ref()
+            .and_then(|o| o.suggestions.first())
+            .and_then(|s| s.line.clone());
+        assert_eq!(
+            offer.and_then(|o| o.question()).as_deref(),
+            Some("Did you mean `wt`?")
+        );
+        assert_eq!(line.as_deref(), Some("lm(mpg ~ wt, data = mtcars)"));
+
+        // Explain this error and Show the variables
+        app.perform(&ctx, Action::SetSideTab(SideTab::Objects));
+        app.perform(&ctx, Action::ErrorFix(FixClick::Explain(failed)));
+        app.perform(&ctx, Action::ErrorFix(FixClick::ShowVariables(failed)));
+        assert_eq!(app.side_tab, SideTab::Variables);
+        // frames with both open draw without trouble
+        assert!(frames_until(&mut app, &ctx, |_| true));
+        app.perform(&ctx, Action::ErrorFix(FixClick::Explain(failed)));
+        app.perform(&ctx, Action::ErrorFix(FixClick::ShowVariables(failed)));
+        assert!(frames_until(&mut app, &ctx, |_| true));
+
+        // Use it and run again: a new command; the failed one stays as it was
+        app.perform(
+            &ctx,
+            Action::ErrorFix(FixClick::Run(line.unwrap_or_default())),
+        );
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        let (codes, outcomes): (Vec<String>, Vec<Option<Outcome>>) = app
+            .engine()
+            .map(|e| {
+                e.history()
+                    .entries()
+                    .iter()
+                    .map(|h| (h.code.clone(), h.outcome))
+                    .unzip()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            codes,
+            [
+                "lm(mpg ~ wtt, data = mtcars)",
+                "lm(mpg ~ wt, data = mtcars)"
+            ]
+        );
+        assert_eq!(outcomes, [Some(Outcome::Error), Some(Outcome::Ok)]);
+        let script = app.engine().map(|e| e.script_text()).unwrap_or_default();
+        assert!(script.contains("lm(mpg ~ wt, data = mtcars)"), "{script}");
     }
 
     #[test]

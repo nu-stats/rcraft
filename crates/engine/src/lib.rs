@@ -2,6 +2,7 @@
 
 pub mod checks;
 pub mod engine;
+pub mod errorfix;
 pub mod explain;
 pub mod feedback;
 pub mod history;

@@ -16,6 +16,18 @@ If R does not answer at all, **Session > Restart R** starts a fresh R. The objec
 
 A dialog that needs a data frame stays greyed out until one is loaded: use **File > Use my file** or **File > Example data**, and check the data frame chosen at the top of the [Variables tab](data-and-properties). Inside a dialog, **Run** stays greyed out until every choice is right; the choice in orange says what is missing. **Export plot** waits for a plot to be drawn.
 
+## R says an object, a function or a column is not found
+
+When R stops with `object 'wtt' not found`, `could not find function "lmm"` or `undefined columns selected`, a card opens under the error. R's own message and the line you ran stay as they are in Results, the log and the Script.
+
+- **Did you mean `wt`?** RCraft compares the missing name with the columns of the data frames the line names, then with the objects in your session (and the data sets R ships with); for a function, with the functions R can see. Upper and lower case count as a near miss, and so does a swap of two letters. A name of one or two letters is never guessed at. When one name is clearly the closest it is offered alone; when several are equally close, up to three are listed. No service is asked: the rules are fixed.
+- **Corrected line** shows your line with that one name changed, only where the name is a whole name that R looked up: not inside a quoted string or a comment, not after `$`, not the name of an argument, not the thing being assigned to. For a function, only where it is called.
+- **Use it and run again** runs the corrected line as a new command, so it shows in Results, History and the Script like any other. A command of more than twelve lines is not offered to run again; correct it in the Script.
+- **Show the variables** opens the Variables list (on the data frame the line names, when it is one of yours) and writes the column names under the card.
+- **Explain this error** reads the error in plain words: what R said, the usual cause and what to check. It says only what R's message supports; it never guesses at a cause.
+
+When no name is close, the card says so and offers only the last two buttons.
+
 ## A package will not install
 
 The [Packages window](packages) reads R's message and says in plain words what went wrong and what to do on this system:
