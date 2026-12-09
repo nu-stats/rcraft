@@ -1,0 +1,236 @@
+//! P8.7.4: Compare models in Results. Linear models pinned in a session are
+//! put side by side: each term with its estimate and R's stars, R², adjusted
+//! R², AIC, BIC and the rows used, with the test that says which fits better
+//! and whether the rows are the same. This is the R each step runs: the
+//! printed one is added to the Script from the Compare window, and the same
+//! steps are run out of sight once to fill the window with R's numbers (see
+//! [`rcraft_rproto::compare`]). All of it is base R: no package to install.
+//!
+//! A pinned model is its call run again (R sends the call only when that is
+//! safe: `lm()` with plain arguments), else the object `summary()` was given,
+//! so a name used again for another model does not change a pin.
+//!
+//! Models are nested when each one's columns lie inside the next larger
+//! model's; then `anova()` gives the F test of each against the one before.
+//! The comparison is valid only on the same rows and the same outcome. When
+//! the rows differ, the models can be fitted again on the rows with every
+//! variable present (`common`), which needs one plain data frame for all.
+
+use rcraft_rcodegen::{is_syntactic, r_name, r_string};
+/// Most models compared (the same count as `rcraft_rproto::compare::MAX_MODELS`).
+pub const MAX_MODELS: usize = 5;
+
+use crate::model_checks::Fit;
+
+/// The model as R code: its call, else its object.
+fn expr(fit: &Fit) -> Option<String> {
+    if !fit.call.is_empty() {
+        Some(fit.call.to_string())
+    } else if !fit.object.is_empty() {
+        Some(r_name(fit.object))
+    } else {
+        None
+    }
+}
+
+/// The one plain data frame every model names, when they all do.
+pub fn shared_data<'a>(models: &[Fit<'a>]) -> Option<&'a str> {
+    let first = models.first()?.data;
+    (is_syntactic(first) && models.iter().all(|m| m.data == first)).then_some(first)
+}
+
+/// Fitted again on the rows every model can use.
+const COMMON: &str = "  common_rows <- @DATA@\n  \
+    vars <- unique(unlist(lapply(models, function(x) all.vars(stats::formula(x)))))\n  \
+    common_rows <- common_rows[stats::complete.cases(common_rows[, intersect(vars, names(common_rows)), drop = FALSE]), , drop = FALSE]\n  \
+    models <- lapply(models, function(x) stats::update(x, data = common_rows))\n";
+
+/// What both versions work out: the rows each model used, whether they are
+/// the same, the outcomes, and, for nested models, R's F tests.
+const WORK: &str = "  rows <- lapply(models, function(x) rownames(stats::model.frame(x)))\n  \
+    same_rows <- all(vapply(rows, function(r) setequal(r, rows[[1L]]), NA))\n  \
+    every <- Reduce(intersect, rows)\n  \
+    response <- vapply(models, function(x) paste(deparse(stats::formula(x)[[2L]]), collapse = \"\"), \"\")\n  \
+    same_response <- length(unique(response)) == 1L\n  \
+    size <- vapply(models, function(x) x$rank, 1)\n  \
+    ord <- order(size)\n  \
+    inside <- function(small, big) {\n    \
+    xb <- stats::model.matrix(big)\n    \
+    xs <- stats::model.matrix(small)[rownames(xb), , drop = FALSE]\n    \
+    qr(cbind(xb, xs))$rank == qr(xb)$rank\n  }\n  \
+    nested <- same_rows && same_response && all(diff(size[ord]) > 0) &&\n    \
+    length(unique(lapply(models, function(x) unname(stats::weights(x))))) == 1L &&\n    \
+    all(vapply(seq_len(length(ord) - 1L), function(i) inside(models[[ord[i]]], models[[ord[i + 1L]]]), NA))\n  \
+    test <- if (nested) do.call(stats::anova, unname(models[ord])) else NULL\n";
+
+/// The printed version: tables and the test, as R prints them.
+const SHOW: &str = "  stars <- function(p) trimws(as.character(stats::symnum(p, corr = FALSE, na = FALSE,\n    \
+    cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1), symbols = c(\"***\", \"**\", \"*\", \".\", \" \"))))\n  \
+    cf <- lapply(models, function(x) stats::coef(summary(x)))\n  \
+    terms <- unique(unlist(lapply(cf, rownames)))\n  \
+    cell <- function(m, t) if (t %in% rownames(m)) paste0(sprintf(\"%.3f\", m[t, 1L]), stars(m[t, 4L])) else \"\"\n  \
+    coefs <- data.frame(Term = terms, matrix(unlist(lapply(cf, function(m) vapply(terms, cell, m = m, \"\"))),\n    \
+    nrow = length(terms), dimnames = list(NULL, names(models))), check.names = FALSE)\n  \
+    cat(\"Coefficients, with R's stars: *** p < .001, ** p < .01, * p < .05, . p < .1\\n\")\n  \
+    print(coefs, row.names = FALSE, right = FALSE)\n  \
+    fit <- vapply(models, function(x) {\n    s <- summary(x)\n    \
+    c(sprintf(\"%.3f\", s$r.squared), sprintf(\"%.3f\", s$adj.r.squared), sprintf(\"%.2f\", stats::AIC(x)),\n      \
+    sprintf(\"%.2f\", stats::BIC(x)), sprintf(\"%d\", as.integer(stats::nobs(x))))\n  }, character(5L))\n  \
+    fit <- data.frame(Measure = c(\"R-squared\", \"Adjusted R-squared\", \"AIC\", \"BIC\", \"Rows used\"), fit, check.names = FALSE)\n  \
+    cat(\"\\nFit\\n\")\n  \
+    print(fit, row.names = FALSE, right = FALSE)\n  \
+    if (!same_response) {\n    \
+    cat(\"\\nThe models have different outcomes, so R-squared, AIC, BIC and the F test do not compare them.\\n\")\n  } else if (!same_rows) {\n    \
+    cat(\"\\nThe models used different rows (\", paste(vapply(rows, length, 1), collapse = \", \"), \"), so AIC, BIC and the F test do not compare them. \",\n      \
+    length(every), \" rows are used by every model.\\n\", sep = \"\")\n  } else if (nested) {\n    \
+    cat(\"\\nF test of each model against the one before it (each is nested in the next)\\n\")\n    \
+    print(test)\n  } else {\n    \
+    cat(\"\\nThe models are not nested, so no F test applies. Compare AIC and BIC: lower is better.\\n\")\n  }\n  \
+    invisible(NULL)\n";
+
+/// The version run out of sight: the numbers, one line each.
+const FACTS: &str = "  num <- function(x) if (length(x) == 1L && is.numeric(x) && is.finite(x)) sprintf(\"%.15g\", x) else \"NA\"\n  \
+    word <- function(x) substr(gsub(\"[[:cntrl:]]\", \" \", paste(as.character(x), collapse = \" \")), 1L, 200L)\n  \
+    line <- function(...) cat(paste(c(...), collapse = \"\\t\"), \"\\n\", sep = \"\")\n  \
+    line(\"compare\", length(models), @REFIT@)\n  \
+    line(\"rows\", if (same_rows) \"same\" else \"differ\", num(length(every)))\n  \
+    line(\"response\", if (same_response) \"same\" else \"differ\")\n  \
+    for (i in seq_along(models)) {\n    \
+    x <- models[[i]]\n    s <- summary(x)\n    \
+    line(\"model\", i, word(names(models)[i]), word(paste(deparse(stats::formula(x), width.cutoff = 500L), collapse = \"\")),\n      \
+    word(response[i]), num(stats::nobs(x)), num(x$rank), num(x$df.residual), num(stats::deviance(x)),\n      \
+    num(s$r.squared), num(s$adj.r.squared), num(s$sigma), num(as.numeric(stats::logLik(x))),\n      \
+    num(stats::AIC(x)), num(stats::BIC(x)))\n    \
+    cf <- s$coefficients\n    \
+    for (j in seq_len(min(nrow(cf), 100L))) {\n      \
+    line(\"coef\", i, word(rownames(cf)[j]), num(cf[j, 1L]), num(cf[j, 2L]), num(cf[j, 4L]))\n    }\n  }\n  \
+    if (is.null(test)) {\n    line(\"nested\", \"none\")\n  } else {\n    \
+    line(\"nested\", paste(ord, collapse = \" \"))\n    \
+    for (i in 2:nrow(test)) {\n      \
+    line(\"step\", ord[i - 1L], ord[i], num(test[i, \"Df\"]), num(test[i, \"Res.Df\"]),\n        \
+    num(test[i, \"Sum of Sq\"]), num(test[i, \"F\"]), num(test[i, \"Pr(>F)\"]))\n    }\n  }\n";
+
+/// The R that compares `models` (two to [`MAX_MODELS`], each its call or
+/// object). `show` gives the version a reader runs, printed as R prints it;
+/// without it the version that prints the numbers, one line each, for the
+/// window. `common` fits each model again on the rows every model can use,
+/// which needs one plain data frame for all of them ([`shared_data`]).
+pub fn compare(models: &[Fit], common: bool, show: bool) -> Option<String> {
+    if models.len() < 2 || models.len() > MAX_MODELS {
+        return None;
+    }
+    let list: Option<Vec<String>> = models
+        .iter()
+        .enumerate()
+        .map(|(i, m)| Some(format!("{} = {}", r_string(&label(i + 1)), expr(m)?)))
+        .collect();
+    let list = list?.join(",\n    ");
+    let refit = if common {
+        COMMON.replace("@DATA@", &r_name(shared_data(models)?))
+    } else {
+        String::new()
+    };
+    let tail = if show {
+        SHOW.to_string()
+    } else {
+        FACTS.replace("@REFIT@", if common { "1" } else { "0" })
+    };
+    Some(format!(
+        "local({{\n  models <- list(\n    {list})\n{refit}{WORK}{tail}}})"
+    ))
+}
+
+/// "Model 1": a pinned model's name, from 1.
+pub fn label(i: usize) -> String {
+    format!("Model {i}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fit<'a>(call: &'a str) -> Fit<'a> {
+        Fit {
+            object: "",
+            call,
+            data: "mtcars",
+        }
+    }
+
+    const SMALL: &str = "lm(formula = mpg ~ wt + hp, data = mtcars)";
+    const BIG: &str = "lm(formula = mpg ~ wt + hp + drat, data = mtcars)";
+
+    #[test]
+    fn the_printed_code_names_each_model_by_its_call() {
+        let code = compare(&[fit(SMALL), fit(BIG)], false, true).unwrap_or_default();
+        assert!(
+            code.starts_with(&format!(
+                "local({{\n  models <- list(\n    \"Model 1\" = {SMALL},\n    \"Model 2\" = {BIG})\n  rows <- "
+            )),
+            "{code}"
+        );
+        assert!(code.contains("do.call(stats::anova, unname(models[ord]))"));
+        assert!(code.contains("stats::symnum(p, corr = FALSE"));
+        assert!(code.ends_with("  invisible(NULL)\n})"));
+        assert!(!code.contains("common_rows"), "{code}");
+        assert!(
+            !code.contains("line(\"model\""),
+            "the printed version prints no data lines"
+        );
+    }
+
+    #[test]
+    fn the_numbers_version_prints_a_line_for_each_fact() {
+        let code = compare(&[fit(SMALL), fit(BIG)], false, false).unwrap_or_default();
+        assert!(code.contains("line(\"compare\", length(models), 0)"));
+        assert!(code.contains("line(\"step\", ord[i - 1L], ord[i]"));
+        assert!(!code.contains("print(coefs"));
+        assert!(!code.contains('@'), "every placeholder is filled: {code}");
+    }
+
+    #[test]
+    fn rows_in_common_are_fitted_again_when_one_data_frame_is_named() {
+        let code = compare(&[fit(SMALL), fit(BIG)], true, true).unwrap_or_default();
+        assert!(code.contains("common_rows <- mtcars\n"), "{code}");
+        assert!(code.contains("stats::update(x, data = common_rows)"));
+        assert!(!code.contains("line(\"compare\""));
+        let facts = compare(&[fit(SMALL), fit(BIG)], true, false).unwrap_or_default();
+        assert!(facts.contains("line(\"compare\", length(models), 1)"));
+        // models from different data frames, or none named, are not refit
+        let other = Fit {
+            data: "cars",
+            ..fit(BIG)
+        };
+        assert_eq!(compare(&[fit(SMALL), other], true, true), None);
+        let none = Fit {
+            data: "",
+            ..fit(SMALL)
+        };
+        assert_eq!(shared_data(&[none, none]), None);
+        assert_eq!(shared_data(&[fit(SMALL), fit(BIG)]), Some("mtcars"));
+    }
+
+    #[test]
+    fn a_model_is_its_call_else_its_object_and_the_count_is_bounded() {
+        let object = Fit {
+            object: "my fit",
+            call: "",
+            data: "",
+        };
+        let code = compare(&[object, fit(BIG)], false, true).unwrap_or_default();
+        assert!(code.contains("\"Model 1\" = `my fit`"), "{code}");
+        // the call wins when both are there
+        let both = Fit {
+            object: "fit",
+            ..fit(SMALL)
+        };
+        let code = compare(&[both, fit(BIG)], false, true).unwrap_or_default();
+        assert!(code.contains(&format!("\"Model 1\" = {SMALL}")));
+        assert_eq!(compare(&[fit(SMALL)], false, true), None);
+        assert_eq!(compare(&[], false, true), None);
+        assert_eq!(compare(&[Fit::default(), fit(BIG)], false, true), None);
+        let six = vec![fit(SMALL); MAX_MODELS + 1];
+        assert_eq!(compare(&six, false, true), None);
+        assert!(compare(&six[..MAX_MODELS], false, true).is_some());
+    }
+}

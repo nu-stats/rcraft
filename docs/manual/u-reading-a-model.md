@@ -113,3 +113,22 @@ Click a tile to open its card: the figure, a reading in plain words, the R it ad
 - **What would it predict?**: a slider for each predictor, from its smallest to its largest value in the data. It gives the predicted outcome, the 95% interval of the average case at those settings and the wider interval for one case, and says when a setting is outside the data, where the straight line is only a guess.
 
 The numbers are R's, sent with the summary (the coefficients' covariance and each predictor's range, besides what the cards use); the window draws from them, and the same predictions are what `predict()` gives. Nothing is sent anywhere.
+
+## Compare models
+
+To see which of several models fits better, **pin** each one and then compare them. Press **Pin** on the **Linear model** line of a model's summary (it keeps that model for the session; **Unpin** takes it out), then fit and pin another. Once something is pinned the line shows **Compare models (2) ›**. Click it and a card opens with the pinned models side by side. Pin needs what Model checks needs: the model saved as an object, as in `fit <- lm(...)` then `summary(fit)`, or an `lm()` call whose arguments are plain names. A pinned model is its call run again, so a name you later use for another model does not change a pin. Up to five models can be pinned.
+
+The card shows, in a column for each model:
+
+- each term's **estimate with R's stars** (\*\*\* p < .001, \*\* p < .01, \* p < .05, . p < .1) and its standard error in parentheses under it;
+- **R²**, **adjusted R²**, **AIC**, **BIC** and the **rows used**. The lowest AIC and BIC and the highest adjusted R² are in color, when the comparison is valid.
+
+Under the table a **Which fits better** verdict, in plain words from fixed rules, says three things:
+
+- **Whether the rows used are the same.** AIC, BIC and the F test compare models fitted to the same rows. When a predictor is missing for some rows, a model that uses it drops them and is judged on different cases, so the verdict says the comparison is not valid, gives the number of rows each model used and how many rows every model can use, and calls no model better. **Compare on the rows they share** then fits each model again on the rows that have a value for every variable any of them uses (this needs the models to read one data frame by name); **Show the models as you fitted them** goes back. Models with different outcomes (`mpg` and `log(mpg)`) are not compared at all.
+- **The F test, for nested models.** One model is nested in another when its columns lie inside the larger model's (it is the larger one with some terms taken out). R's `anova()` then gives the F test of each model against the next smaller one, and the verdict reads it: "F(1, 28) = 1.73, p-value: 0.19876", the exact p as a plain decimal, and "p-value: < .00001" below that. A p below .05 says the extra terms improve the fit by more than chance would; otherwise the smaller model is enough. With three or more models the tests are read up from the smallest and stop at the first that is not significant.
+- **AIC and BIC, for any models on the same rows.** Lower is better. The verdict names the lowest and how far the others are from it: within 2 the models are about equally well supported, 2 to 10 the higher one is less well supported, over 10 it is essentially unsupported (Burnham and Anderson, 2002). When AIC and BIC choose different models, it says so: BIC charges more for each term, so it leans to the smaller model. Models that are not nested get no F test, only AIC and BIC.
+
+A better fit is not a correct model: look at each model's Model checks, and choose by what the model is for.
+
+**Add to Results** runs the R that compares them and adds it to your Script. It is base R, so it runs in plain R as it stands: it fits each model from its call, prints the coefficients and fit measures, and prints the F test with `anova()`. **Copy table** pastes the table as cells into Word, with the note on the stars, and **Copy R code** copies the code. The card's numbers are asked of R once, out of sight, by the same steps, each time the pins or the choice of rows change; they are R's own (`anova()`, `AIC()`, `BIC()`, `summary()`), not RCraft's. Nothing is sent anywhere. For models of other kinds, or to compare a model with others in the workspace by name, use **Objects > Model > Compare models**.

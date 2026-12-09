@@ -1,6 +1,7 @@
 //! Session state, history, log and the link between catalog and R.
 
 pub mod checks;
+pub mod compare;
 pub mod engine;
 pub mod explain;
 pub mod feedback;

@@ -17,6 +17,7 @@ pub mod iv;
 pub mod meta;
 pub mod ml;
 pub mod model_checks;
+pub mod model_compare;
 pub mod model_shelf;
 pub mod models;
 pub mod multilevel;

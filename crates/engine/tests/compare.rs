@@ -1,0 +1,337 @@
+//! P8.7.4: Compare models against a real R (skipped with a note when none is
+//! found). The numbers the window shows are R's own: the F test is `anova()`,
+//! the criteria are `AIC()` and `BIC()`, and the rows used are the ones each
+//! model's frame holds; the verdict's words are read from them.
+
+use std::time::{Duration, Instant};
+
+use rcraft_engine::compare::{self, parse_compare, Coef, CompareFacts, Pin, TestStep};
+use rcraft_engine::{Engine, Item, Outcome, QueryResult, Source};
+use rcraft_rhost::{find_installs, Env, SessionConfig};
+
+fn engine() -> Option<Engine> {
+    let install = find_installs(&Env::from_process())
+        .into_iter()
+        .find(|i| i.is_supported());
+    let Some(install) = install else {
+        eprintln!("skipped: no supported R on this machine");
+        return None;
+    };
+    Engine::start(SessionConfig::new(install)).ok()
+}
+
+fn settle(e: &mut Engine) {
+    let limit = Instant::now() + Duration::from_secs(60);
+    loop {
+        e.poll(Duration::from_millis(50));
+        if !e.is_working() {
+            break;
+        }
+        assert!(Instant::now() < limit, "the engine did not settle");
+    }
+}
+
+/// Runs `code` as a command and returns what it printed.
+fn run(e: &mut Engine, code: &str) -> String {
+    let id = e.submit(Source::Typed, code);
+    assert!(id.is_ok(), "{id:?}");
+    settle(e);
+    let outcome = e.history().entries().last().and_then(|h| h.outcome);
+    assert_eq!(outcome, Some(Outcome::Ok), "{code}");
+    let id = id.unwrap_or_default();
+    e.results()
+        .blocks()
+        .iter()
+        .filter(|b| b.command == id)
+        .flat_map(|b| b.items.iter())
+        .filter_map(|i| match i {
+            Item::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An answer that never came: a test that asks for it fails.
+fn none() -> QueryResult {
+    QueryResult {
+        ok: false,
+        text: "no answer".into(),
+    }
+}
+
+/// R's first F test, or numbers a comparison cannot equal.
+fn the_step(f: &CompareFacts) -> TestStep {
+    let step = f.steps.first().cloned();
+    assert!(step.is_some(), "no F test in {f:?}");
+    step.unwrap_or(TestStep {
+        from: 0,
+        to: 0,
+        df: f64::NAN,
+        df_resid: f64::NAN,
+        sum_sq: None,
+        f: f64::NAN,
+        p: f64::NAN,
+    })
+}
+
+/// What R prints for `code`, run out of sight.
+fn ask(e: &mut Engine, code: &str) -> String {
+    let id = e.query(code);
+    let limit = Instant::now() + Duration::from_secs(60);
+    while e.query_result(id).is_none() {
+        e.poll(Duration::from_millis(50));
+        assert!(Instant::now() < limit, "R did not answer");
+    }
+    let r = e.query_result(id).cloned().unwrap_or_else(none);
+    assert!(r.ok, "{code}\n{}", r.text);
+    r.text
+}
+
+fn number(e: &mut Engine, expr: &str) -> f64 {
+    ask(e, &format!("cat(sprintf('%.15g', {expr}))"))
+        .trim()
+        .parse()
+        .unwrap_or(f64::NAN)
+}
+
+fn near(a: f64, b: f64) {
+    assert!(
+        (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+        "{a} is not R's {b}"
+    );
+}
+
+fn pin(call: &str, data: &str, formula: &str) -> Pin {
+    Pin {
+        call: call.into(),
+        data: data.into(),
+        formula: formula.into(),
+        ..Pin::default()
+    }
+}
+
+fn facts(e: &mut Engine, pins: &[Pin], common: bool) -> CompareFacts {
+    let code = compare::code(pins, common, false).unwrap_or_default();
+    assert!(!code.is_empty(), "no code");
+    let text = ask(e, &code);
+    let f = parse_compare(&text);
+    assert!(f.is_some(), "no facts in:\n{text}");
+    f.unwrap_or_default()
+}
+
+fn words(f: &CompareFacts) -> String {
+    compare::verdict(f)
+        .iter()
+        .map(|n| format!("{} {}", n.lead, n.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const SMALL: &str = "lm(formula = mpg ~ wt + hp, data = mtcars)";
+const BIG: &str = "lm(formula = mpg ~ wt + hp + drat, data = mtcars)";
+
+#[test]
+fn nested_models_on_the_same_rows_give_rs_f_test_aic_and_bic() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    let pins = [
+        pin(SMALL, "mtcars", "mpg ~ wt + hp"),
+        pin(BIG, "mtcars", "mpg ~ wt + hp + drat"),
+    ];
+    let f = facts(&mut e, &pins, false);
+    assert!(f.rows_same && f.response_same && !f.refit);
+    assert_eq!(f.nested, [1, 2]);
+
+    // the numbers are R's: anova(), AIC(), BIC(), summary()
+    run(
+        &mut e,
+        &format!("m1 <- {SMALL}; m2 <- {BIG}; a <- anova(m1, m2)"),
+    );
+    let step = the_step(&f);
+    near(step.f, number(&mut e, "a[2, 'F']"));
+    near(step.p, number(&mut e, "a[2, 'Pr(>F)']"));
+    near(step.df, number(&mut e, "a[2, 'Df']"));
+    near(step.df_resid, number(&mut e, "a[2, 'Res.Df']"));
+    for (i, name) in [(1usize, "m1"), (2, "m2")] {
+        let m = f.model(i).cloned().unwrap_or_default();
+        let nan = f64::NAN;
+        near(
+            m.aic.unwrap_or(nan),
+            number(&mut e, &format!("AIC({name})")),
+        );
+        near(
+            m.bic.unwrap_or(nan),
+            number(&mut e, &format!("BIC({name})")),
+        );
+        near(
+            m.r2.unwrap_or(nan),
+            number(&mut e, &format!("summary({name})$r.squared")),
+        );
+        near(
+            m.adj_r2.unwrap_or(nan),
+            number(&mut e, &format!("summary({name})$adj.r.squared")),
+        );
+        near(m.n.unwrap_or(nan), number(&mut e, &format!("nobs({name})")));
+    }
+    let drat = f
+        .model(2)
+        .and_then(|m| m.coefs.iter().find(|c| c.name == "drat"))
+        .cloned()
+        .unwrap_or(Coef {
+            name: "missing".into(),
+            estimate: f64::NAN,
+            se: f64::NAN,
+            p: f64::NAN,
+        });
+    near(
+        drat.estimate,
+        number(&mut e, "coef(summary(m2))['drat', 1]"),
+    );
+    near(drat.p, number(&mut e, "coef(summary(m2))['drat', 4]"));
+
+    // the words: same rows, the F test's exact p as the cards write it
+    let text = words(&f);
+    let p = rcraft_engine::explain::p_value(step.p);
+    assert!(text.contains("Same rows."), "{text}");
+    assert!(text.contains(&format!("p-value: {p}")), "{text}");
+    assert!(text.contains("Model 2 adds drat to Model 1."), "{text}");
+    assert!(text.contains("The F test prefers Model 1."), "{text}");
+
+    // the table: R's stars after each estimate
+    let t = compare::table(&f, 2);
+    let wt = t.terms.iter().find(|r| r.name == "wt");
+    assert_eq!(wt.map(|r| r.cells.len()), Some(2));
+    assert!(
+        wt.is_some_and(|r| r.cells.first().is_some_and(|c| c.ends_with("***"))),
+        "{wt:?}"
+    );
+
+    // the printed version runs in plain R and shows R's own anova
+    let code = compare::code(&pins, false, true).unwrap_or_default();
+    let shown = run(&mut e, &code);
+    assert!(shown.contains("Coefficients, with R's stars"), "{shown}");
+    assert!(
+        shown.contains("F test of each model against the one before it"),
+        "{shown}"
+    );
+    assert!(shown.contains("Pr(>F)"), "{shown}");
+    assert!(shown.contains("Rows used"), "{shown}");
+}
+
+#[test]
+fn models_on_different_rows_are_not_compared_until_refit_on_the_common_rows() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    run(&mut e, "cars2 <- mtcars; cars2$drat[c(3, 7)] <- NA");
+    let small = "lm(formula = mpg ~ wt + hp, data = cars2)";
+    let big = "lm(formula = mpg ~ wt + hp + drat, data = cars2)";
+    let pins = [
+        pin(small, "cars2", "mpg ~ wt + hp"),
+        pin(big, "cars2", "mpg ~ wt + hp + drat"),
+    ];
+    let f = facts(&mut e, &pins, false);
+    assert!(!f.rows_same, "{f:?}");
+    assert_eq!(f.rows_common, Some(30.0));
+    assert_eq!(
+        (f.model(1).and_then(|m| m.n), f.model(2).and_then(|m| m.n)),
+        (Some(32.0), Some(30.0))
+    );
+    assert!(f.nested.is_empty(), "no F test on different rows");
+    let text = words(&f);
+    assert!(text.contains("Not the same rows."), "{text}");
+    assert!(text.contains("The models used 32 and 30 rows."), "{text}");
+    assert!(text.contains("not valid"), "{text}");
+    assert!(!text.contains("AIC is lowest"), "{text}");
+    assert!(compare::can_refit(&pins));
+    assert!(compare::table(&f, 2).fit.iter().all(|r| r.best.is_none()));
+
+    // the printed version says so in R's own words
+    let shown = run(
+        &mut e,
+        &compare::code(&pins, false, true).unwrap_or_default(),
+    );
+    assert!(
+        shown.contains("do not compare them. 30 rows are used by every model"),
+        "{shown}"
+    );
+
+    // refit on the rows both can use: the numbers are R's on those rows
+    let g = facts(&mut e, &pins, true);
+    assert!(g.refit && g.rows_same);
+    assert_eq!(g.nested, [1, 2]);
+    run(
+        &mut e,
+        "ok <- complete.cases(cars2[, c('mpg', 'wt', 'hp', 'drat')]); \
+         m1 <- lm(mpg ~ wt + hp, cars2[ok, ]); m2 <- lm(mpg ~ wt + hp + drat, cars2[ok, ]); \
+         a <- anova(m1, m2)",
+    );
+    let step = the_step(&g);
+    near(step.f, number(&mut e, "a[2, 'F']"));
+    near(step.p, number(&mut e, "a[2, 'Pr(>F)']"));
+    let nan = f64::NAN;
+    near(
+        g.model(1).and_then(|m| m.aic).unwrap_or(nan),
+        number(&mut e, "AIC(m1)"),
+    );
+    near(
+        g.model(2).and_then(|m| m.bic).unwrap_or(nan),
+        number(&mut e, "BIC(m2)"),
+    );
+    let text = words(&g);
+    assert!(text.contains("Fitted again on the same rows."), "{text}");
+    assert!(text.contains("Every model used the same 30 rows"), "{text}");
+    // the refit's printed version runs too
+    let shown = run(
+        &mut e,
+        &compare::code(&pins, true, true).unwrap_or_default(),
+    );
+    assert!(
+        shown.contains("F test of each model against the one before it"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn models_that_are_not_nested_and_models_of_other_outcomes() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    let a = pin(
+        "lm(formula = mpg ~ wt, data = mtcars)",
+        "mtcars",
+        "mpg ~ wt",
+    );
+    let b = pin(
+        "lm(formula = mpg ~ hp, data = mtcars)",
+        "mtcars",
+        "mpg ~ hp",
+    );
+    let f = facts(&mut e, &[a.clone(), b], false);
+    assert!(f.rows_same && f.nested.is_empty(), "{f:?}");
+    let text = words(&f);
+    assert!(text.contains("Not nested."), "{text}");
+    assert!(text.contains("AIC is lowest for Model 1"), "{text}");
+    // another outcome is not compared
+    let c = pin(
+        "lm(formula = log(mpg) ~ wt, data = mtcars)",
+        "mtcars",
+        "log(mpg) ~ wt",
+    );
+    let f = facts(&mut e, &[a, c], false);
+    assert!(!f.response_same);
+    assert!(words(&f).contains("Not the same outcome."));
+    // R's refusal comes back as text, not a crash
+    let bad = pin(
+        "lm(formula = nope ~ wt, data = mtcars)",
+        "mtcars",
+        "nope ~ wt",
+    );
+    let code = compare::code(&[bad.clone(), bad], false, false).unwrap_or_default();
+    let id = e.query(&code);
+    let limit = Instant::now() + Duration::from_secs(60);
+    while e.query_result(id).is_none() {
+        e.poll(Duration::from_millis(50));
+        assert!(Instant::now() < limit, "R did not answer");
+    }
+    let r = e.query_result(id).cloned().unwrap_or_else(none);
+    assert!(!r.ok || parse_compare(&r.text).is_none());
+}

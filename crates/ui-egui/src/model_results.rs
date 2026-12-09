@@ -495,6 +495,7 @@ pub fn show(
         if let Some(note) = ui.data(|d| d.get_temp::<String>(id.with("copied"))) {
             ui.label(RichText::new(note).small().color(pal.dim));
         }
+        crate::model_compare::controls(ui, pal, facts);
     });
     ui.add_space(8.0);
 
@@ -680,7 +681,7 @@ pub fn show(
         ui.spacing_mut().item_spacing.x = 12.0;
         for m in Measure::ALL {
             if let Some(v) = m.value(facts) {
-                let r = tile(ui, pal, m.name(), &explain::num(v, places));
+                let r = tile(ui, pal, m.name(), &explain::num(v, places), id);
                 if r.clicked() {
                     clicked = Some((Topic::Measure(m), r.rect));
                 }
@@ -688,7 +689,7 @@ pub fn show(
         }
     });
     checks_section(ui, pal, facts, id, &mut clicked);
-    crate::model_shelf::section(ui, pal, facts);
+    crate::model_shelf::section(ui, pal, facts, id);
     if printout {
         ui.add_space(10.0);
         egui::Frame::none()
@@ -737,7 +738,13 @@ fn term_name(
 }
 
 /// A fit measure's tile: its name as a link over its value.
-fn tile(ui: &mut egui::Ui, pal: &Palette, name: &str, value: &str) -> egui::Response {
+fn tile(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    name: &str,
+    value: &str,
+    salt: egui::Id,
+) -> egui::Response {
     let frame = egui::Frame::none()
         .fill(pal.field)
         .rounding(egui::Rounding::same(10.0))
@@ -756,7 +763,7 @@ fn tile(ui: &mut egui::Ui, pal: &Palette, name: &str, value: &str) -> egui::Resp
         });
     ui.interact(
         frame.response.rect,
-        ui.id().with(("tile", name)),
+        salt.with(("tile", name)),
         egui::Sense::click(),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
