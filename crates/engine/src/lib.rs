@@ -7,6 +7,7 @@ pub mod errorfix;
 pub mod explain;
 pub mod feedback;
 pub mod history;
+pub mod logit;
 pub mod manual;
 pub mod manual_index;
 pub mod manual_pdf;

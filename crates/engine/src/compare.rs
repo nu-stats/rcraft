@@ -40,6 +40,10 @@ impl Pin {
     /// A pin of the model `facts` came from; `None` when RCraft has neither
     /// its object nor a call that may be run again.
     pub fn from_facts(f: &LmFacts) -> Option<Pin> {
+        // only linear models are compared for now (P8.7o)
+        if f.is_logistic() {
+            return None;
+        }
         if f.object.is_empty() && f.call.is_empty() {
             return None;
         }

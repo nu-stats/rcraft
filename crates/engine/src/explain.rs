@@ -39,10 +39,36 @@ pub enum Measure {
     AdjR2,
     Sigma,
     F,
+    /// A logistic model's residual deviance (P8.7o).
+    Deviance,
+    Aic,
+    /// McFadden's pseudo R².
+    PseudoR2,
+    /// The likelihood-ratio test against the intercept alone.
+    Lr,
+    /// The rows the model used.
+    Rows,
 }
 
 impl Measure {
     pub const ALL: [Measure; 4] = [Measure::R2, Measure::AdjR2, Measure::Sigma, Measure::F];
+    /// A logistic model's tiles (P8.7o).
+    pub const LOGIT: [Measure; 5] = [
+        Measure::Deviance,
+        Measure::Aic,
+        Measure::PseudoR2,
+        Measure::Lr,
+        Measure::Rows,
+    ];
+
+    /// The tiles a model of this kind gets.
+    pub fn of(facts: &LmFacts) -> &'static [Measure] {
+        if facts.is_logistic() {
+            &Measure::LOGIT
+        } else {
+            &Measure::ALL
+        }
+    }
 
     /// The tile's name.
     pub fn name(self) -> &'static str {
@@ -51,6 +77,11 @@ impl Measure {
             Measure::AdjR2 => "Adjusted R²",
             Measure::Sigma => "Residual SE",
             Measure::F => "F test",
+            Measure::Deviance => "Deviance",
+            Measure::Aic => "AIC",
+            Measure::PseudoR2 => "McFadden R²",
+            Measure::Lr => "LR test",
+            Measure::Rows => "Rows used",
         }
     }
 
@@ -61,7 +92,23 @@ impl Measure {
             Measure::AdjR2 => facts.adj_r2,
             Measure::Sigma => facts.sigma,
             Measure::F => facts.f,
+            Measure::Deviance => facts.deviance,
+            Measure::Aic => facts.aic,
+            Measure::PseudoR2 => facts.mcfadden,
+            Measure::Lr => facts.lr,
+            Measure::Rows => facts.n,
         }
+    }
+
+    /// The tile's value as shown: rows as a whole number, the rest to
+    /// `places` decimals.
+    pub fn shown(self, facts: &LmFacts, places: usize) -> Option<String> {
+        let v = self.value(facts)?;
+        Some(if self == Measure::Rows {
+            whole(v)
+        } else {
+            num(v, places)
+        })
     }
 }
 
@@ -212,13 +259,13 @@ impl Card {
 
 pub(crate) const FOX: &str =
     "Fox, J. (2016). Applied Regression Analysis and Generalized Linear Models (3rd ed.). Sage.";
-const ASA: &str = "Wasserstein, R. L., & Lazar, N. A. (2016). The ASA statement on p-values: Context, process, and purpose. The American Statistician, 70(2), 129–133.";
-const GELMAN_HILL: &str = "Gelman, A., & Hill, J. (2007). Data Analysis Using Regression and Multilevel/Hierarchical Models. Cambridge University Press.";
+pub(crate) const ASA: &str = "Wasserstein, R. L., & Lazar, N. A. (2016). The ASA statement on p-values: Context, process, and purpose. The American Statistician, 70(2), 129–133.";
+pub(crate) const GELMAN_HILL: &str = "Gelman, A., & Hill, J. (2007). Data Analysis Using Regression and Multilevel/Hierarchical Models. Cambridge University Press.";
 const KVALSETH: &str =
     "Kvålseth, T. O. (1985). Cautionary note about R². The American Statistician, 39(4), 279–285.";
-const ALTMAN: &str = "Altman, D. G., & Bland, J. M. (1995). Absence of evidence is not evidence of absence. BMJ, 311(7003), 485.";
-const APA: &str = "American Psychological Association. (2020). Publication Manual of the American Psychological Association (7th ed.).";
-const AIKEN_WEST: &str =
+pub(crate) const ALTMAN: &str = "Altman, D. G., & Bland, J. M. (1995). Absence of evidence is not evidence of absence. BMJ, 311(7003), 485.";
+pub(crate) const APA: &str = "American Psychological Association. (2020). Publication Manual of the American Psychological Association (7th ed.).";
+pub(crate) const AIKEN_WEST: &str =
     "Aiken, L. S., & West, S. G. (1991). Multiple Regression: Testing and Interpreting Interactions. Sage.";
 
 const ELSEWHERE: Elsewhere = Elsewhere {
@@ -251,7 +298,7 @@ pub fn p_label(p: f64) -> String {
 }
 
 /// p as APA writes it: "p = .199", or "p < .001".
-fn apa_p(p: f64) -> String {
+pub(crate) fn apa_p(p: f64) -> String {
     if p < 0.001 {
         "p < .001".to_string()
     } else {
@@ -315,7 +362,7 @@ pub fn fixed(x: f64, places: usize) -> String {
 }
 
 /// A number without the zeros at the end of its decimals: 10.40 reads 10.4.
-fn trimmed(text: String) -> String {
+pub(crate) fn trimmed(text: String) -> String {
     if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.').to_string()
     } else {
@@ -324,7 +371,7 @@ fn trimmed(text: String) -> String {
 }
 
 /// A whole number with thousands separators: 2,745.
-fn whole(x: f64) -> String {
+pub(crate) fn whole(x: f64) -> String {
     let digits = format!("{:.0}", x.abs().min(1e15));
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -337,7 +384,7 @@ fn whole(x: f64) -> String {
 }
 
 /// A small count in words: "three slopes".
-fn count_words(k: f64) -> String {
+pub(crate) fn count_words(k: f64) -> String {
     const WORDS: [&str; 11] = [
         "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
     ];
@@ -353,7 +400,7 @@ fn count_words(k: f64) -> String {
 /// A label as it reads inside a sentence: its first letter small unless the
 /// word is all capitals (`Weight (1,000 lb)` reads "weight (1,000 lb)", GDP
 /// stays GDP).
-fn in_sentence(text: &str) -> String {
+pub(crate) fn in_sentence(text: &str) -> String {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
         (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase() => a
@@ -366,7 +413,7 @@ fn in_sentence(text: &str) -> String {
 }
 
 /// Text with its first letter made a capital, to start a sentence.
-fn capital(text: &str) -> String {
+pub(crate) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(a) => a.to_uppercase().chain(chars).collect(),
@@ -375,14 +422,14 @@ fn capital(text: &str) -> String {
 }
 
 /// A label's unit in brackets at its end: "Weight (1,000 lb)" has "1,000 lb".
-fn unit(label: &str) -> Option<&str> {
+pub(crate) fn unit(label: &str) -> Option<&str> {
     let open = label.rfind(" (")?;
     let inside = label.get(open + 2..)?.strip_suffix(')')?.trim();
     (!inside.is_empty()).then_some(inside)
 }
 
 /// A label without its unit: "Weight (1,000 lb)" is "Weight".
-fn without_unit(label: &str) -> &str {
+pub(crate) fn without_unit(label: &str) -> &str {
     match (unit(label), label.rfind(" (")) {
         (Some(_), Some(open)) => label.get(..open).map_or(label, str::trim),
         _ => label,
@@ -390,7 +437,7 @@ fn without_unit(label: &str) -> &str {
 }
 
 /// A term in words, short: its label without the unit ("weight"), or R's name.
-fn term_words(t: &TermFacts) -> String {
+pub(crate) fn term_words(t: &TermFacts) -> String {
     if t.label.is_empty() {
         t.name.clone()
     } else {
@@ -399,7 +446,7 @@ fn term_words(t: &TermFacts) -> String {
 }
 
 /// How a term is named in a list of rows: its label in full, or R's name.
-fn row_name(t: &TermFacts) -> String {
+pub(crate) fn row_name(t: &TermFacts) -> String {
     if t.label.is_empty() {
         t.name.clone()
     } else {
@@ -408,7 +455,7 @@ fn row_name(t: &TermFacts) -> String {
 }
 
 /// The response in words, in full ("miles per gallon").
-fn response_words(f: &LmFacts) -> String {
+pub(crate) fn response_words(f: &LmFacts) -> String {
     if f.response_label.is_empty() {
         f.response.clone()
     } else {
@@ -428,7 +475,7 @@ fn counted(f: &LmFacts) -> bool {
 }
 
 /// "a, b and c".
-fn and_list(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -437,7 +484,7 @@ fn and_list(items: &[String]) -> String {
 }
 
 /// The other predictors in words, and how many; `None` when there are none.
-fn others(f: &LmFacts, t: &TermFacts) -> Option<(String, usize)> {
+pub(crate) fn others(f: &LmFacts, t: &TermFacts) -> Option<(String, usize)> {
     let names: Vec<String> = f
         .slopes()
         .filter(|o| o.name != t.name)
@@ -451,7 +498,7 @@ fn others(f: &LmFacts, t: &TermFacts) -> Option<(String, usize)> {
 }
 
 /// The predictors in words: "weight, horsepower and rear axle ratio".
-fn predictors(f: &LmFacts) -> String {
+pub(crate) fn predictors(f: &LmFacts) -> String {
     let names: Vec<String> = f.slopes().map(term_words).collect();
     if names.len() > 4 {
         format!("the {} predictors", names.len())
@@ -460,7 +507,7 @@ fn predictors(f: &LmFacts) -> String {
     }
 }
 
-fn rows(f: &LmFacts) -> String {
+pub(crate) fn rows(f: &LmFacts) -> String {
     f.n.map_or_else(|| "the".into(), whole)
 }
 
@@ -474,7 +521,7 @@ pub(crate) fn in_model(f: &LmFacts) -> String {
 }
 
 /// How often an estimate this far from zero turns up by chance.
-fn how_often(p: f64) -> String {
+pub(crate) fn how_often(p: f64) -> String {
     if p < 0.00001 {
         "fewer than once in 100,000 samples".to_string()
     } else {
@@ -483,7 +530,7 @@ fn how_often(p: f64) -> String {
 }
 
 /// Whether the estimate is further from zero than a 95% interval reaches.
-fn far(f: &LmFacts, t: &TermFacts) -> bool {
+pub(crate) fn far(f: &LmFacts, t: &TermFacts) -> bool {
     f.t_crit.is_some_and(|c| t.t.abs() > c)
 }
 
@@ -504,6 +551,9 @@ pub fn apa_line(f: &LmFacts, t: &TermFacts, places: usize) -> String {
 
 /// The card for `topic`, or `None` when the model has no such number.
 pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
+    if f.is_logistic() {
+        return crate::logit::card(f, topic, places);
+    }
     match topic {
         Topic::Term(name) => {
             let t = f.term(name)?;
@@ -781,7 +831,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     }
 }
 
-fn stars_card(f: &LmFacts, t: &TermFacts) -> Card {
+pub(crate) fn stars_card(f: &LmFacts, t: &TermFacts) -> Card {
     let shown = stars(t.p);
     let means = match shown {
         "***" => "Three stars mean p is below 0.001.",
@@ -862,6 +912,9 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
     let shown = num(value, places);
     let n = rows(f);
     let (title, about, readings, notes, section, sources) = match m {
+        Measure::Deviance | Measure::Aic | Measure::PseudoR2 | Measure::Lr | Measure::Rows => {
+            return None;
+        }
         Measure::R2 => {
             let mut readings = vec![Reading {
                 value: shown.clone(),

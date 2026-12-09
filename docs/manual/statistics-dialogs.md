@@ -6,7 +6,7 @@ The Statistics menu holds the summaries, tests and models. Like the [Data menu](
 
 A model dialog has a **Save the model as** box (`model` for a linear model): the fitted model stays in R's workspace under that name, and a name already in use is replaced. Rows missing any variable a model uses are left out.
 
-In a linear model's summary, each term, number, star and fit measure is a link to a card that reads it for this model; see [Reading a linear model](u-reading-a-model).
+In a linear model's summary, each term, number, star and fit measure is a link to a card that reads it for this model; see [Reading a linear model](u-reading-a-model). A logistic model's summary has the same links; see [Reading a logistic model](u-reading-a-logistic-model).
 
 ![The Linear model dialog: mpg on wt and hp, with the R it will run](images/dialog-linear-model.png)
 

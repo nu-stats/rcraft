@@ -48,6 +48,7 @@ Go straight to the [Index by volume](manual-index) or the [Index A to Z](manual-
 - [The Statistics menu](statistics-dialogs): summaries, tests and models, and what to do with a fitted model.
 - [Data sources by subject](data-sources): every data source RCraft knows of, by subject, and how each is reached.
 - [Reading a linear model](u-reading-a-model): the links in a model's summary, and the cards that read each number.
+- [Reading a logistic model](u-reading-a-logistic-model): the same links in a logistic model's summary: odds ratios, deviance, AIC and pseudo R².
 - [The Graphs menu](graphs-dialogs): the plots, and the Graph tab that shows them.
 
 ## Reference volumes
