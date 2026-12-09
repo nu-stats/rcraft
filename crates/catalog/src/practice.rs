@@ -8,7 +8,7 @@
 //!
 //! The words shown are plain (what the data is about, how many); R's names
 //! appear only in the R the dialog shows. Each example carries the answers
-//! the plan is made from once its data frame is in, so "Open example" ends
+//! the plan is made from once its data frame is in, so "Try it" ends
 //! in a plan on that data.
 
 use rcraft_rcodegen::dialog::{Opt, Spec, Widget};
@@ -25,6 +25,10 @@ pub struct Practice {
     pub kind: &'static str,
     /// What the data is about, in plain words.
     pub title: &'static str,
+    /// A question to try on it, in plain words.
+    pub question: &'static str,
+    /// What the rows are, short: "60 guinea pigs".
+    pub what: &'static str,
     /// How many rows it has.
     pub rows: usize,
     /// The R that makes `frame`.
@@ -163,6 +167,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "airquality",
         kind: "Describe: a number",
         title: "Daily air quality in New York, with gaps",
+        question: "How much ozone is in New York's air, month by month?",
+        what: "153 summer days",
         rows: 153,
         code: AIR_QUALITY,
         answers: || answers(Describe, Number, Once, Two, "Ozone", "Month", &[], &[]),
@@ -171,6 +177,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "students",
         kind: "Describe: categories",
         title: "How often students exercise, and whether they smoke",
+        question: "How often do students exercise?",
+        what: "237 students",
         rows: 237,
         code: STUDENTS,
         answers: || answers(Describe, Categories, Once, Two, "Exer", "Sex", &[], &[]),
@@ -179,6 +187,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "ToothGrowth",
         kind: "Compare two groups",
         title: "Tooth growth in guinea pigs given vitamin C two ways",
+        question: "Do teeth grow longer with orange juice than with vitamin tablets?",
+        what: "60 guinea pigs",
         rows: 60,
         code: TOOTH,
         answers: || answers(Compare, Number, Once, Two, "len", "supp", &[], &[]),
@@ -187,6 +197,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "PlantGrowth",
         kind: "Compare three or more groups",
         title: "Plant weight under a control and two treatments",
+        question: "Does either treatment make plants grow heavier?",
+        what: "30 plants",
         rows: 30,
         code: PLANTS,
         answers: || answers(Compare, Number, Once, More, "weight", "group", &[], &[]),
@@ -195,6 +207,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "sleep_wide",
         kind: "Compare two measures on the same people",
         title: "Extra sleep on two sleeping drugs, the same people on both",
+        question: "Which of two sleeping drugs gives more extra sleep?",
+        what: "10 people who took both",
         rows: 10,
         code: SLEEP,
         answers: || {
@@ -214,6 +228,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "birthwt",
         kind: "Compare groups: yes or no",
         title: "Low birth weight and the mother's smoking",
+        question: "Are babies of mothers who smoke more often born small?",
+        what: "189 births",
         rows: 189,
         code: BIRTHS,
         answers: || answers(Compare, YesNo, Once, Two, "low", "smoker", &[], &[]),
@@ -222,6 +238,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "students",
         kind: "Compare groups: categories",
         title: "How often students exercise, men and women",
+        question: "Do men and women exercise equally often?",
+        what: "237 students",
         rows: 237,
         code: STUDENTS,
         answers: || answers(Compare, Categories, Once, Two, "Exer", "Sex", &[], &[]),
@@ -230,6 +248,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "students",
         kind: "Compare groups: ordered categories",
         title: "How much students smoke, men and women",
+        question: "Do men smoke more than women?",
+        what: "237 students",
         rows: 237,
         code: STUDENTS,
         answers: || answers(Compare, Ordered, Once, Two, "Smoke", "Sex", &[], &[]),
@@ -238,6 +258,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "InsectSprays",
         kind: "Compare groups: a count",
         title: "Insects left on plots after six sprays",
+        question: "Which insect spray leaves the fewest insects?",
+        what: "72 sprayed plots",
         rows: 72,
         code: INSECTS,
         answers: || answers(Compare, Count, Once, More, "count", "spray", &[], &[]),
@@ -246,6 +268,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "lung",
         kind: "Compare groups: time until an event",
         title: "Survival with lung cancer, men and women",
+        question: "Do men and women live equally long with lung cancer?",
+        what: "228 patients",
         rows: 228,
         code: LUNG,
         answers: || {
@@ -265,6 +289,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "mtcars",
         kind: "Relate or predict: a number",
         title: "Fuel use, weight and power of cars",
+        question: "Do heavier cars use more fuel?",
+        what: "32 cars",
         rows: 32,
         code: CARS,
         answers: || answers(Relate, Number, Once, Two, "mpg", "wt", &["hp"], &[]),
@@ -273,6 +299,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "birthwt",
         kind: "Relate or predict: yes or no",
         title: "Low birth weight, the mother's age, weight and smoking",
+        question: "Can a mother's age, weight and smoking predict a small baby?",
+        what: "189 births",
         rows: 189,
         code: BIRTHS,
         answers: || {
@@ -292,6 +320,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "iris",
         kind: "Relate or predict: categories",
         title: "Three kinds of iris flower and the size of their petals",
+        question: "Can petal size tell three kinds of iris apart?",
+        what: "150 flowers",
         rows: 150,
         code: IRIS,
         answers: || {
@@ -311,6 +341,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "students",
         kind: "Relate or predict: ordered categories",
         title: "How much students smoke, and how often they exercise",
+        question: "Do students who exercise more smoke less?",
+        what: "237 students",
         rows: 237,
         code: STUDENTS,
         answers: || answers(Relate, Ordered, Once, Two, "Smoke", "Exer", &["Sex"], &[]),
@@ -319,6 +351,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "quine",
         kind: "Relate or predict: a count",
         title: "Days absent from school",
+        question: "Which pupils miss the most days of school?",
+        what: "146 pupils",
         rows: 146,
         code: SCHOOL,
         answers: || {
@@ -338,6 +372,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "lung",
         kind: "Relate or predict: time until an event",
         title: "Survival with lung cancer, by age and sex",
+        question: "Do age and sex change how long people live with lung cancer?",
+        what: "228 patients",
         rows: 228,
         code: LUNG,
         answers: || {
@@ -357,6 +393,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "birthwt",
         kind: "Explain a cause: a number",
         title: "Does the mother's smoking lower birth weight?",
+        question: "Does a mother's smoking lower her baby's birth weight?",
+        what: "189 births",
         rows: 189,
         code: BIRTHS,
         answers: || {
@@ -376,6 +414,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "birthwt",
         kind: "Explain a cause: yes or no",
         title: "Does the mother's smoking make low birth weight more likely?",
+        question: "Does a mother's smoking make a small baby more likely?",
+        what: "189 births",
         rows: 189,
         code: BIRTHS,
         answers: || {
@@ -395,6 +435,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "jaw",
         kind: "Measured more than once on the same people",
         title: "Jaw growth in 27 children, measured four times",
+        question: "How fast do children's jaws grow, and do boys and girls differ?",
+        what: "27 children, measured four times",
         rows: 108,
         code: JAW,
         answers: || {
@@ -414,6 +456,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "bacteria",
         kind: "Measured more than once: yes or no",
         title: "Bacteria tests over 11 weeks, for 50 children",
+        question: "Does the drug clear the infection over 11 weeks?",
+        what: "50 children, tested over 11 weeks",
         rows: 220,
         code: BACTERIA,
         answers: || {
@@ -433,6 +477,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "seizures",
         kind: "Measured more than once: a count",
         title: "Seizures in 59 people, counted four times",
+        question: "Does the drug lower the number of seizures?",
+        what: "59 people, counted four times",
         rows: 236,
         code: SEIZURES,
         answers: || {
@@ -452,6 +498,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "maths",
         kind: "Grouped, as pupils in schools",
         title: "Math scores of pupils in 160 schools",
+        question: "Do pupils from better-off homes score higher in math?",
+        what: "7,185 pupils in 160 schools",
         rows: 7185,
         code: MATHS,
         answers: || {
@@ -471,6 +519,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "jaw",
         kind: "See change over time",
         title: "Jaw growth in 27 children, from age 8 to 14",
+        question: "How do children's jaws grow from age 8 to 14?",
+        what: "27 children",
         rows: 108,
         code: JAW,
         answers: || {
@@ -490,6 +540,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "passengers",
         kind: "One series over time",
         title: "Airline passengers each month, 1949 to 1960",
+        question: "Did more people fly each year?",
+        what: "144 months of airline passengers",
         rows: 144,
         code: PASSENGERS,
         answers: || {
@@ -509,6 +561,8 @@ pub const PRACTICE: &[Practice] = &[
         frame: "apistrat",
         kind: "A survey with weights",
         title: "California school test scores, a weighted sample of schools",
+        question: "Do schools with more pupils on free meals score lower?",
+        what: "200 California schools, a weighted sample",
         rows: 200,
         code: SCHOOLS,
         answers: || {
@@ -555,6 +609,29 @@ pub fn for_answers(a: &Answers) -> Option<&'static Practice> {
         }
     }
     best.map(|(p, _)| p)
+}
+
+/// The questions Find data shows before "more questions": one of each kind
+/// a beginner meets first, on data anyone can picture.
+const SHOWN_FIRST: [&str; 6] = [
+    "Compare two groups",
+    "Explain a cause: a number",
+    "Compare groups: a count",
+    "Relate or predict: a number",
+    "Compare groups: time until an event",
+    "One series over time",
+];
+
+/// Every example in the order Find data lists them, and how many of them
+/// show before "more questions".
+pub fn in_question_order() -> (Vec<&'static Practice>, usize) {
+    let first: Vec<&'static Practice> = SHOWN_FIRST
+        .iter()
+        .filter_map(|k| PRACTICE.iter().find(|p| p.kind == *k))
+        .collect();
+    let n = first.len();
+    let rest = PRACTICE.iter().filter(|p| !SHOWN_FIRST.contains(&p.kind));
+    (first.into_iter().chain(rest).collect(), n)
 }
 
 /// The example making `frame`.
@@ -731,12 +808,46 @@ mod tests {
     #[test]
     fn the_words_shown_are_plain() {
         for p in PRACTICE {
-            for words in [p.kind, p.title] {
+            for words in [p.kind, p.title, p.question, p.what] {
                 assert!(!words.contains("::") && !words.contains('_'), "{words}");
+            }
+            assert!(p.question.ends_with('?'), "{}", p.question);
+            // the short line says what the rows are, not that they are rows
+            assert!(!p.what.contains("rows"), "{}", p.what);
+        }
+        let mut asked: Vec<&str> = PRACTICE.iter().map(|p| p.question).collect();
+        asked.sort_unstable();
+        asked.dedup();
+        assert_eq!(asked.len(), PRACTICE.len(), "each question once");
+        for o in CHOICES.iter().chain(SURVEY_CHOICES) {
+            assert!(!o.label.contains("::") && !o.label.starts_with(o.value));
+        }
+    }
+
+    #[test]
+    fn find_data_lists_every_question_once_with_six_first() {
+        let (all, first) = in_question_order();
+        assert_eq!(first, 6);
+        assert_eq!(all.len(), PRACTICE.len());
+        assert_eq!(all[0].frame, "ToothGrowth");
+        let mut kinds: Vec<&str> = all.iter().map(|p| p.kind).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(kinds.len(), PRACTICE.len());
+    }
+
+    #[test]
+    fn no_british_spellings_in_the_words_shown() {
+        for p in PRACTICE {
+            for words in [p.kind, p.title, p.question, p.what] {
+                let w = words.to_lowercase();
+                for b in ["practise", "maths", "colour", "behaviour", "centre"] {
+                    assert!(!w.contains(b), "{words}");
+                }
             }
         }
         for o in CHOICES.iter().chain(SURVEY_CHOICES) {
-            assert!(!o.label.contains("::") && !o.label.starts_with(o.value));
+            assert!(!o.label.to_lowercase().contains("maths"), "{}", o.label);
         }
     }
 
