@@ -538,6 +538,23 @@ pub struct Code {
     pub body: Option<String>,
 }
 
+/// Each slope's name and the words the table shows for it.
+fn table_labels(f: &LmFacts) -> Vec<(&str, String)> {
+    f.slopes().map(|t| (t.name.as_str(), label_of(t))).collect()
+}
+
+/// The R that writes the table for a paper to a `csv` or `docx` file, in two
+/// halves with the file's path (an R string) between them: the path is not
+/// known until the file is chosen. See [`model_shelf::apa_file`].
+pub fn table_file(f: &LmFacts, ext: &str) -> Option<(String, String)> {
+    if !standardized_ok(f) {
+        return None;
+    }
+    let labels = table_labels(f);
+    let labels: Vec<(&str, &str)> = labels.iter().map(|(n, l)| (*n, l.as_str())).collect();
+    model_shelf::apa_file_parts(fit_of(f), &labels, ext)
+}
+
 pub fn code(f: &LmFacts, viz: Viz, standardized: bool, var: &str, values: &[f64]) -> Option<Code> {
     let fit = fit_of(f);
     let out = outcome(f);
@@ -553,8 +570,7 @@ pub fn code(f: &LmFacts, viz: Viz, standardized: bool, var: &str, values: &[f64]
         }
         Viz::Resid => model_shelf::residuals_plot(fit)?,
         Viz::Table => {
-            let labels: Vec<(&str, String)> =
-                f.slopes().map(|t| (t.name.as_str(), label_of(t))).collect();
+            let labels = table_labels(f);
             let labels: Vec<(&str, &str)> = labels.iter().map(|(n, l)| (*n, l.as_str())).collect();
             return Some(Code {
                 code: model_shelf::apa_table(fit, &labels)?,
