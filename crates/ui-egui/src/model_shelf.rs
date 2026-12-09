@@ -62,7 +62,7 @@ fn open(ui: &egui::Ui, facts: &LmFacts, viz: Viz, anchor: egui::Rect) {
 }
 
 /// The shelf: a heading and a tile for each figure the model can draw.
-pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
+pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id) {
     let tiles = visuals::offered(facts);
     ui.add_space(14.0);
     ui.horizontal_wrapped(|ui| {
@@ -86,7 +86,7 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
         for viz in tiles {
-            let r = tile(ui, pal, facts, viz);
+            let r = tile(ui, pal, facts, viz, salt);
             if r.clicked() {
                 open(ui, facts, viz, r.rect);
             }
@@ -103,7 +103,13 @@ const THUMB_HEIGHT: f32 = 104.0;
 const TILE_HEIGHT: f32 = 176.0;
 
 /// A tile: a small picture of the figure, its title and what it shows.
-fn tile(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz) -> egui::Response {
+fn tile(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    facts: &LmFacts,
+    viz: Viz,
+    salt: egui::Id,
+) -> egui::Response {
     let frame = egui::Frame::none()
         .fill(pal.field)
         .rounding(egui::Rounding::same(12.0))
@@ -133,7 +139,7 @@ fn tile(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz) -> egui::Re
         });
     ui.interact(
         frame.response.rect,
-        ui.id().with(("shelf-tile", viz.title())),
+        salt.with(("shelf-tile", viz.title())),
         egui::Sense::click(),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -435,7 +441,7 @@ fn choice(ui: &mut egui::Ui, pal: &Palette, text: &str, on: bool, hover: &str) -
 }
 
 /// The R in a shaded block.
-fn code_block(ui: &mut egui::Ui, pal: &Palette, code: &str) {
+pub(crate) fn code_block(ui: &mut egui::Ui, pal: &Palette, code: &str) {
     egui::Frame::none()
         .fill(pal.field)
         .rounding(egui::Rounding::same(8.0))

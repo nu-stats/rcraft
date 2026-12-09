@@ -3513,6 +3513,14 @@ Click to choose another folder"
         if let Some(slug) = crate::model_shelf::window(ui.ctx(), pal) {
             out.push(Action::OpenManualPage(slug));
         }
+        // Compare models: pinned linear models side by side (P8.7.4)
+        let engine = match &mut self.engine {
+            EngineState::Ready(e) => Some(&mut **e),
+            _ => None,
+        };
+        if let Some(slug) = crate::model_compare::window(ui.ctx(), pal, engine) {
+            out.push(Action::OpenManualPage(slug));
+        }
         // a model check's "you could" step or Try link (P8.7.2)
         match crate::model_results::take_step(ui.ctx()) {
             Some(rcraft_engine::explain::Step::Run { what, code, show }) => {
