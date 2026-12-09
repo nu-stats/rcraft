@@ -51,10 +51,10 @@ In Stata mode the plan also shows the Stata command, where Stata mode translates
 
 One-sample, two-sample and paired t-tests; a test of proportions and the exact binomial test; Fisher's exact test; the Mann-Whitney, Wilcoxon signed-rank and Kruskal-Wallis tests, which compare by ranks; a test of equal variances; and agreement and reliability: Cohen's kappa for two raters, Fleiss' kappa for several, and intraclass correlations.
 
-## Linear and generalised models
+## Linear and generalized models
 
 - **Linear models**: the linear model (least squares regression), one-way ANOVA with Tukey comparisons if you want them, and factorial ANOVA.
-- **Generalised models**: logistic (a yes/no outcome), Poisson and negative binomial (counts), ordinal (ordered categories) and multinomial (unordered categories) models.
+- **Generalized models**: logistic (a yes/no outcome), Poisson and negative binomial (counts), ordinal (ordered categories) and multinomial (unordered categories) models.
 
 ## More models
 

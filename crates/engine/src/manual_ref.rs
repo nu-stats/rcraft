@@ -117,14 +117,14 @@ pub const VOLUMES: &[Volume] = &[
     Volume {
         code: "R",
         title: "Statistics",
-        about: "Summaries, tests and intervals, linear and generalised models, and \
+        about: "Summaries, tests and intervals, linear and generalized models, and \
                 what to do with a fitted model: fit, comparisons, predictions, \
                 diagnostics, tests, contrasts and marginal effects.",
         holds: Holds::Dialogs(&[
             "Statistics > Descriptives",
             "Statistics > Tests and intervals",
             "Statistics > Linear models",
-            "Statistics > Generalised models",
+            "Statistics > Generalized models",
             "Objects > Model",
         ]),
     },
@@ -152,7 +152,7 @@ pub const VOLUMES: &[Volume] = &[
     Volume {
         code: "ME",
         title: "Multilevel models",
-        about: "Linear and generalised mixed models, and the intraclass correlation \
+        about: "Linear and generalized mixed models, and the intraclass correlation \
                 after them.",
         holds: Holds::Dialogs(&[
             "Statistics > Multilevel models",

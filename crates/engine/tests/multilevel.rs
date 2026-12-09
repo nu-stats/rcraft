@@ -680,7 +680,7 @@ fn mixed_model_glmmtmb_matches_stata() {
         &mut e,
         &[
             // (the errors are not compared: glmmTMB's come from the full
-            // Hessian, Stata's mixed from the generalised least squares
+            // Hessian, Stata's mixed from the generalized least squares
             // covariance at the estimated variances, 1e-3 apart)
             within(
                 "glmmTMB::fixef(g)$cond[c(2, 3, 1)]",

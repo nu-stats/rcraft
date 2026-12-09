@@ -702,7 +702,7 @@ fn draw_coef(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, standardized: bo
     let row_h = 34.0;
     let width = ui.available_width().min(680.0);
     let (outer, _) = ui.allocate_exact_size(
-        egui::vec2(width, rows.len() as f32 * row_h + 44.0),
+        egui::vec2(width, rows.len() as f32 * row_h + 58.0),
         egui::Sense::hover(),
     );
     let painter = ui.painter_at(outer);
@@ -713,7 +713,7 @@ fn draw_coef(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, standardized: bo
     let (lo, hi) = (lo - pad, hi + pad);
     let plot = egui::Rect::from_min_max(
         egui::pos2(outer.left() + 150.0, outer.top() + 8.0),
-        egui::pos2(outer.right() - 190.0, outer.bottom() - 30.0),
+        egui::pos2(outer.right() - 190.0, outer.bottom() - 44.0),
     );
     let x = |v: f64| plot.left() + ((v - lo) / (hi - lo)) as f32 * plot.width();
     let small = egui::FontId::proportional(11.0);

@@ -55,7 +55,7 @@ Go straight to the [Index by volume](manual-index) or the [Index A to Z](manual-
 Each entry gives a dialog's menu, what it does, its options, the R it writes and the packages that needs, the Stata command that does the same work, and the entries near it. A Stata command's entry says where R and Stata differ and what RCraft's R does about it.
 
 - [[D](vol-d)] [Data](vol-d): files, variables, rows, combining and reshaping.
-- [[R](vol-r)] [Statistics](vol-r): summaries, tests, linear and generalised models, and what to do with a fitted model.
+- [[R](vol-r)] [Statistics](vol-r): summaries, tests, linear and generalized models, and what to do with a fitted model.
 - [[XT](vol-xt)] [Panel data](vol-xt), [[ST](vol-st)] [Survival analysis](vol-st), [[SVY](vol-svy)] [Survey data](vol-svy) and [[ME](vol-me)] [Multilevel models](vol-me).
 - [[TS](vol-ts)] [Time series](vol-ts), [[MV](vol-mv)] [Multivariate analysis](vol-mv) and [[CI](vol-ci)] [Causal inference and selection](vol-ci).
 - [[SEM](vol-sem)] [Structural equations and meta-analysis](vol-sem) and [[BAYES](vol-bayes)] [Bayesian analysis, resampling and machine learning](vol-bayes).

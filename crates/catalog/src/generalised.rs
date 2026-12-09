@@ -1,4 +1,4 @@
-//! Statistics menu, generalised linear models (P4.4, first part): logistic and
+//! Statistics menu, generalized linear models (P4.4, first part): logistic and
 //! Poisson regression through `stats::glm`. Base R only. Each fits a model,
 //! keeps it in the workspace under a name the dialog asks for, prints R's own
 //! summary and, if wanted, the exponentiated coefficients (odds ratios or rate
@@ -108,7 +108,7 @@ const LINKS: &[Opt] = &[
 
 pub const LOGISTIC: Spec = Spec {
     entry: "Logistic model",
-    menu: "Statistics > Generalised models > Logistic model",
+    menu: "Statistics > Generalized models > Logistic model",
     about: "Model a yes/no outcome from one or more predictors. The outcome must have exactly \
             two different values: a number outcome must be 0 (no) and 1 (yes); for a factor the \
             first level counts as no, and for text the first in alphabetical order. Rows missing \
@@ -214,7 +214,7 @@ fn poisson_check(a: &Args) -> Vec<Problem> {
 
 pub const POISSON: Spec = Spec {
     entry: "Poisson model",
-    menu: "Statistics > Generalised models > Poisson model",
+    menu: "Statistics > Generalized models > Poisson model",
     about: "Model a count outcome from one or more predictors. The counts must be whole numbers \
             of zero or more. Rows missing any variable used are left out.",
     widgets: &[
@@ -281,7 +281,7 @@ pub const POISSON: Spec = Spec {
 
 pub const NEGATIVE_BINOMIAL: Spec = Spec {
     entry: "Negative binomial model",
-    menu: "Statistics > Generalised models > Negative binomial model",
+    menu: "Statistics > Generalized models > Negative binomial model",
     about: "Model a count outcome that varies more than a Poisson model allows. It fits with \
             MASS::glm.nb, which estimates the extra spread (theta) along with the \
             coefficients. The counts must be whole numbers of zero or more. Rows missing any \
@@ -356,7 +356,7 @@ const ORDINAL_LINKS: &[Opt] = &[
 
 pub const ORDINAL: Spec = Spec {
     entry: "Ordinal model",
-    menu: "Statistics > Generalised models > Ordinal model",
+    menu: "Statistics > Generalized models > Ordinal model",
     about: "Model an outcome with ordered categories (for example low, middle, high) from one or \
             more predictors, with MASS::polr. The categories are put in the order of the \
             variable's levels, lowest first; text is ordered alphabetically and numbers by size, \
@@ -430,7 +430,7 @@ pub const ORDINAL: Spec = Spec {
 
 pub const MULTINOMIAL: Spec = Spec {
     entry: "Multinomial model",
-    menu: "Statistics > Generalised models > Multinomial model",
+    menu: "Statistics > Generalized models > Multinomial model",
     about: "Model an outcome with three or more unordered categories from one or more \
             predictors, with nnet::multinom. Each category other than the reference gets its own \
             set of coefficients, compared with the reference. Rows missing any variable used \
@@ -772,7 +772,7 @@ mod tests {
                 "{} has no Statistics catalog entry",
                 spec.entry
             );
-            assert!(spec.menu.starts_with("Statistics > Generalised models > "));
+            assert!(spec.menu.starts_with("Statistics > Generalized models > "));
             assert!(
                 crate::stats::SPECS.iter().any(|s| s.menu == spec.menu),
                 "{} is not in the menu",

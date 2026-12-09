@@ -64,7 +64,7 @@ pub fn takes_model_table(class: &str) -> bool {
 }
 
 /// The dialogs offered on a model whose first class is `class`: all of
-/// [`MODEL_SPECS`] on the linear and generalised linear ones, and on the panel
+/// [`MODEL_SPECS`] on the linear and generalized linear ones, and on the panel
 /// ones only the actions that work on them (fit statistics, and robust
 /// standard errors on `plm` and `fixest`; the rest need `lm` or `glm`
 /// objects).
@@ -102,7 +102,7 @@ pub fn model_specs(class: &str) -> Vec<&'static Spec> {
     }
 }
 
-const LINEAR_ONLY: &str = "stopifnot(\"this works for linear and generalised linear models\" = \
+const LINEAR_ONLY: &str = "stopifnot(\"this works for linear and generalized linear models\" = \
                            inherits({m}, \"lm\"))";
 
 /// The guard line for models that are `lm` or `glm` objects.
@@ -134,7 +134,7 @@ fn class_vector(meta: bool) -> String {
     format!("c({})", names.join(", "))
 }
 
-const FITTED_MODELS: &str = "this works for fitted models (linear, generalised linear, panel, \
+const FITTED_MODELS: &str = "this works for fitted models (linear, generalized linear, panel, \
                              survival, mixed, Bayesian, Heckman and structural equation models)";
 
 // ---- Model fit ----
@@ -143,7 +143,7 @@ pub const MODEL_FIT: Spec = Spec {
     entry: "Model fit",
     menu: "Objects > Model > Fit statistics",
     about: "Number of observations, log-likelihood, AIC and BIC, with R-squared for a linear \
-            model and the deviance for a generalised linear model. A plm panel model has no \
+            model and the deviance for a generalized linear model. A plm panel model has no \
             likelihood: it shows the observations and its R-squared; a pgmm model, the \
             observations. A Cox model also shows its events; a parametric survival model its \
             log-likelihood both as survreg gives it (on the log-time scale) and as Stata reports \
@@ -243,7 +243,7 @@ pub const COMPARE_MODELS: Spec = Spec {
             id: "nested",
             label: "Test whether the larger model fits better (nested models only)",
             default: true,
-            hint: "An F test for linear models, a likelihood-ratio test for generalised ones \
+            hint: "An F test for linear models, a likelihood-ratio test for generalized ones \
                    and for Heckman models fitted by maximum likelihood.",
         },
     ],
@@ -297,7 +297,7 @@ pub const COMPARE_MODELS: Spec = Spec {
                 "all(vapply(models, inherits, logical(1), {}))",
                 model_class_vector()
             ),
-            "every object compared must be a fitted model (linear, generalised linear, panel, \
+            "every object compared must be a fitted model (linear, generalized linear, panel, \
              survival, mixed, Heckman or structural equation)",
         );
         format!(
@@ -316,7 +316,7 @@ const FITTED_TYPES: &[Opt] = &[
     },
     Opt {
         value: "link",
-        label: "The linear predictor (generalised models only)",
+        label: "The linear predictor (generalized models only)",
     },
 ];
 
@@ -427,7 +427,7 @@ pub const DIAGNOSTICS: Spec = Spec {
     menu: "Objects > Model > Diagnostics",
     about: "Checks on a linear model: whether the residuals look normal, whether their spread \
             changes with the predicted value (Koenker's version of the Breusch-Pagan test), and \
-            which rows pull the fit hardest (Cook's distance and leverage). For a generalised \
+            which rows pull the fit hardest (Cook's distance and leverage). For a generalized \
             model only the influence part is shown.",
     widgets: &[],
     needs: &[],
@@ -464,7 +464,7 @@ pub const DIAGNOSTICS: Spec = Spec {
 pub const DIAGNOSTIC_PLOTS: Spec = Spec {
     entry: "Diagnostic plots",
     menu: "Objects > Model > Diagnostic plots",
-    about: "The four standard plots for a linear or generalised linear model on one page: \
+    about: "The four standard plots for a linear or generalized linear model on one page: \
             residuals against fitted values, a normal Q-Q plot of the residuals, spread \
             against fitted values, and residuals against leverage.",
     widgets: &[],
@@ -608,7 +608,7 @@ pub const ROBUST: Spec = Spec {
         let no_cluster = if cluster.is_empty() { "TRUE" } else { "FALSE" };
         let conf = a.choice("conf");
         format!(
-            "stopifnot(\"this works for linear and generalised linear models, and for fixest and \
+            "stopifnot(\"this works for linear and generalized linear models, and for fixest and \
              plm models\" = inherits({m}, c(\"lm\", \"fixest\", \"plm\")))\n\
              if (inherits({m}, c(\"fixest\", \"plm\"))) {{\n  \
              if (inherits({m}, \"fixest\")) {{\n    \
@@ -661,7 +661,7 @@ pub const TEST_TERMS: Spec = Spec {
     menu: "Objects > Model > Test terms",
     about: "Test whether terms of the model matter: each term on its own, or several together \
             (does the model fit worse without them?). An F test for linear models, a \
-            likelihood-ratio test for generalised ones.",
+            likelihood-ratio test for generalized ones.",
     widgets: &[
         Widget::Choice {
             id: "kind",
@@ -1102,7 +1102,7 @@ mod tests {
         let diag = make(&DIAGNOSTICS, "my model", &[]).unwrap_or_default();
         assert!(
             diag.starts_with(
-                "stopifnot(\"this works for linear and generalised linear models\" = \
+                "stopifnot(\"this works for linear and generalized linear models\" = \
                  inherits(`my model`, \"lm\"))\n"
             ),
             "{diag}"
@@ -1238,7 +1238,7 @@ mod tests {
         );
         assert_eq!(
             make(&MARGINAL_EFFECTS, "my fit", &[("conf", "0.9")]).unwrap_or_default(),
-            "stopifnot(\"this works for fitted models (linear, generalised linear, panel, \
+            "stopifnot(\"this works for fitted models (linear, generalized linear, panel, \
              survival, mixed, Bayesian, Heckman and structural equation models)\" = \
              inherits(`my fit`, c(\"lm\", \"glm\", \"aov\", \"negbin\", \"polr\", \"multinom\", \
              \"plm\", \"pgmm\", \"fixest\", \"svyglm\", \"coxph\", \"lmerMod\", \"glmerMod\", \
@@ -1252,7 +1252,7 @@ mod tests {
         let fit = make(&MODEL_FIT, "my model", &[]).unwrap_or_default();
         assert!(
             fit.starts_with(
-                "stopifnot(\"this works for fitted models (linear, generalised linear, panel, \
+                "stopifnot(\"this works for fitted models (linear, generalized linear, panel, \
                  survival, mixed, Bayesian, Heckman and structural equation models)\" = \
                  inherits(`my model`, c(\"lm\", "
             ),
@@ -1266,7 +1266,7 @@ mod tests {
         assert!(
             cmp.starts_with(
                 "(function(models) {\n  stopifnot(\"every object compared must be a fitted model \
-                 (linear, generalised linear, panel, survival, mixed, Heckman or structural \
+                 (linear, generalized linear, panel, survival, mixed, Heckman or structural \
                  equation)\" = all(vapply(models, inherits, logical(1), c(\"lm\", "
             ),
             "{cmp}"

@@ -940,8 +940,8 @@ pub(crate) fn draw_picture(ui: &mut egui::Ui, pal: &Palette, pic: &Picture) {
     let ink = pal.dim;
     let bars = pic.kind == PictureKind::Bars;
     let plot = egui::Rect::from_min_max(
-        egui::pos2(outer.left() + 48.0, outer.top() + 24.0),
-        egui::pos2(outer.right() - 14.0, outer.bottom() - 34.0),
+        egui::pos2(outer.left() + 48.0, outer.top() + 34.0),
+        egui::pos2(outer.right() - 14.0, outer.bottom() - 40.0),
     );
     // the ranges: every point, line and label, a little padded
     let xs = pic
