@@ -308,7 +308,7 @@ fn several_comparisons_can_be_adjusted_and_bad_ones_are_refused_in_words() {
     let (outcome, text) = run(&mut e, &dialog_code("fit", "y", "a = 1, b = -1", &[]));
     assert_eq!(outcome, Outcome::Error);
     assert!(text.contains("is not a factor in the model"), "{text}");
-    // a curved number variable, a generalised model
+    // a curved number variable, a generalized model
     ok(
         &mut e,
         "d$x <- seq_len(15); curve <- lm(y ~ g + log(x), data = d)",

@@ -147,7 +147,7 @@ fn model_fit_reports_the_numbers_r_gives() {
     for line in tidy(&expected) {
         assert!(shown.contains(&line), "missing {line:?} in {text}");
     }
-    // a generalised model shows deviances instead
+    // a generalized model shows deviances instead
     let (outcome, text) = on_model(&mut e, &MODEL_FIT, "g1", &[], &[]);
     assert_eq!(outcome, Outcome::Ok, "{text}");
     assert!(
@@ -203,7 +203,7 @@ fn predicted_values_and_residuals_line_up_with_the_rows() {
          isTRUE(all.equal(d$e[-4], unname(residuals(m1)))), \
          !exists('res')",
     );
-    // a generalised model: the scale of the prediction and the kind of residual are options
+    // a generalized model: the scale of the prediction and the kind of residual are options
     let (outcome, text) = on_model(
         &mut e,
         &PREDICTED,
@@ -294,14 +294,14 @@ fn diagnostics_match_the_tests_r_gives() {
             .any(|l| l.ends_with(&format!("above 2k/n: {}", numbers[5]))),
         "{text}"
     );
-    // for a generalised model only the influence part is shown
+    // for a generalized model only the influence part is shown
     let (outcome, text) = on_model(&mut e, &DIAGNOSTICS, "g1", &[], &[]);
     assert_eq!(outcome, Outcome::Ok, "{text}");
     assert!(
         !text.contains("Shapiro") && text.contains("Cook's distance"),
         "{text}"
     );
-    // a model that is not linear or generalised linear is refused
+    // a model that is not linear or generalized linear is refused
     let (outcome, text) = run(&mut e, Source::Typed, "notmodel <- 1:3; 0");
     assert_eq!(outcome, Outcome::Ok, "{text}");
     let (outcome, _) = on_model(&mut e, &DIAGNOSTICS, "notmodel", &[], &[]);
@@ -364,7 +364,7 @@ fn test_terms_gives_the_tests_r_gives() {
     );
     assert_eq!(tidy(&text), tidy(&expected), "{text}");
 
-    // a generalised model gets a likelihood-ratio test
+    // a generalized model gets a likelihood-ratio test
     let (outcome, text) = on_model(&mut e, &TEST_TERMS, "g1", &[], &[]);
     assert_eq!(outcome, Outcome::Ok, "{text}");
     let (_, expected) = run(&mut e, Source::Typed, "print(drop1(g1, test = 'Chisq'))");

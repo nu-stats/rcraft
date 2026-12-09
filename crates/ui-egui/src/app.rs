@@ -5105,7 +5105,7 @@ mod tests {
         for (menu, code) in [
             (missing.as_str(), "invisible(1)"),
             (
-                "Statistics > Generalised models > Poisson model",
+                "Statistics > Generalized models > Poisson model",
                 "invisible(2)",
             ),
         ] {

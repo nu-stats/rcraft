@@ -650,11 +650,11 @@ mod tests {
         assert_eq!(k.items[0].done.as_deref(), Some("2026-12-07"));
         // a Statistics dialog not in the plan is a change, logged once
         assert!(k.ran(
-            "Statistics > Generalised models > Poisson model",
+            "Statistics > Generalized models > Poisson model",
             "2026-12-08"
         ));
         assert!(!k.ran(
-            "Statistics > Generalised models > Poisson model",
+            "Statistics > Generalized models > Poisson model",
             "2026-12-09"
         ));
         assert_eq!(k.changes.len(), 1);

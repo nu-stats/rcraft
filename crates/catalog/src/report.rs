@@ -494,7 +494,7 @@ pub const MODEL_TABLE: Spec = Spec {
             options: PARENS,
             default: "se",
             hint: "Intervals use the t distribution for linear models and the normal for \
-                   generalised linear models.",
+                   generalized linear models.",
         },
         Widget::Choice {
             id: "vcov",
