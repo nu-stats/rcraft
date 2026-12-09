@@ -407,7 +407,7 @@ pub fn plan(a: &Answers, ctx: Option<&Context>) -> Plan {
             ctx,
         );
         p.cautions.push(
-            "Rows of one series follow each other in time, so neighbours are alike and the \
+            "Rows of one series follow each other in time, so neighbors are alike and the \
              standard errors here are too small; RCraft's series dialogs take a number. Put \
              the time in as a predictor and say so when you report."
                 .into(),

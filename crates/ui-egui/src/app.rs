@@ -2662,7 +2662,7 @@ impl App {
                 }
                 if ui
                     .button("Example data…")
-                    .on_hover_text("Data frames to practise on, from R's own datasets package")
+                    .on_hover_text("Data frames to practice on, from R's own datasets package")
                     .clicked()
                 {
                     out.push(Action::OpenFreeSpec(&rcraft_catalog::examples::EXAMPLE_DATA));

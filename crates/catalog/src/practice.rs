@@ -451,7 +451,7 @@ pub const PRACTICE: &[Practice] = &[
     Practice {
         frame: "maths",
         kind: "Grouped, as pupils in schools",
-        title: "Maths scores of pupils in 160 schools",
+        title: "Math scores of pupils in 160 schools",
         rows: 7185,
         code: MATHS,
         answers: || {
@@ -622,7 +622,7 @@ const CHOICES: &[Opt] = &[
     },
     Opt {
         value: "maths",
-        label: "Maths scores of pupils in 160 schools (7,185 rows)",
+        label: "Math scores of pupils in 160 schools (7,185 rows)",
     },
     Opt {
         value: "passengers",
@@ -644,7 +644,7 @@ fn practice_code(a: &rcraft_rcodegen::dialog::Args, _: rcraft_rcodegen::dialog::
 pub const PRACTICE_DATA: Spec = Spec {
     entry: "Practice data",
     menu: "File > Practice data",
-    about: "Copy a data frame to practise a plan on into the workspace. Each comes with R (its \
+    about: "Copy a data frame to practice a plan on into the workspace. Each comes with R (its \
             datasets package, or MASS, survival and nlme, which are installed with every R), and \
             R's help page on each says where it is from.",
     widgets: &[Widget::Choice {
@@ -663,7 +663,7 @@ pub const PRACTICE_DATA: Spec = Spec {
 pub const PRACTICE_SURVEY: Spec = Spec {
     entry: "Practice survey data",
     menu: "Help > Find data",
-    about: "Copy a survey sample with weights into the workspace, to practise a survey plan on. \
+    about: "Copy a survey sample with weights into the workspace, to practice a survey plan on. \
             It comes with the R package survey, which the survey dialogs need too.",
     widgets: &[Widget::Choice {
         id: "result",

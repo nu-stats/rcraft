@@ -1,4 +1,4 @@
-//! Example data (P8.3): data frames to practise on, taken from R's own
+//! Example data (P8.3): data frames to practice on, taken from R's own
 //! `datasets` package, which comes with every R. RCraft ships no data of its
 //! own: the dialog copies a data frame from that package into the workspace,
 //! and R's help page for it (`?mtcars`) gives its source. The descriptions
@@ -95,7 +95,7 @@ pub const EXAMPLES: &[Opt] = &[
 pub const EXAMPLE_DATA: Spec = Spec {
     entry: "Example data",
     menu: "File > Example data",
-    about: "Copy a data frame to practise on into the workspace, under its own name. These data \
+    about: "Copy a data frame to practice on into the workspace, under its own name. These data \
             frames come with every R (its datasets package), and R's help page on each (type \
             ?mtcars, say) says where it is from.",
     widgets: &[Widget::Choice {
