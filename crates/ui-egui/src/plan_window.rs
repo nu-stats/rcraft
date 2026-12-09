@@ -286,7 +286,7 @@ impl PlanWindow {
                 );
                 ui.label(
                     RichText::new(
-                        "To practise first, make the plan: it suggests practice data that \
+                        "To practice first, make the plan: it suggests practice data that \
                          comes with R and fits your answers.",
                     )
                     .weak(),

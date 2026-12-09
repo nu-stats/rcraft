@@ -46,7 +46,7 @@ A link opens in your browser only when you click it; RCraft contacts none of the
 
 ## Health and medicine (26)
 
-- [BRFSS (CDC)](https://www.cdc.gov/brfss/): A yearly U.S. telephone survey of health behaviours and conditions, by state. *(open download)*
+- [BRFSS (CDC)](https://www.cdc.gov/brfss/): A yearly U.S. telephone survey of health behaviors and conditions, by state. *(open download)*
 - [CDC WONDER](https://wonder.cdc.gov): U.S. births, deaths and causes of death, by place, age and year. *(open download)*
 - [ClinicalTrials.gov](https://clinicaltrials.gov): Registered clinical studies worldwide, many with their results. *(open download)*
 - [CMS public data](https://data.cms.gov): Medicare providers, payments and quality, as public files. *(open download)*
@@ -59,7 +59,7 @@ A link opens in your browser only when you click it; RCraft contacts none of the
 - [openFDA](https://open.fda.gov): U.S. reports of drug and device side effects, recalls and labels. *(open download)*
 - [PhysioNet open data](https://physionet.org/about/database/): Heart, sleep and other signals; some open, some need credentials. *(open download)*
 - [WHO Global Health Observatory](https://www.who.int/data/gho): Health indicators for every country: deaths, disease, care. *(open download)*
-- [YRBSS](https://www.cdc.gov/yrbs/): U.S. high-school students' health behaviours, every two years. *(open download)*
+- [YRBSS](https://www.cdc.gov/yrbs/): U.S. high-school students' health behaviors, every two years. *(open download)*
 - [Global Burden of Disease](https://vizhub.healthdata.org/gbd-results/): Deaths and illness by cause for every country, age and year. *(free sign-up)*
 - [Add Health (restricted files)](https://addhealth.cpc.unc.edu): U.S. teenagers from 1994 followed into adulthood. *(application or fee)*
 - [All of Us Research Hub](https://www.researchallofus.org): Health records, surveys and genomes of U.S. volunteers; needs registration and training. *(application)*
@@ -87,13 +87,13 @@ A link opens in your browser only when you click it; RCraft contacts none of the
 ## Education (9)
 
 - [College Scorecard](https://collegescorecard.ed.gov/data/): U.S. colleges' costs, debt and graduates' earnings. *(open download)*
-- [IPEDS](https://nces.ed.gov/ipeds/): Every U.S. college: enrolment, costs, aid, staff and graduation. *(open download)*
+- [IPEDS](https://nces.ed.gov/ipeds/): Every U.S. college: enrollment, costs, aid, staff and graduation. *(open download)*
 - [NAEP Data Explorer](https://www.nationsreportcard.gov/ndecore/landing): U.S. school pupils' test scores by state and group. *(open download)*
 - [NCES public-use files](https://nces.ed.gov): U.S. education surveys of pupils, teachers, schools and colleges. *(open download or application)*
-- [PISA (OECD)](https://www.oecd.org/en/about/programmes/pisa.html): Reading, maths and science scores of 15-year-olds in many countries. *(open download)*
+- [PISA (OECD)](https://www.oecd.org/en/about/programmes/pisa.html): Reading, math and science scores of 15-year-olds in many countries. *(open download)*
 - [Stanford Education Data Archive](https://edopportunity.org): U.S. school district test scores made comparable across states. *(open download)*
-- [TIMSS and PIRLS](https://timssandpirls.bc.edu): Maths, science and reading scores of pupils in many countries. *(open download)*
-- [UNESCO Institute for Statistics](https://uis.unesco.org): School enrolment, literacy and spending for every country. *(open download)*
+- [TIMSS and PIRLS](https://timssandpirls.bc.edu): Math, science and reading scores of pupils in many countries. *(open download)*
+- [UNESCO Institute for Statistics](https://uis.unesco.org): School enrollment, literacy and spending for every country. *(open download)*
 - [Urban Institute Education Data Portal](https://educationdata.urban.org): U.S. school and college data from many federal sources, joined. *(open download)*
 
 ## Society, politics and conflict (22)
@@ -102,7 +102,7 @@ A link opens in your browser only when you click it; RCraft contacts none of the
 - [Correlates of War](https://correlatesofwar.org): Wars, alliances, trade and military strength of states since 1816. *(open download)*
 - [CSES](https://cses.org): Voters after elections in many countries, asked the same questions. *(open download)*
 - [GDELT](https://www.gdeltproject.org): World events coded from news reports, very large. *(open download)*
-- [General Social Survey (NORC)](https://gss.norc.org): U.S. attitudes and behaviours, asked of adults since 1972. *(open download)*
+- [General Social Survey (NORC)](https://gss.norc.org): U.S. attitudes and behaviors, asked of adults since 1972. *(open download)*
 - [MIT Election Data and Science Lab](https://electionlab.mit.edu/data): U.S. election results by state, county and district. *(open download)*
 - [Polity Project](https://www.systemicpeace.org/inscrdata.html): A score for each country's government from autocracy to democracy, by year. *(open download)*
 - [UCDP](https://ucdp.uu.se): Armed conflicts and battle deaths worldwide since 1946. *(open download)*
@@ -111,12 +111,12 @@ A link opens in your browser only when you click it; RCraft contacts none of the
 - [ACLED](https://acleddata.com): Political violence and protests, by date and place. *(free sign-up)*
 - [American National Election Studies](https://electionstudies.org): U.S. voters' opinions and votes around each presidential election. *(free sign-up)*
 - [Eurobarometer](https://www.gesis.org/en/eurobarometer-data-service): Opinion surveys in EU countries several times a year. *(free sign-up)*
-- [European Social Survey](https://www.europeansocialsurvey.org): Attitudes, values and behaviour in European countries, every two years. *(free sign-up)*
+- [European Social Survey](https://www.europeansocialsurvey.org): Attitudes, values and behavior in European countries, every two years. *(free sign-up)*
 - [European Values Study](https://europeanvaluesstudy.eu): Values in European countries every nine years (files through GESIS). *(free sign-up)*
 - [ICPSR](https://www.icpsr.umich.edu): A large archive of social-science studies; many free through a university. *(free sign-up or application)*
 - [ISSP](https://issp.org): The same questions on a yearly topic asked in many countries (files through GESIS). *(free sign-up)*
 - [Latinobarómetro](https://www.latinobarometro.org): Opinions in Latin American countries, every year since 1995. *(free sign-up)*
-- [Manifesto Project](https://manifesto-project.wzb.eu): What parties promise in their election programmes, in many countries. *(free sign-up)*
+- [Manifesto Project](https://manifesto-project.wzb.eu): What parties promise in their election programs, in many countries. *(free sign-up)*
 - [Pew Research Center datasets](https://www.pewresearch.org/tools-and-resources/): U.S. and world opinion surveys on politics, religion, technology. *(free sign-up)*
 - [World Values Survey](https://www.worldvaluessurvey.org): Values and beliefs in about 100 countries since 1981. *(free sign-up)*
 - [Roper Center](https://ropercenter.cornell.edu): U.S. and world opinion polls since the 1930s; usually through a university. *(fee)*
@@ -186,7 +186,7 @@ A link opens in your browser only when you click it; RCraft contacts none of the
 - [OpenStreetMap](https://www.openstreetmap.org): A world map made by volunteers: roads, buildings, places. *(open download)*
 - [Zillow Research](https://www.zillow.com/research/data/): U.S. home values and rents by area, by month. *(open download)*
 
-## Psychology and behaviour (3)
+## Psychology and behavior (3)
 
 - [OpenNeuro](https://openneuro.org): Brain imaging studies shared by researchers. *(open download)*
 - [Project Implicit](https://osf.io/y9hiq/): Millions of responses to tests of hidden attitudes. *(open download)*
@@ -210,7 +210,7 @@ A link opens in your browser only when you click it; RCraft contacts none of the
 ## Repositories and search (15)
 
 - [data.europa.eu](https://data.europa.eu): Public data from EU institutions and European countries. *(open download)*
-- [Data.gov](https://data.gov): A catalogue of U.S. government data sets from many agencies. *(open download)*
+- [Data.gov](https://data.gov): A catalog of U.S. government data sets from many agencies. *(open download)*
 - [Dryad](https://datadryad.org): Data behind published papers, mostly in the life sciences. *(open download)*
 - [Figshare](https://figshare.com): Data and figures shared by researchers. *(open download)*
 - [FiveThirtyEight data](https://github.com/fivethirtyeight/data): The data behind FiveThirtyEight's stories on politics and sport. *(open download)*
