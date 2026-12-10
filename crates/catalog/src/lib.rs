@@ -14,6 +14,7 @@ pub mod generalised;
 pub mod graphs;
 pub mod inference;
 pub mod iv;
+pub mod logit_checks;
 pub mod meta;
 pub mod ml;
 pub mod model_checks;

@@ -63,6 +63,31 @@ The drop from the null deviance to the residual deviance, tested as a chi-square
 
 How many rows the model was fitted to, and how many were left out for a missing value. When RCraft can see the outcome, the card also gives how many rows are "yes", and how many rows of the rarer outcome there are for each coefficient: a common rule of thumb asks for about 10 (Peduzzi and others, 1996), and later work finds it can often be relaxed (Vittinghoff and McCulloch, 2007).
 
+## Model checks
+
+Under the tiles, a **Model checks** line sums up the checks of a logistic model: how many are worth a look and how many are fine. Click it for a chip per check and the assumptions table. Each check reads a number against a usual cut, worked out by fixed rules in base R; it is a tool for you to read, and whether a flagged number matters for your question is yours to judge. The checks come when RCraft can see the fitted model (the object named in `summary(fit)`, or a `glm()` call of plain arguments) and its outcome is rows of 0 and 1 without weights.
+
+![A logistic model's checks: a chip per check, and the assumptions table](images/logit-checks.png)
+
+- **Separation** (fitted 0 or 1): rows whose fitted probability is 0 or 1 to R's precision, or a fit that did not converge. It happens when a predictor, or a mix of them, splits the yes and no rows perfectly; the coefficients involved then drift toward infinity, as R's warning "fitted probabilities numerically 0 or 1 occurred" says. The card names the rows and shows each row at its fitted log odds with the logistic curve.
+- **Events per predictor** (rule of 10): rows of the rarer outcome for each coefficient beyond the intercept. Under about 10, coefficients tend to be biased away from 0 (Peduzzi and others, 1996); later work finds 5 to 9 often enough (Vittinghoff and McCulloch, 2007).
+- **Predictors not tangled** (VIF): the variance inflation factor of each term, from the correlations of the coefficients, generalized for a term of several columns. Over 5 is worth a look.
+- **Straight in the logit** (Box–Tidwell): x log(x) is added for each numeric predictor whose values are all above 0, and a likelihood-ratio test asks whether the fit improves. The card's picture is the standardized deviance residuals against the fitted log odds, with a smooth curve.
+- **Cases that pull the fit** (Cook's D): each row's Cook's distance, carried over to logistic models by Pregibon (1981), against 4/n.
+
+![The card for cases that pull the fit: Cook's distance for each row, the cut at 4/n, and what you could do](images/logit-check-card.png)
+
+The assumptions table gives, for each check, its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and a **Try** link. Independent rows come from how the data were collected and are not tested.
+
+**You could** steps run base R as a command, shown in Results with the code they ran:
+
+- **Firth logistic**: the model fitted again by Firth's penalized likelihood (Firth, 1993), which gives finite estimates under separation and less bias with few events. Its tests and intervals are Wald's; the `logistf` package gives profile penalized-likelihood intervals.
+- **Show them in Data**: the rows at 0 or 1, or the cases over 4/n, as a data frame.
+- **Try a curve**: a square of each numeric predictor added, with the likelihood-ratio test of the curve.
+- **See how they correlate**: the correlations between the predictors.
+- **Refit without them**: the coefficients and odds ratios with and without the cases over 4/n, side by side.
+- **Clustered errors**: Objects > Model > Robust standard errors, where you name the variable whose groups hold related rows.
+
 ## Coming next
 
-Model checks suited to a logistic model and a Visualizations shelf (an odds-ratio plot, predicted probabilities, a "What would it predict?" slider) are the next steps. Compare models works on linear models for now.
+A Visualizations shelf (an odds-ratio plot, predicted probabilities, a "What would it predict?" slider) is the next step. Compare models works on linear models for now.

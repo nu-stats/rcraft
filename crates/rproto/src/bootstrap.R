@@ -431,6 +431,9 @@ local({
           no <- "FALSE"
         }
         out <- c(out, line("events", num(sum(yv)), word(yes), word(no)))
+        # P8.7o step 2: the checks, for an unweighted model of 0/1 rows
+        out <- c(out, tryCatch(glm_checks(m, yes, no, num, word, line),
+                               error = function(e) character()))
       }
       mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
     }
@@ -453,6 +456,158 @@ local({
                          num(meanx), label_of(name)))
     }
     paste(out, collapse = "\n")
+  }
+  # P8.7o step 2: the checks of a logistic model of 0/1 rows, by fixed rules
+  # in base R, in lm_checks()'s lines with these kinds:
+  # - separation: rows whose fitted probability is 0 or 1 to R's own
+  #   precision (glm.fit's 10 * .Machine$double.eps), or a fit that did not
+  #   converge; number = those rows, df1 = iterations, df2 = 1 when it
+  #   converged, word = the term with the largest SE; `edge` lines name them
+  # - events: the rarer outcome's rows per coefficient beyond the intercept,
+  #   worth a look under 10 (Peduzzi et al. 1996); df1 = those rows, df2 =
+  #   the coefficients, cut = 10, word = the rarer outcome
+  # - tangle: the VIFs, generalized (Fox and Monette 1992), from the
+  #   correlations of the coefficients (cov2cor of vcov), as for a glm
+  # - logit: Box and Tidwell's test of a straight line in the logit: x log(x)
+  #   added for each numeric predictor whose values are all above 0, and the
+  #   likelihood-ratio test of what they add; word = those predictors
+  # - influence: Cook's distance over 4/n, `case` lines as lm's
+  # and `pt` lines (row, linear predictor, standardized deviance residual,
+  # Cook's distance) with a lowess smooth of the residuals on the linear
+  # predictor.
+  glm_checks <- function(m, yes, no, num, word, line) {
+    out <- character()
+    if (!is.null(m$offset) || m$rank < 1L) return(out)
+    check <- function(kind, look, stat, pv = NA, df1 = NA, df2 = NA, cut = NA, what = "") {
+      status <- if (identical(look, "design")) "design" else if (isTRUE(look)) "look" else "fine"
+      line("check", kind, status, num(stat), num(pv), num(df1), num(df2), num(cut), word(what))
+    }
+    mu <- stats::fitted(m)
+    eta <- m$linear.predictors
+    y <- m$y
+    n <- length(mu)
+    if (n < 3L || n > 1e7 || length(eta) != n || length(y) != n || !all(is.finite(eta))) {
+      return(out)
+    }
+    rows <- if (is.null(names(mu))) as.character(seq_len(n)) else names(mu)
+    has_int <- identical(as.integer(attr(stats::terms(m), "intercept")), 1L)
+    b <- stats::coef(m)
+    k <- sum(!is.na(b)) - as.integer(has_int)
+    V <- tryCatch(stats::vcov(m), error = function(e) NULL)
+    # separation
+    eps <- 10 * .Machine$double.eps
+    edge <- which(mu < eps | mu > 1 - eps)
+    se <- if (is.matrix(V)) sqrt(pmax(diag(V), 0)) else numeric()
+    widest <- if (length(se) > 0L && any(is.finite(se))) names(se)[[which.max(ifelse(is.finite(se), se, -Inf))]] else ""
+    converged <- isTRUE(m$converged)
+    out <- c(out, check("separation", length(edge) > 0L || !converged, length(edge), NA,
+                        m$iter, as.numeric(converged), NA, widest))
+    for (i in utils::head(edge, 20L)) out <- c(out, line("edge", word(rows[[i]]), num(i)))
+    # events per coefficient
+    ones <- sum(y)
+    rare <- min(ones, n - ones)
+    if (k >= 1L) {
+      epv <- rare / k
+      out <- c(out, check("events", epv < 10, epv, NA, rare, k, 10,
+                          if (ones <= n - ones) yes else no))
+    }
+    # predictors not tangled
+    X <- stats::model.matrix(m)
+    labels <- attr(stats::terms(m), "term.labels")
+    if (is.matrix(V) && has_int && length(labels) >= 2L && k >= 2L && k <= 200L &&
+        identical(colnames(V), names(b))) {
+      keep <- !is.na(b)
+      asg <- attr(X, "assign")[keep]
+      R <- suppressWarnings(stats::cov2cor(V[keep, keep, drop = FALSE]))
+      cols <- which(asg > 0L)
+      R <- R[cols, cols, drop = FALSE]
+      dR <- if (all(is.finite(R))) det(R) else NA
+      if (is.finite(dR) && dR > 0) {
+        at <- asg[cols]
+        vars <- lapply(labels, function(l) {
+          tryCatch(all.vars(str2lang(l)), error = function(err) l)
+        })
+        flagged <- 0L
+        design <- TRUE
+        best <- -Inf
+        best_term <- ""
+        for (j in sort(unique(at))) {
+          J <- which(at == j)
+          g <- if (length(J) == length(at)) 1 else
+            det(R[J, J, drop = FALSE]) * det(R[-J, -J, drop = FALSE]) / dR
+          value <- g^(1 / length(J))
+          if (!is.finite(value) || j > length(labels)) next
+          out <- c(out, line("vif", word(labels[[j]]), num(value), num(length(J))))
+          if (value > best) {
+            best <- value
+            best_term <- labels[[j]]
+          }
+          if (value > 5) {
+            flagged <- flagged + 1L
+            shares <- any(vapply(setdiff(seq_along(labels), j), function(q) {
+              length(intersect(vars[[j]], vars[[q]])) > 0L
+            }, TRUE))
+            if (!shares) design <- FALSE
+          }
+        }
+        if (is.finite(best)) {
+          look <- if (flagged == 0L) FALSE else if (design) "design" else TRUE
+          out <- c(out, check("tangle", look, best, what = best_term))
+        }
+      }
+    }
+    # a straight line in the logit: Box and Tidwell
+    mf <- stats::model.frame(m)
+    tested <- Filter(function(l) {
+      l %in% names(mf) && is.numeric(mf[[l]]) && !is.matrix(mf[[l]]) &&
+        all(is.finite(mf[[l]])) && all(mf[[l]] > 0) && length(unique(mf[[l]])) > 2L
+    }, labels)
+    if (length(tested) >= 1L && length(tested) <= 50L && nrow(mf) == n) {
+      extra <- vapply(tested, function(l) mf[[l]] * log(mf[[l]]), numeric(n))
+      if (!is.matrix(extra)) extra <- matrix(extra, ncol = length(tested))
+      X1 <- X[, !is.na(b), drop = FALSE]
+      wide <- suppressWarnings(stats::glm.fit(cbind(X1, extra), y, family = stats::binomial()))
+      added <- wide$rank - m$rank
+      lr <- m$deviance - wide$deviance
+      if (added >= 1L && is.finite(lr)) {
+        lr <- max(lr, 0)
+        pv <- stats::pchisq(lr, added, lower.tail = FALSE)
+        out <- c(out, check("logit", pv < 0.05, lr, pv, added, NA, NA,
+                            paste(tested, collapse = ", ")))
+      }
+    }
+    # influence: Cook's distance over 4/n
+    cd <- tryCatch(stats::cooks.distance(m), error = function(e) rep(NA_real_, n))
+    ok <- is.finite(cd)
+    if (any(ok) && length(cd) == n) {
+      cut <- 4 / n
+      big <- which(ok & cd > cut)
+      big <- big[order(cd[big], decreasing = TRUE)]
+      top <- which.max(ifelse(ok, cd, -Inf))
+      out <- c(out, check("influence", length(big) > 0L, cd[[top]], NA, length(big), NA, cut,
+                          rows[[top]]))
+      for (i in utils::head(big, 20L)) {
+        out <- c(out, line("case", word(rows[[i]]), num(cd[[i]]), num(i)))
+      }
+    }
+    # what the cards draw
+    rs <- tryCatch(as.numeric(stats::rstandard(m)), error = function(err) rep(NA_real_, n))
+    at <- which(is.finite(rs))
+    if (length(at) >= 3L && length(rs) == n) {
+      short <- function(x) if (is.finite(x)) sprintf("%.6g", x) else "NA"
+      thin <- function(q, most) unique(round(seq(1, q, length.out = min(q, most))))
+      drawn <- at[thin(length(at), 2000L)]
+      out <- c(out, vapply(drawn, function(i) {
+        line("pt", num(i), short(eta[[i]]), short(rs[[i]]), short(cd[[i]]))
+      }, ""))
+      sm <- tryCatch(stats::lowess(eta[drawn], rs[drawn]), error = function(err) NULL)
+      if (!is.null(sm)) {
+        out <- c(out, vapply(thin(length(sm$x), 60L), function(j) {
+          line("smooth", short(sm$x[[j]]), short(sm$y[[j]]))
+        }, ""))
+      }
+    }
+    out
   }
   # P8.7.2: the fitted model behind a linear model's summary, for its checks.
   # It is the object `summary(x)` names when that is the model the summary

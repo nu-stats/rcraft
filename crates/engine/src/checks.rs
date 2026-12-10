@@ -51,6 +51,10 @@ pub fn name(kind: CheckKind) -> &'static str {
         CheckKind::Form => "Functional form",
         CheckKind::Tangle => "Predictors not tangled",
         CheckKind::Pull => "Cases that pull the line",
+        CheckKind::Separation => "Separation",
+        CheckKind::Events => "Events per predictor",
+        CheckKind::Logit => "Straight in the logit",
+        CheckKind::Influence => "Cases that pull the fit",
     }
 }
 
@@ -61,7 +65,10 @@ pub fn test(kind: CheckKind) -> &'static str {
         CheckKind::Normal => "Shapiro–Wilk",
         CheckKind::Form => "RESET",
         CheckKind::Tangle => "VIF",
-        CheckKind::Pull => "Cook's D",
+        CheckKind::Pull | CheckKind::Influence => "Cook's D",
+        CheckKind::Separation => "Fitted 0 or 1",
+        CheckKind::Events => "Rule of 10",
+        CheckKind::Logit => "Box–Tidwell",
     }
 }
 
@@ -84,7 +91,7 @@ pub fn tone(status: CheckStatus) -> Tone {
 }
 
 /// "4 cases", "one case".
-fn cases_count(k: usize) -> String {
+pub(crate) fn cases_count(k: usize) -> String {
     if k == 1 {
         "one case".into()
     } else {
@@ -99,7 +106,10 @@ fn cases_count(k: usize) -> String {
 pub fn verdict(c: &Check) -> String {
     let words = status_words(c.status);
     let over = c.df1.map_or(0, |k| k.clamp(0.0, 1e9) as usize);
-    if c.kind == CheckKind::Pull && over > 0 {
+    if c.kind == CheckKind::Separation && c.status == CheckStatus::Look {
+        return crate::logit_checks::separation_verdict(c);
+    }
+    if matches!(c.kind, CheckKind::Pull | CheckKind::Influence) && over > 0 {
         format!("{words} ({})", cases_count(over))
     } else {
         words.to_string()
@@ -107,7 +117,7 @@ pub fn verdict(c: &Check) -> String {
 }
 
 /// "a, b and c".
-fn and_list(items: &[&str]) -> String {
+pub(crate) fn and_list(items: &[&str]) -> String {
     match items {
         [] => String::new(),
         [one] => (*one).to_string(),
@@ -145,7 +155,7 @@ pub fn summary(f: &LmFacts) -> Option<String> {
 }
 
 /// The model the steps work on.
-fn fit(f: &LmFacts) -> Fit<'_> {
+pub(crate) fn fit(f: &LmFacts) -> Fit<'_> {
     Fit {
         object: &f.object,
         call: &f.call,
@@ -153,7 +163,7 @@ fn fit(f: &LmFacts) -> Fit<'_> {
     }
 }
 
-fn run(label: &str, hover: &str, code: Option<String>) -> Option<Remedy> {
+pub(crate) fn run(label: &str, hover: &str, code: Option<String>) -> Option<Remedy> {
     Some(Remedy {
         label: label.into(),
         hover: hover.into(),
@@ -194,7 +204,7 @@ fn squares(f: &LmFacts) -> Option<Remedy> {
     )
 }
 
-fn correlations(f: &LmFacts) -> Option<Remedy> {
+pub(crate) fn correlations(f: &LmFacts) -> Option<Remedy> {
     run(
         "See how they correlate",
         "The correlations between the predictors",
@@ -202,7 +212,7 @@ fn correlations(f: &LmFacts) -> Option<Remedy> {
     )
 }
 
-fn pulling_rows(f: &LmFacts) -> Vec<&str> {
+pub(crate) fn pulling_rows(f: &LmFacts) -> Vec<&str> {
     f.cases.iter().map(|c| c.row.as_str()).collect()
 }
 
@@ -214,7 +224,7 @@ fn refit(f: &LmFacts) -> Option<Remedy> {
     )
 }
 
-fn show_in_data(f: &LmFacts) -> Option<Remedy> {
+pub(crate) fn show_in_data(f: &LmFacts) -> Option<Remedy> {
     let (code, name) = model_checks::show_rows(fit(f), &pulling_rows(f))?;
     Some(Remedy {
         label: "Show them in Data".into(),
@@ -227,7 +237,7 @@ fn show_in_data(f: &LmFacts) -> Option<Remedy> {
     })
 }
 
-fn clustered(f: &LmFacts) -> Option<Remedy> {
+pub(crate) fn clustered(f: &LmFacts) -> Option<Remedy> {
     (!f.object.is_empty()).then(|| Remedy {
         label: "Clustered errors".into(),
         hover: "Open Robust standard errors, where you name the variable whose groups hold related rows. A mixed model is the other usual answer.".into(),
@@ -243,12 +253,15 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
         CheckKind::Form => vec![squares(f)],
         CheckKind::Tangle => vec![correlations(f)],
         CheckKind::Pull => vec![refit(f), hc3(f), show_in_data(f)],
+        CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
+            return crate::logit_checks::remedies(f, kind);
+        }
     };
     steps.into_iter().flatten().collect()
 }
 
 /// The words for "p ≥ .05" or "p < .05".
-fn p_side(p: Option<f64>) -> &'static str {
+pub(crate) fn p_side(p: Option<f64>) -> &'static str {
     if p.is_some_and(|p| p < 0.05) {
         "p < .05"
     } else {
@@ -263,6 +276,14 @@ fn the_rows(f: &LmFacts) -> String {
 
 /// The card for a check, or `None` when R sent none of that kind.
 pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
+    if f.is_logistic() {
+        return crate::logit_checks::card(f, kind, places);
+    }
+    lm_card(f, kind, places)
+}
+
+/// A linear model's card for a check (and a logistic model's VIF card).
+pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
     let c = f.check(kind)?;
     let p = || Reading {
         value: c.p.map_or_else(|| "NA".into(), p_label),
@@ -278,6 +299,9 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
     let look = c.status == CheckStatus::Look;
     let mut notes = Vec::new();
     let (lead, readings, section, sources) = match kind {
+        CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
+            return None;
+        }
         CheckKind::Spread => {
             notes.push(if look {
                 Note {
@@ -545,7 +569,16 @@ pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
             "the line likely misses a curve or a term, so the slopes average over it and can mislead",
             "RESET",
         ),
-        CheckKind::Tangle | CheckKind::Pull => return String::new(),
+        CheckKind::Logit => (
+            "the log odds change in a straight line with each predictor tested",
+            "the log odds likely bend with a predictor, so a single coefficient averages over a curve",
+            "Box–Tidwell",
+        ),
+        CheckKind::Tangle
+        | CheckKind::Pull
+        | CheckKind::Separation
+        | CheckKind::Events
+        | CheckKind::Influence => return String::new(),
     };
     let Some(p) = p else {
         return format!("R gave no p for {test_of} here.");
@@ -570,7 +603,7 @@ pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
 }
 
 /// "A curve in the residuals", from "A curve in the residuals".
-fn lower(text: &str) -> String {
+pub(crate) fn lower(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()
@@ -578,14 +611,14 @@ fn lower(text: &str) -> String {
 }
 
 /// A check's words in the assumptions table and its card.
-struct Words {
-    assumption: &'static str,
-    look_for: &'static str,
-    estimates: &'static str,
-    p_values: &'static str,
+pub(crate) struct Words {
+    pub(crate) assumption: &'static str,
+    pub(crate) look_for: &'static str,
+    pub(crate) estimates: &'static str,
+    pub(crate) p_values: &'static str,
 }
 
-fn words(kind: CheckKind) -> Words {
+pub(crate) fn words(kind: CheckKind) -> Words {
     let (assumption, look_for, estimates, p_values) = match kind {
         CheckKind::Form => (
             "A straight line",
@@ -615,6 +648,30 @@ fn words(kind: CheckKind) -> Words {
             "No case pulls the line",
             "A case far from the rest in its predictors and its outcome",
             "One case can move a slope",
+            "Can move with it",
+        ),
+        CheckKind::Separation => (
+            "No separation",
+            "Fitted probabilities of 0 or 1, huge coefficients and standard errors, or a fit that did not converge",
+            "Drift toward infinity; the reported ones are not to be read",
+            "Unreliable: the Wald tests lose power",
+        ),
+        CheckKind::Events => (
+            "Enough events",
+            "Fewer than about 10 rows of the rarer outcome per coefficient",
+            "Biased away from 0, more so with few events",
+            "Intervals can be too narrow or too wide",
+        ),
+        CheckKind::Logit => (
+            "Straight in the logit",
+            "x log(x) terms that add to the fit (Box–Tidwell), or a bend in the residuals against the log odds",
+            "A coefficient averages over a curve",
+            "Can mislead, as the curve sits in the errors",
+        ),
+        CheckKind::Influence => (
+            "No case pulls the fit",
+            "A case with a large Cook's distance: an unusual predictor value with a surprising outcome",
+            "One case can move a coefficient",
             "Can move with it",
         ),
     };
@@ -662,6 +719,9 @@ pub fn why(f: &LmFacts, kind: CheckKind) -> String {
     let skew = f.shape.as_ref().map_or(0.0, |s| s.skew);
     let kurtosis = f.shape.as_ref().map_or(0.0, |s| s.kurtosis);
     let phrase = match kind {
+        CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
+            return crate::logit_checks::why(f, kind);
+        }
         CheckKind::Spread => match (look, ratio) {
             (true, Some(r)) if r >= FUNNEL => "the band fans out",
             (true, Some(r)) if r <= 1.0 / FUNNEL => "the band narrows",
@@ -716,6 +776,9 @@ fn seen(f: &LmFacts, kind: CheckKind, places: usize) -> Option<String> {
     let c = f.check(kind)?;
     let look = c.status == CheckStatus::Look;
     Some(match kind {
+        CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
+            return None;
+        }
         CheckKind::Spread => {
             f.points.first()?;
             let ratio = f.shape.as_ref().and_then(|s| s.spread_ratio);
@@ -831,9 +894,12 @@ fn seen(f: &LmFacts, kind: CheckKind, places: usize) -> Option<String> {
 
 /// The picture for a check: the residuals against the fitted values, the
 /// normal Q–Q plot, the VIFs or each row's Cook's distance.
-fn picture(f: &LmFacts, kind: CheckKind) -> Option<Picture> {
+pub(crate) fn picture(f: &LmFacts, kind: CheckKind) -> Option<Picture> {
     let resid = || -> Vec<[f64; 2]> { f.points.iter().map(|p| [p.fitted, p.resid]).collect() };
     let picture = match kind {
+        CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
+            return None;
+        }
         CheckKind::Spread | CheckKind::Form => Picture {
             points: resid(),
             level: Some((0.0, "0".into())),
@@ -926,6 +992,9 @@ pub struct Assumption {
 /// The assumptions table: a row for each check R sent, in the order of the
 /// chips, then independence, which comes from the design.
 pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
+    if f.is_logistic() {
+        return crate::logit_checks::assumptions(f);
+    }
     let mut rows = Vec::new();
     for kind in CheckKind::ALL {
         let Some(c) = f.check(kind) else { continue };
@@ -937,6 +1006,9 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             CheckKind::Normal => boot(f),
             CheckKind::Tangle => correlations(f),
             CheckKind::Pull => refit(f),
+            CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
+                None
+            }
         };
         rows.push(Assumption {
             name: w.assumption,
@@ -1176,7 +1248,7 @@ mod tests {
         let pull = card_of(&f, CheckKind::Pull);
         assert!(pull.notes.iter().any(|n| n.lead == "No p-value:"));
         // every card says what to look for and what a failure does
-        for kind in CheckKind::ALL {
+        for kind in f.checks.iter().map(|c| c.kind) {
             let leads: Vec<String> = card_of(&f, kind)
                 .notes
                 .into_iter()

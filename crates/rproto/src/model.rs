@@ -42,6 +42,17 @@
 //! events   <rows with the outcome yes>  <"yes" in R's words>  <"no">
 //! ```
 //!
+//! Its checks (P8.7o step 2) come in the same `check`, `vif`, `case`, `pt`
+//! and `smooth` lines as a linear model's, with the kinds `separation`
+//! (number: rows with a fitted probability of 0 or 1; df1: iterations; df2:
+//! 1 when the fit converged; word: the term with the largest SE), `events`
+//! (number: the rarer outcome's rows per coefficient; df1: those rows; df2:
+//! the coefficients; cut: 10; word: the rarer outcome), `tangle`, `logit`
+//! (Box and Tidwell's likelihood-ratio test; df1; word: the predictors
+//! tested) and `influence` (as `pull`). A `pt` line's fitted value is then
+//! the linear predictor and its residual the standardized deviance one, and
+//! `edge <row name> <row number>` lines name the rows at 0 or 1.
+//!
 //! The `check` lines are the model checks (P8.7.2): `kind` is `spread`,
 //! `normal`, `form`, `tangle` or `pull`, and `status` is `fine`, `look` or
 //! `design`; see [`Check`].
@@ -160,6 +171,9 @@ pub struct LmFacts {
     pub events: Option<f64>,
     pub yes: String,
     pub no: String,
+    /// A logistic model's rows whose fitted probability is 0 or 1, with
+    /// their row number among the rows used (P8.7o step 2).
+    pub edges: Vec<(String, Option<usize>)>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -198,15 +212,28 @@ pub enum CheckKind {
     Tangle,
     /// Cases that pull the line: Cook's distance.
     Pull,
+    /// A logistic model (P8.7o): fitted probabilities of 0 or 1, or a fit
+    /// that did not converge.
+    Separation,
+    /// A logistic model: the rarer outcome's rows per coefficient.
+    Events,
+    /// A logistic model: a straight line in the logit, Box and Tidwell.
+    Logit,
+    /// A logistic model: cases that pull the fit, Cook's distance.
+    Influence,
 }
 
 impl CheckKind {
-    pub const ALL: [CheckKind; 5] = [
+    pub const ALL: [CheckKind; 9] = [
         CheckKind::Spread,
         CheckKind::Normal,
         CheckKind::Form,
         CheckKind::Tangle,
         CheckKind::Pull,
+        CheckKind::Separation,
+        CheckKind::Events,
+        CheckKind::Logit,
+        CheckKind::Influence,
     ];
 
     fn from_word(word: &str) -> Option<CheckKind> {
@@ -216,6 +243,10 @@ impl CheckKind {
             "form" => CheckKind::Form,
             "tangle" => CheckKind::Tangle,
             "pull" => CheckKind::Pull,
+            "separation" => CheckKind::Separation,
+            "events" => CheckKind::Events,
+            "logit" => CheckKind::Logit,
+            "influence" => CheckKind::Influence,
             _ => return None,
         })
     }
@@ -474,6 +505,13 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                 let (value, df) = (number(next()), number(next()));
                 if let (false, Some(value), Some(df)) = (term.is_empty(), value, df) {
                     facts.vifs.push(Vif { term, value, df });
+                }
+            }
+            "edge" if facts.edges.len() < MAX_CASES => {
+                let row = words(next());
+                let index = row_number(next());
+                if !row.is_empty() {
+                    facts.edges.push((row, index));
                 }
             }
             "case" if facts.cases.len() < MAX_CASES => {
