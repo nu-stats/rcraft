@@ -202,3 +202,157 @@ fn a_logistic_models_summary_brings_its_numbers_for_the_cards() {
     let pois = run(&mut e, "print(summary(glm(carb ~ wt, poisson, cars)))");
     assert!(pois.iter().all(|(_, t)| t.is_none()), "{pois:?}");
 }
+
+/// The code a remedy runs.
+fn code_of(r: &rcraft_engine::explain::Remedy) -> String {
+    match &r.step {
+        rcraft_engine::explain::Step::Run { code, .. } => code.clone(),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn a_logistic_models_checks_come_with_its_summary_and_their_steps_run() {
+    use rcraft_engine::checks::{self, CheckKind, CheckStatus};
+    let Some(mut e) = engine() else { return };
+    run(&mut e, "cars <- datasets::mtcars");
+    run(
+        &mut e,
+        "fit <- glm(am ~ wt + hp, family = binomial, data = cars)",
+    );
+    let f = facts(&mut e, "summary(fit)").unwrap_or_default();
+    let kinds: Vec<CheckKind> = f.checks.iter().map(|c| c.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            CheckKind::Separation,
+            CheckKind::Events,
+            CheckKind::Tangle,
+            CheckKind::Logit,
+            CheckKind::Influence
+        ]
+    );
+    let check = |k| f.check(k).cloned().unwrap_or_else(|| panic!("no {k:?}"));
+    // no fitted probability at 0 or 1; R's fit settled
+    let sep = check(CheckKind::Separation);
+    assert_eq!(sep.status, CheckStatus::Fine);
+    assert_eq!(sep.number, 0.0);
+    assert_eq!(sep.df2, Some(1.0));
+    // 13 manual cars for 2 coefficients
+    let ev = check(CheckKind::Events);
+    assert_eq!(
+        (ev.status, ev.number, ev.df1, ev.df2),
+        (CheckStatus::Look, 6.5, Some(13.0), Some(2.0))
+    );
+    // the VIF from the coefficients' correlation, 1 / (1 - r^2) for two
+    let vif = numbers(
+        &mut e,
+        "{ r <- cov2cor(vcov(fit))['wt', 'hp']; 1 / (1 - r^2) }",
+    );
+    let tangle = check(CheckKind::Tangle);
+    assert!(close(tangle.number, vif[0]), "{tangle:?} vs {vif:?}");
+    assert_eq!(f.vifs.len(), 2);
+    // Box and Tidwell: the likelihood-ratio test of x log(x) added
+    let bt = numbers(
+        &mut e,
+        "{ w <- glm(am ~ wt + hp + I(wt * log(wt)) + I(hp * log(hp)), binomial, cars); \
+         a <- anova(fit, w, test = 'Chisq'); c(a$Deviance[2], a[['Pr(>Chi)']][2]) }",
+    );
+    let logit = check(CheckKind::Logit);
+    assert!(close(logit.number, bt[0]), "{logit:?} vs {bt:?}");
+    assert!(logit.p.is_some_and(|p| close(p, bt[1])));
+    assert_eq!(logit.word, "wt, hp");
+    // Cook's distance over 4/n, as cooks.distance() gives it
+    let cd = numbers(&mut e, "sort(cooks.distance(fit), decreasing = TRUE)[1:2]");
+    let inf = check(CheckKind::Influence);
+    assert_eq!(inf.df1, Some(2.0));
+    assert!(close(inf.number, cd[0]));
+    assert_eq!(
+        f.cases.first().map(|c| c.row.as_str()),
+        Some("Toyota Corona")
+    );
+    assert!(!f.points.is_empty() && !f.smooth.is_empty());
+
+    // every check has a card and a row in the assumptions table
+    for k in &kinds {
+        let c = checks::card(&f, *k, 2).unwrap_or_else(|| panic!("no card for {k:?}"));
+        assert!(c.notes.iter().any(|n| n.lead == "Yours to judge:"), "{k:?}");
+        assert_eq!(c.read_more.slug, "u-reading-a-logistic-model");
+    }
+    assert_eq!(checks::assumptions(&f).len(), 6);
+    // the steps the cards offer run in R
+    for k in [
+        CheckKind::Events,
+        CheckKind::Influence,
+        CheckKind::Tangle,
+        CheckKind::Logit,
+    ] {
+        for r in checks::remedies(&f, k) {
+            let code = code_of(&r);
+            assert!(!code.is_empty(), "{k:?} {}", r.label);
+            run(&mut e, &code);
+        }
+    }
+
+    // separation: x splits the rows perfectly
+    run(
+        &mut e,
+        "sep <- data.frame(x = 1:10, y = c(0, 0, 0, 0, 0, 1, 1, 1, 1, 1)); \
+         fit3 <- suppressWarnings(glm(y ~ x, binomial, sep))",
+    );
+    let f3 = facts(&mut e, "summary(fit3)").unwrap_or_default();
+    let sep = f3
+        .check(CheckKind::Separation)
+        .cloned()
+        .unwrap_or_else(|| panic!("no separation"));
+    assert_eq!(sep.status, CheckStatus::Look);
+    assert_eq!(sep.number as usize, f3.edges.len());
+    assert!(sep.number >= 8.0, "{sep:?}");
+    assert_eq!(
+        checks::verdict(&sep),
+        format!("worth a look ({} rows)", f3.edges.len())
+    );
+    let steps = checks::remedies(&f3, CheckKind::Separation);
+    assert_eq!(
+        steps.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
+        ["Firth logistic", "Show them in Data"]
+    );
+    for r in &steps {
+        run(&mut e, &code_of(r));
+    }
+    // Firth's fit is finite under separation; with one 0/1 predictor its log
+    // odds ratio is the table's with 1/2 added to each cell (Haldane)
+    let firth = code_of(&steps[0]);
+    let got = numbers(
+        &mut e,
+        &format!("{{ fit <- fit3; res <- {firth}; res[2, 1] }}"),
+    );
+    assert!(
+        got.last().is_some_and(|b| b.is_finite() && *b > 0.0),
+        "{got:?}"
+    );
+    run(
+        &mut e,
+        "tab <- data.frame(x = c(0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1), \
+         y = c(0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1)); fit4 <- glm(y ~ x, binomial, tab)",
+    );
+    let f4 = facts(&mut e, "summary(fit4)").unwrap_or_default();
+    let firth4 = steps
+        .first()
+        .map(|_| {
+            rcraft_catalog::logit_checks::firth(rcraft_catalog::model_checks::Fit {
+                object: &f4.object,
+                call: &f4.call,
+                data: &f4.data,
+            })
+            .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let b = numbers(&mut e, &format!("{{ res <- {firth4}; res[2, 1] }}"));
+    // cells: x0: 3 no, 2 yes; x1: 1 no, 6 yes
+    let haldane = ((6.5_f64 * 3.5) / (1.5 * 2.5)).ln();
+    assert!(
+        b.last().is_some_and(|b| (b - haldane).abs() < 1e-6),
+        "{b:?} vs {haldane}"
+    );
+}

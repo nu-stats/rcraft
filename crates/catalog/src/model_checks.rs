@@ -8,7 +8,7 @@
 use rcraft_rcodegen::{is_syntactic, r_name, r_string};
 
 /// Most cases or predictors one step names.
-const MAX_NAMES: usize = 20;
+pub(crate) const MAX_NAMES: usize = 20;
 
 /// The model a step works on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,13 +34,13 @@ impl Fit<'_> {
     }
 
     /// The data frame, when it is a plain name.
-    fn data(&self) -> Option<&str> {
+    pub(crate) fn data(&self) -> Option<&str> {
         is_syntactic(self.data).then_some(self.data)
     }
 }
 
 /// `c("a", "b")` of at most [`MAX_NAMES`] row names.
-fn rows_vector(rows: &[&str]) -> Option<String> {
+pub(crate) fn rows_vector(rows: &[&str]) -> Option<String> {
     if rows.is_empty() {
         return None;
     }

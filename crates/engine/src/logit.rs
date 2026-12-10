@@ -57,7 +57,7 @@ fn manual(section: &str) -> ManualLink {
 }
 
 /// The logistic card for `topic`, or `None` when the model has no such
-/// number. The model checks have no logistic cards yet (P8.7o step 2).
+/// number; a check goes to [`crate::checks::card`] (P8.7o step 2).
 pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
     match topic {
         Topic::Term(name) => {
@@ -75,7 +75,7 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
             c
         }),
         Topic::Measure(m) => measure_card(f, *m, places),
-        Topic::Check(_) => None,
+        Topic::Check(kind) => crate::checks::card(f, *kind, places),
     }
 }
 

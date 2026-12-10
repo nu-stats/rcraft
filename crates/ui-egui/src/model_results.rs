@@ -732,9 +732,9 @@ pub fn show(
             }
         }
     });
-    // a logistic model's checks and figures are P8.7o's next steps
+    checks_section(ui, pal, facts, id, &mut clicked);
+    // a logistic model's figures are P8.7o's next step
     if !logistic {
-        checks_section(ui, pal, facts, id, &mut clicked);
         crate::model_shelf::section(ui, pal, facts, id);
     }
     if printout {
