@@ -350,13 +350,136 @@ local({
     out <- c(out, tryCatch(lm_checks(v, num, word, line), error = function(e) character()))
     paste(out, collapse = "\n")
   }
+  # P8.7o: whether `v` is a logistic model's summary (binomial, logit link).
+  logit_summary <- function(v) {
+    fam <- v$family
+    identical(class(v), "summary.glm") && inherits(fam, "family") &&
+      identical(fam$family, "binomial") && identical(fam$link, "logit")
+  }
+  # A logistic model's numbers (P8.7o), in the lines lm_facts() writes, with
+  # `kind logit`: the term lines carry z in t's place and a Wald 95% interval
+  # (estimate +/- qnorm(0.975) SE, the one z and p agree with), and the fit is
+  # told by `dev` (residual and null deviance), `aic`, `lr` (the likelihood
+  # ratio test against the intercept alone) and, when the model is found and
+  # its outcome is 0/1 rows, `r2mf` (McFadden's pseudo R-squared) and `events`
+  # (rows with the outcome yes, and its "yes" and "no" in words).
+  glm_facts <- function(v) {
+    if (!logit_summary(v)) return("")
+    cf <- v$coefficients
+    tt <- v$terms
+    if (!is.matrix(cf) || ncol(cf) < 4L || nrow(cf) == 0L || nrow(cf) > 500L ||
+        is.null(rownames(cf)) || is.null(tt) || length(tt) != 3L) return("")
+    num <- function(x) {
+      if (length(x) == 1L && is.numeric(x) && is.finite(x)) sprintf("%.15g", x) else "NA"
+    }
+    word <- function(x) {
+      x <- paste(as.character(x), collapse = " ")
+      substr(gsub("[[:cntrl:]]", " ", x), 1L, 200L)
+    }
+    line <- function(...) paste(c(...), collapse = "\t")
+    n <- length(v$deviance.resid)
+    d <- v$call$data
+    d <- if (is.name(d)) get0(as.character(d), envir = globalenv(), inherits = FALSE) else NULL
+    label_of <- function(name) {
+      if (!is.data.frame(d) || !(name %in% names(d))) return("")
+      l <- attr(d[[name]], "label", exact = TRUE)
+      if (is.character(l) && length(l) == 1L && !is.na(l)) word(l) else ""
+    }
+    y <- word(deparse(tt[[2L]], width.cutoff = 500L, nlines = 1L))
+    zcrit <- stats::qnorm(0.975)
+    dev <- v$deviance
+    dev0 <- v$null.deviance
+    lr <- dev0 - dev
+    lr_df <- v$df.null - v$df.residual
+    lr_p <- if (is.finite(lr) && is.finite(lr_df) && lr_df > 0) {
+      stats::pchisq(lr, lr_df, lower.tail = FALSE)
+    } else NA_real_
+    found <- tryCatch(glm_model(v), error = function(e) NULL)
+    m <- if (is.null(found)) NULL else found$m
+    out <- c(
+      line("kind", "logit"),
+      line("formula", word(deparse(stats::formula(tt), width.cutoff = 500L, nlines = 1L))),
+      line("response", y, label_of(y)),
+      line("data", if (is.name(v$call$data)) word(as.character(v$call$data)) else ""),
+      line("n", num(n)),
+      line("df", num(lr_df), num(v$df.residual)),
+      line("dev", num(dev), num(dev0), num(v$df.null)),
+      line("aic", num(v$aic)),
+      line("lr", num(lr), num(lr_p)),
+      line("tcrit", num(zcrit)),
+      line("iter", num(v$iter))
+    )
+    if (is.data.frame(d)) out <- c(out, line("rows", num(nrow(d))))
+    # the outcome as 0/1 rows: McFadden's R-squared, and how many are yes
+    mm <- NULL
+    if (!is.null(m)) {
+      out <- c(out, line("object", word(found$obj)), line("call", found$call))
+      yv <- m$y
+      w <- m$prior.weights
+      if (is.numeric(yv) && length(yv) == n && all(yv %in% c(0, 1)) &&
+          (is.null(w) || all(w == 1))) {
+        if (is.finite(dev0) && dev0 > 0) out <- c(out, line("r2mf", num(1 - dev / dev0)))
+        r <- stats::model.response(stats::model.frame(m))
+        yes <- "1"
+        no <- "0"
+        if (is.factor(r) && nlevels(r) >= 2L) {
+          yes <- levels(r)[[2L]]
+          no <- levels(r)[[1L]]
+          if (nlevels(r) > 2L) no <- paste0("not ", yes)
+        } else if (is.logical(r)) {
+          yes <- "TRUE"
+          no <- "FALSE"
+        }
+        out <- c(out, line("events", num(sum(yv)), word(yes), word(no)))
+      }
+      mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
+    }
+    classes <- attr(tt, "dataClasses")
+    for (i in seq_len(nrow(cf))) {
+      name <- rownames(cf)[i]
+      b <- cf[i, 1L]
+      se <- cf[i, 2L]
+      sdx <- NA_real_
+      meanx <- NA_real_
+      numeric_var <- !is.null(classes) && name %in% names(classes) &&
+        identical(unname(classes[name]), "numeric")
+      if (numeric_var && is.matrix(mm) && name %in% colnames(mm) && nrow(mm) > 1L) {
+        x <- mm[, name]
+        meanx <- mean(x)
+        sdx <- stats::sd(x)
+      }
+      out <- c(out, line("term", word(name), num(b), num(se), num(cf[i, 3L]), num(cf[i, 4L]),
+                         num(b - zcrit * se), num(b + zcrit * se), "NA", num(sdx),
+                         num(meanx), label_of(name)))
+    }
+    paste(out, collapse = "\n")
+  }
   # P8.7.2: the fitted model behind a linear model's summary, for its checks.
   # It is the object `summary(x)` names when that is the model the summary
   # came from; otherwise the call is run again, only when it is `lm()` and
   # every argument is a name, a formula or a constant (a data argument that is
   # an expression is never run again). NULL when neither gives this model.
   cur_expr <- NULL
+  # P8.7o: the same for a logistic model, from `glm()`, whose call may also
+  # name its family as `binomial(link = "logit")` with constant arguments.
   lm_model <- function(v) {
+    model_of(v, "lm", "lm", function(m) {
+      isTRUE(all.equal(unname(stats::residuals(m)), unname(v$residuals)))
+    })
+  }
+  glm_model <- function(v) {
+    model_of(v, "glm", c("glm", "lm"), function(m) {
+      isTRUE(all.equal(unname(stats::residuals(m, type = "deviance")),
+                       unname(v$deviance.resid)))
+    })
+  }
+  # a call of stats' own `name`, written `name` or `stats::name`
+  stats_fn <- function(f, name) {
+    identical(f, call("::", quote(stats), as.name(name))) ||
+      (identical(f, as.name(name)) &&
+         identical(get0(name, envir = globalenv()), get(name, envir = asNamespace("stats"))))
+  }
+  model_of <- function(v, fun, cls, same) {
     e <- cur_expr
     if (printed_summary(e)) e <- e[[2L]]
     obj <- ""
@@ -367,20 +490,19 @@ local({
       m <- get0(obj, envir = globalenv(), inherits = FALSE)
     }
     cl <- v$call
-    head_lm <- is.call(cl) && (identical(cl[[1L]], quote(stats::lm)) ||
-      (identical(cl[[1L]], quote(lm)) && identical(get0("lm", envir = globalenv()), stats::lm)))
-    plain <- head_lm && all(vapply(as.list(cl)[-1L], function(a) {
-      is.name(a) || (is.atomic(a) && length(a) <= 1L) ||
-        (is.call(a) && identical(a[[1L]], as.name("~")))
+    constant <- function(a) is.name(a) || (is.atomic(a) && length(a) <= 1L)
+    plain <- is.call(cl) && stats_fn(cl[[1L]], fun) && all(vapply(as.list(cl)[-1L], function(a) {
+      constant(a) || (is.call(a) && identical(a[[1L]], as.name("~"))) ||
+        (identical(fun, "glm") && is.call(a) && stats_fn(a[[1L]], "binomial") &&
+           all(vapply(as.list(a)[-1L], function(x) is.atomic(x) && length(x) <= 1L, TRUE)))
     }, TRUE))
-    if (!identical(class(m), "lm")) {
+    if (!identical(class(m), cls)) {
       obj <- ""
       m <- if (plain) {
         tryCatch(suppressWarnings(eval(cl, globalenv())), error = function(err) NULL)
       }
     }
-    if (!identical(class(m), "lm") ||
-        !isTRUE(all.equal(unname(stats::residuals(m)), unname(v$residuals)))) {
+    if (!identical(class(m), cls) || !same(m)) {
       return(NULL)
     }
     text <- if (plain) paste(deparse(cl, width.cutoff = 500L), collapse = " ") else ""
@@ -575,7 +697,8 @@ local({
       inner <- inner_grid(v, lines)
       if (!is.null(inner)) {
         text <- paste0(paste(lines, collapse = "\n"), "\n")
-        model <- tryCatch(lm_facts(v), error = function(e) "")
+        model <- tryCatch(if (logit_summary(v)) glm_facts(v) else lm_facts(v),
+                          error = function(e) "")
         emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below, model)))
         return(TRUE)
       }
@@ -632,10 +755,11 @@ local({
             cur_expr <<- e
             # print(summary(m)), as the model dialogs write it so that their
             # code prints under source() too: a linear model's summary comes
-            # to Results as summary(m) typed alone does (P8.7.1)
+            # to Results as summary(m) typed alone does (P8.7.1), and a
+            # logistic model's too (P8.7o)
             if (printed_summary(e)) {
               v <- eval(e[[2L]], globalenv())
-              shown <- identical(class(v), "summary.lm") &&
+              shown <- (identical(class(v), "summary.lm") || logit_summary(v)) &&
                 tryCatch(as_tables(id, v), error = function(err) FALSE)
               if (!shown) print(v)
               next

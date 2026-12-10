@@ -133,6 +133,11 @@ pub const PAGES: &[Page] = &[
         text: include_str!("../../../docs/manual/u-reading-a-model.md"),
     },
     Page {
+        slug: "u-reading-a-logistic-model",
+        title: "Reading a logistic model",
+        text: include_str!("../../../docs/manual/u-reading-a-logistic-model.md"),
+    },
+    Page {
         slug: "u-troubleshooting",
         title: "Troubleshooting",
         text: include_str!("../../../docs/manual/u-troubleshooting.md"),
@@ -179,6 +184,8 @@ pub const PICTURES: &[Picture] = &[
     picture!("dialog-linear-model.png"),
     picture!("model-table.png"),
     picture!("model-card.png"),
+    picture!("logit-table.png"),
+    picture!("logit-card.png"),
     picture!("dialog-histogram.png"),
     picture!("graph-histogram.png"),
     picture!("data-tab.png"),

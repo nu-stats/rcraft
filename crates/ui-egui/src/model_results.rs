@@ -421,6 +421,9 @@ fn outcome_line(f: &LmFacts) -> String {
     } else {
         parts.push(format!("Outcome: {} ({})", f.response_label, f.response));
     }
+    if f.is_logistic() && !f.yes.is_empty() {
+        parts.push(format!("the chance that {} is {}", f.response, f.yes));
+    }
     if !f.data.is_empty() {
         parts.push(f.data.clone());
     }
@@ -458,9 +461,13 @@ pub fn show(
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new("Linear model")
-                .font(look::bold(ui.ctx(), 17.0))
-                .color(pal.text),
+            RichText::new(if facts.is_logistic() {
+                "Logistic model"
+            } else {
+                "Linear model"
+            })
+            .font(look::bold(ui.ctx(), 17.0))
+            .color(pal.text),
         );
         ui.add_space(6.0);
         ui.label(RichText::new(outcome_line(facts)).size(13.0).color(pal.dim));
@@ -495,7 +502,9 @@ pub fn show(
         if let Some(note) = ui.data(|d| d.get_temp::<String>(id.with("copied"))) {
             ui.label(RichText::new(note).small().color(pal.dim));
         }
-        crate::model_compare::controls(ui, pal, facts);
+        if !facts.is_logistic() {
+            crate::model_compare::controls(ui, pal, facts);
+        }
     });
     ui.add_space(8.0);
 
@@ -504,12 +513,36 @@ pub fn show(
     let cell = |cells: &[String], i: usize| {
         cut_cell(cells.get(i).map_or("", String::as_str), places).to_string()
     };
-    let interval = |t: &TermFacts| {
-        format!(
-            "{} to {}",
-            grid_num(t.low, places),
-            grid_num(t.high, places)
-        )
+    let logistic = facts.is_logistic();
+    // the columns after R's three: for a logistic model the odds ratio, and
+    // the 95% interval of the odds ratio; for a linear one the interval
+    let titles: &[&str] = if logistic {
+        &["Log odds", "SE", "z", "Odds ratio", "95% CI"]
+    } else {
+        &["Coefficient", "SE", "t", "95% CI"]
+    };
+    let ncols = titles.len();
+    let computed = |t: &TermFacts| -> Vec<String> {
+        if logistic {
+            // the intercept raised to e is odds, not a ratio: its card reads it
+            if t.is_intercept() {
+                return vec![String::new(), String::new()];
+            }
+            match t.odds_ratio() {
+                // two significant digits for a small ratio, so 0.00031 is not 0.00
+                Some((r, lo, hi)) => {
+                    let g = |x: f64| explain::num(x, places).replace('−', "-");
+                    vec![g(r), format!("{} to {}", g(lo), g(hi))]
+                }
+                None => vec![String::new(), String::new()],
+            }
+        } else {
+            vec![format!(
+                "{} to {}",
+                grid_num(t.low, places),
+                grid_num(t.high, places)
+            )]
+        }
     };
     let stars_of = |cells: &[String]| cells.get(4).map_or(String::new(), |s| s.trim().to_string());
     // Each column is a block of fixed width: its title centered at the top,
@@ -519,50 +552,59 @@ pub fn show(
     let mono = egui::TextStyle::Monospace.resolve(ui.style());
     let glyph = ui.fonts(|f| f.glyph_width(&mono, '0')).max(1.0);
     let len = |s: &str| s.chars().count();
-    let mut chars = [0usize; 4];
+    let mut chars = vec![0usize; ncols];
     let mut star_chars = 0usize;
     for (name, cells) in table.rows.iter().take(SHOWN_ROWS) {
-        let shown = match facts.term(name) {
-            Some(t) => [cell(cells, 0), cell(cells, 1), cell(cells, 2), interval(t)],
-            None => [
-                cells.first().cloned().unwrap_or_default(),
-                cells.get(1).cloned().unwrap_or_default(),
-                cells.get(2).cloned().unwrap_or_default(),
-                String::new(),
-            ],
+        let shown: Vec<String> = match facts.term(name) {
+            Some(t) => {
+                let mut shown = vec![cell(cells, 0), cell(cells, 1), cell(cells, 2)];
+                shown.extend(computed(t));
+                shown
+            }
+            None => (0..3)
+                .map(|j| cells.get(j).cloned().unwrap_or_default())
+                .collect(),
         };
         for (most, text) in chars.iter_mut().zip(&shown) {
             *most = (*most).max(len(text));
         }
         star_chars = star_chars.max(len(&stars_of(cells)));
     }
-    const TITLES: [&str; 4] = ["Coefficient", "SE", "t", "95% CI"];
     let small = egui::TextStyle::Small.resolve(ui.style());
-    let title_widths = TITLES.map(|t| {
-        ui.fonts(|f| {
-            f.layout_no_wrap(t.to_string(), small.clone(), pal.dim)
-                .size()
-                .x
+    let title_widths: Vec<f32> = titles
+        .iter()
+        .map(|t| {
+            ui.fonts(|f| {
+                f.layout_no_wrap((*t).to_string(), small.clone(), pal.dim)
+                    .size()
+                    .x
+            })
         })
-    });
-    // the numbers' block in each column, and the column's width
-    let body = [
-        glyph * chars[0] as f32,
-        glyph * (chars[1] + star_chars) as f32,
-        glyph * chars[2] as f32,
-        glyph * chars[3] as f32,
-    ];
+        .collect();
+    // the numbers' block in each column (the stars after the SE), and the
+    // column's width
+    let body: Vec<f32> = chars
+        .iter()
+        .enumerate()
+        .map(|(j, c)| glyph * (c + if j == 1 { star_chars } else { 0 }) as f32)
+        .collect();
     let widths: Vec<f32> = body
         .iter()
-        .zip(title_widths)
-        .map(|(b, t)| b.max(t).max(64.0))
+        .zip(&title_widths)
+        .map(|(b, t)| b.max(*t).max(64.0))
         .collect();
     let width = |j: usize| widths.get(j).copied().unwrap_or(64.0);
     let body_of = |j: usize| body.get(j).copied().unwrap_or(0.0);
+    let room_of = |j: usize| chars.get(j).copied().unwrap_or(0);
     // where a number of `n` characters starts in column `j` (`room`: the
     // characters the block keeps for the numbers, without the stars)
     let lead = |j: usize, room: usize, n: usize| {
         (width(j) - body_of(j)) / 2.0 + glyph * room.saturating_sub(n) as f32
+    };
+    let what = if logistic {
+        "What this number means, with this model's numbers"
+    } else {
+        "What this number means in this model"
     };
     egui::ScrollArea::horizontal()
         .id_salt(id)
@@ -574,7 +616,7 @@ pub fn show(
                 .min_row_height(22.0)
                 .show(ui, |ui| {
                     ui.label("");
-                    for (j, title) in TITLES.iter().enumerate() {
+                    for (j, title) in titles.iter().enumerate() {
                         let w = title_widths.get(j).copied().unwrap_or(0.0);
                         block(ui, width(j), (width(j) - w) / 2.0, |ui| {
                             ui.label(RichText::new(*title).small().strong().color(pal.dim))
@@ -587,12 +629,13 @@ pub fn show(
                             ui.label(RichText::new(name).monospace().color(pal.dim));
                             for j in 0..3 {
                                 let text = cells.get(j).map_or("", String::as_str);
-                                let room = chars.get(j).copied().unwrap_or(0);
-                                block(ui, width(j), lead(j, room, len(text)), |ui| {
+                                block(ui, width(j), lead(j, room_of(j), len(text)), |ui| {
                                     ui.label(RichText::new(text).monospace().color(pal.dim))
                                 });
                             }
-                            ui.label("");
+                            for _ in 3..ncols {
+                                ui.label("");
+                            }
                             ui.end_row();
                             continue;
                         };
@@ -607,15 +650,10 @@ pub fn show(
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
                         let number = |ui: &mut egui::Ui, text: &str| {
-                            hot(
-                                ui,
-                                RichText::new(text).monospace().color(ink),
-                                false,
-                                "What this number means in this model",
-                            )
+                            hot(ui, RichText::new(text).monospace().color(ink), false, what)
                         };
                         let estimate = cell(cells, 0);
-                        let r = block(ui, width(0), lead(0, chars[0], len(&estimate)), |ui| {
+                        let r = block(ui, width(0), lead(0, room_of(0), len(&estimate)), |ui| {
                             number(ui, &estimate)
                         });
                         if r.clicked() {
@@ -623,7 +661,7 @@ pub fn show(
                         }
                         // the standard error, with R's stars after it as a link
                         let se = cell(cells, 1);
-                        block(ui, width(1), lead(1, chars[1], len(&se)), |ui| {
+                        block(ui, width(1), lead(1, room_of(1), len(&se)), |ui| {
                             let r = number(ui, &se);
                             if r.clicked() {
                                 clicked = Some((Topic::Term(t.name.clone()), r.rect));
@@ -641,19 +679,21 @@ pub fn show(
                                 }
                             }
                         });
-                        let tv = cell(cells, 2);
-                        let r = block(ui, width(2), lead(2, chars[2], len(&tv)), |ui| {
-                            number(ui, &tv)
+                        let stat = cell(cells, 2);
+                        let r = block(ui, width(2), lead(2, room_of(2), len(&stat)), |ui| {
+                            number(ui, &stat)
                         });
                         if r.clicked() {
                             clicked = Some((Topic::Term(t.name.clone()), r.rect));
                         }
-                        let ci = interval(t);
-                        let r = block(ui, width(3), lead(3, chars[3], len(&ci)), |ui| {
-                            number(ui, &ci)
-                        });
-                        if r.clicked() {
-                            clicked = Some((Topic::Term(t.name.clone()), r.rect));
+                        for (k, text) in computed(t).iter().enumerate() {
+                            let j = k + 3;
+                            let r = block(ui, width(j), lead(j, room_of(j), len(text)), |ui| {
+                                number(ui, text)
+                            });
+                            if r.clicked() {
+                                clicked = Some((Topic::Term(t.name.clone()), r.rect));
+                            }
                         }
                         ui.end_row();
                     }
@@ -672,24 +712,31 @@ pub fn show(
     }
     ui.add_space(2.0);
     ui.label(
-        RichText::new("Click a star for the exact p · faded: a null finding at the 5% level")
-            .small()
+        RichText::new(if logistic {
+            "Click a star for the exact p · faded: a null finding at the 5% level · odds ratios and their 95% intervals (Wald) are the log odds raised to e"
+        } else {
+            "Click a star for the exact p · faded: a null finding at the 5% level"
+        })
+        .small()
             .color(pal.dim),
     );
     ui.add_space(10.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        for m in Measure::ALL {
-            if let Some(v) = m.value(facts) {
-                let r = tile(ui, pal, m.name(), &explain::num(v, places), id);
+        for &m in Measure::of(facts) {
+            if let Some(v) = m.shown(facts, places) {
+                let r = tile(ui, pal, m.name(), &v, id);
                 if r.clicked() {
                     clicked = Some((Topic::Measure(m), r.rect));
                 }
             }
         }
     });
-    checks_section(ui, pal, facts, id, &mut clicked);
-    crate::model_shelf::section(ui, pal, facts, id);
+    // a logistic model's checks and figures are P8.7o's next steps
+    if !logistic {
+        checks_section(ui, pal, facts, id, &mut clicked);
+        crate::model_shelf::section(ui, pal, facts, id);
+    }
     if printout {
         ui.add_space(10.0);
         egui::Frame::none()

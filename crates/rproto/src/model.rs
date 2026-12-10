@@ -27,6 +27,21 @@
 //! xrange   <term> <its smallest value in the data frame> <largest>
 //! ```
 //!
+//! A logistic model (`summary(glm(..., family = binomial))` with the logit
+//! link, P8.7o) sends `kind logit` and the same `formula`, `response`,
+//! `data`, `n`, `rows`, `object`, `call` and `term` lines, with z in a term's
+//! t place and a Wald interval (`tcrit` is `qnorm(0.975)`), and `df` is the
+//! likelihood-ratio test's and the residuals'. Its fit:
+//!
+//! ```text
+//! dev      <residual deviance>  <null deviance>  <null df>
+//! aic      <AIC>
+//! lr       <likelihood-ratio chi-square against the intercept alone>  <its p>
+//! r2mf     <McFadden's pseudo R², for an outcome of 0/1 rows>
+//! iter     <Fisher scoring iterations>
+//! events   <rows with the outcome yes>  <"yes" in R's words>  <"no">
+//! ```
+//!
 //! The `check` lines are the model checks (P8.7.2): `kind` is `spread`,
 //! `normal`, `form`, `tangle` or `pull`, and `status` is `fine`, `look` or
 //! `design`; see [`Check`].
@@ -52,9 +67,22 @@ pub const MAX_POINTS: usize = 2000;
 pub const MAX_QQ: usize = 500;
 pub const MAX_SMOOTH: usize = 100;
 
-/// What a linear model's summary says, as numbers.
+/// Which kind of model the numbers are from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ModelKind {
+    /// `lm()`: the `kind lm` lines.
+    #[default]
+    Linear,
+    /// `glm(..., family = binomial)` with the logit link (P8.7o): the
+    /// `kind logit` lines. A term's `t` is then its z, its interval the Wald
+    /// one, and `t_crit` is `qnorm(0.975)`.
+    Logistic,
+}
+
+/// What a linear (or logistic, P8.7o) model's summary says, as numbers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LmFacts {
+    pub kind: ModelKind,
     pub formula: String,
     /// The response as the formula writes it (`mpg`, `log(mpg)`).
     pub response: String,
@@ -115,6 +143,23 @@ pub struct LmFacts {
     pub cov: Vec<(String, Vec<f64>)>,
     /// Each numeric predictor's smallest and largest value in the data frame.
     pub ranges: Vec<(String, f64, f64)>,
+    /// A logistic model's fit (P8.7o): the residual and null deviance and
+    /// the null's degrees of freedom, AIC, the likelihood-ratio test against
+    /// the intercept alone and its p, McFadden's pseudo R² (only for an
+    /// outcome of 0/1 rows), and the Fisher scoring iterations.
+    pub deviance: Option<f64>,
+    pub null_deviance: Option<f64>,
+    pub df_null: Option<f64>,
+    pub aic: Option<f64>,
+    pub lr: Option<f64>,
+    pub lr_p: Option<f64>,
+    pub mcfadden: Option<f64>,
+    pub iter: Option<f64>,
+    /// Rows whose outcome is yes, and the outcome's "yes" and "no" as R
+    /// names them (a factor's second and first level, `TRUE`, or `1`).
+    pub events: Option<f64>,
+    pub yes: String,
+    pub no: String,
 }
 
 /// One row as the checks' pictures draw it.
@@ -257,9 +302,22 @@ impl TermFacts {
     pub fn is_null(&self) -> bool {
         self.low <= 0.0 && self.high >= 0.0
     }
+
+    /// For a logistic model: the odds ratio and its 95% interval, the
+    /// estimate and interval on the log-odds scale raised to e (P8.7o).
+    /// `None` for a part that overflows.
+    pub fn odds_ratio(&self) -> Option<(f64, f64, f64)> {
+        let (r, lo, hi) = (self.estimate.exp(), self.low.exp(), self.high.exp());
+        (r.is_finite() && lo.is_finite() && hi.is_finite()).then_some((r, lo, hi))
+    }
 }
 
 impl LmFacts {
+    /// Whether these are a logistic model's numbers (P8.7o).
+    pub fn is_logistic(&self) -> bool {
+        self.kind == ModelKind::Logistic
+    }
+
     /// The term R names `name`.
     pub fn term(&self, name: &str) -> Option<&TermFacts> {
         self.terms.iter().find(|t| t.name == name)
@@ -314,13 +372,36 @@ fn words(field: Option<&str>) -> String {
 /// Reads the `MODEL` text R wrote. `None` when it is not a linear model's.
 pub fn parse_lm(text: &str) -> Option<LmFacts> {
     let mut facts = LmFacts::default();
-    let mut kind = false;
+    let mut kind = None;
     for line in text.lines() {
         let mut fields = line.split('\t');
         let key = fields.next().unwrap_or_default();
         let mut next = || fields.next();
         match key {
-            "kind" => kind = next() == Some("lm"),
+            "kind" => {
+                kind = match next() {
+                    Some("lm") => Some(ModelKind::Linear),
+                    Some("logit") => Some(ModelKind::Logistic),
+                    _ => None,
+                }
+            }
+            "dev" => {
+                facts.deviance = number(next());
+                facts.null_deviance = number(next());
+                facts.df_null = number(next());
+            }
+            "aic" => facts.aic = number(next()),
+            "lr" => {
+                facts.lr = number(next());
+                facts.lr_p = number(next()).filter(|p| (0.0..=1.0).contains(p));
+            }
+            "r2mf" => facts.mcfadden = number(next()),
+            "iter" => facts.iter = number(next()),
+            "events" => {
+                facts.events = number(next()).filter(|e| *e >= 0.0);
+                facts.yes = words(next());
+                facts.no = words(next());
+            }
             "formula" => facts.formula = words(next()),
             "response" => {
                 facts.response = words(next());
@@ -497,7 +578,8 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
     if !square {
         facts.cov.clear();
     }
-    (kind && !facts.terms.is_empty()).then_some(facts)
+    facts.kind = kind?;
+    (!facts.terms.is_empty()).then_some(facts)
 }
 
 #[cfg(test)]
