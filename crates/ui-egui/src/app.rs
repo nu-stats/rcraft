@@ -2587,6 +2587,7 @@ impl App {
                     self.perform(ctx, Action::OpenPlanStep(Box::new(ex.step())));
                 }
                 SourcesOut::AllSources => self.perform(ctx, Action::OpenManualPage("data-sources")),
+                SourcesOut::Plan => self.perform(ctx, Action::OpenPlan),
             }
         }
 
@@ -4969,6 +4970,12 @@ mod tests {
         app.sources_window.push(SourcesOut::AllSources);
         run_frame(&mut app, &ctx, vec![], 700.0);
         assert_eq!(app.help_window.shown_manual(), Some("data-sources"));
+
+        // "Your own question? Plan my analysis" opens the plan
+        let mut app = App::new(&ctx);
+        app.sources_window.push(SourcesOut::Plan);
+        run_frame(&mut app, &ctx, vec![], 700.0);
+        assert!(app.plan_window.is_open());
     }
 
     #[test]

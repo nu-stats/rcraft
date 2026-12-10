@@ -1,6 +1,6 @@
 # Data sources by subject
 
-Every data source RCraft knows of, 184 in all, by subject. **Help > Find data** shows a shorter list to start from, and practice data for each kind of question; this page is the full list.
+Every data source RCraft knows of, 184 in all, by subject. **Help > Find data** shows a shorter list to start from, and a practice question for each kind of analysis; this page is the full list.
 
 Each source is marked by how it is reached:
 

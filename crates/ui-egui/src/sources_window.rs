@@ -4,7 +4,7 @@
 //! opens in the browser only when it is clicked, and RCraft sends nothing.
 
 use eframe::egui::{self, RichText};
-use rcraft_catalog::practice::{Practice, PRACTICE};
+use rcraft_catalog::practice::{self, Practice};
 use rcraft_catalog::sources::{self, Access, Source, Topic};
 
 /// What the window asks the app to do.
@@ -14,6 +14,8 @@ pub enum SourcesOut {
     Practice(&'static Practice),
     /// Open the manual page listing every source by subject.
     AllSources,
+    /// Open Statistics > Plan my analysis.
+    Plan,
 }
 
 #[derive(Default)]
@@ -76,6 +78,9 @@ impl SourcesWindow {
     }
 
     fn body(&mut self, ui: &mut egui::Ui) {
+        self.practice(ui);
+        ui.add_space(12.0);
+        ui.label(RichText::new("Real data for a project").strong().size(15.0));
         ui.label(
             "Real places to get data for a project. Public sources can be downloaded now \
              or after a free sign-up; restricted ones need an application, a data agreement \
@@ -97,33 +102,6 @@ impl SourcesWindow {
         {
             self.out.push(SourcesOut::AllSources);
         }
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new("Practice data, by kind of question")
-            .id_salt("sources-practice")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(
-                        "Data that comes with R, one for each kind of question Plan my \
-                         analysis answers. Open loads it; nothing runs until you press Run.",
-                    )
-                    .weak(),
-                );
-                egui::Grid::new("sources-practice-grid")
-                    .num_columns(3)
-                    .spacing([12.0, 4.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for p in PRACTICE {
-                            ui.label(RichText::new(p.kind).strong());
-                            ui.label(p.label());
-                            if ui.small_button("Open").clicked() {
-                                self.out.push(SourcesOut::Practice(p));
-                            }
-                            ui.end_row();
-                        }
-                    });
-            });
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("sources-topic")
@@ -173,6 +151,76 @@ impl SourcesWindow {
                 RichText::new("More small data sets to try every dialog on: File > Example data.")
                     .weak(),
             );
+        });
+    }
+
+    /// Practice on a real question: six questions, the rest folded away,
+    /// each opening data that comes with R to answer it.
+    fn practice(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new("Practice on a real question")
+                    .strong()
+                    .size(15.0),
+            );
+            ui.label(
+                RichText::new(
+                    "Pick a question. RCraft opens data for it, so you can practice on it \
+                     with any menu.",
+                )
+                .weak(),
+            );
+            let (all, first) = practice::in_question_order();
+            let (shown, more) = all.split_at(first.min(all.len()));
+            for p in shown {
+                ui.separator();
+                self.question(ui, p);
+            }
+            ui.separator();
+            egui::CollapsingHeader::new(format!("{} more questions", more.len()))
+                .id_salt("sources-more-questions")
+                .show(ui, |ui| {
+                    for p in more {
+                        self.question(ui, p);
+                        ui.separator();
+                    }
+                });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Your own question?").weak());
+                if crate::look::link(ui, "Plan my analysis")
+                    .on_hover_text("Statistics > Plan my analysis")
+                    .clicked()
+                {
+                    self.out.push(SourcesOut::Plan);
+                }
+                ui.label(RichText::new("finds practice data that fits it.").weak());
+            });
+        });
+    }
+
+    /// One question: its words, what the data is, and Try it.
+    fn question(&mut self, ui: &mut egui::Ui, p: &'static Practice) {
+        ui.horizontal(|ui| {
+            let words = (ui.available_width() - 80.0).max(160.0);
+            ui.vertical(|ui| {
+                ui.set_width(words);
+                ui.add(egui::Label::new(p.question).wrap());
+                ui.label(RichText::new(p.what).small().weak());
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let hover = if p.needs_survey() {
+                    "Opens File > Practice data with this data chosen. It comes with the R \
+                     package survey; nothing runs until you press Run."
+                } else {
+                    "Opens File > Practice data with this data chosen. It comes with R; \
+                     nothing runs until you press Run."
+                };
+                if ui.button("Try it").on_hover_text(hover).clicked() {
+                    self.out.push(SourcesOut::Practice(p));
+                }
+            });
         });
     }
 }

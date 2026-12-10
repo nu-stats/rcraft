@@ -134,7 +134,7 @@ impl PlanWindow {
         self.on_practice
     }
 
-    /// Open example: asks the app for the practice data dialog, and waits
+    /// Try it under Practice first: asks the app for the practice data dialog, and waits
     /// for its data frame to make the plan on it.
     pub fn ask_practice(&mut self, ex: &'static Practice) {
         self.practice = Some(ex);
@@ -392,37 +392,39 @@ impl PlanWindow {
         }
         let mut practice_asked = None;
         if let Some(ex) = self.made.as_ref().and_then(practice::for_answers) {
-            heading(ui, "Practice with example data");
+            heading(ui, "Practice first");
             let shown = data.is_some_and(|d| d.ctx.dataset == ex.frame);
             if self.on_practice || shown {
                 ui.label(
                     RichText::new(format!(
-                        "This plan is on the practice data: {}.",
-                        ex.label()
+                        "This plan is on the practice data ({}). Its question: {}",
+                        ex.what,
+                        lower_first(ex.question)
                     ))
                     .weak(),
                 );
             } else {
-                let from = if ex.needs_survey() {
-                    "It comes with the R package survey, which the survey dialogs need too."
-                } else {
-                    "It comes with R."
-                };
-                ui.label(format!("{}. {from}", ex.label()));
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button("Open example")
-                        .on_hover_text("Opens File > Practice data with this example chosen")
-                        .clicked()
-                    {
+                ui.horizontal(|ui| {
+                    let button = egui::vec2(70.0, 0.0);
+                    ui.add_sized(
+                        egui::vec2((ui.available_width() - button.x - 8.0).max(120.0), 0.0),
+                        egui::Label::new(format!(
+                            "Try your plan on this question: {} ({})",
+                            lower_first(ex.question),
+                            ex.what
+                        ))
+                        .wrap(),
+                    );
+                    let from = if ex.needs_survey() {
+                        "Opens File > Practice data with this data chosen. It comes with the R \
+                         package survey; nothing runs until you press Run."
+                    } else {
+                        "Opens File > Practice data with this data chosen. It comes with R; \
+                         nothing runs until you press Run."
+                    };
+                    if ui.button("Try it").on_hover_text(from).clicked() {
                         practice_asked = Some(ex);
                     }
-                    ui.label(
-                        RichText::new(
-                            "Loads it and makes this plan on it. Nothing runs until you press Run.",
-                        )
-                        .weak(),
-                    );
                 });
             }
         }
@@ -601,6 +603,14 @@ fn tick_row(
         k.set_done(i, done, today);
         *changed = true;
     }
+}
+
+/// A question to follow a colon: "Do teeth grow ...?" as "do teeth grow ...?".
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_lowercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
