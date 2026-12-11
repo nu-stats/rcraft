@@ -159,7 +159,8 @@ pub struct Card {
     pub context: String,
     /// A pill at the right of the title line ("Usually not read on its own").
     pub badge: Option<String>,
-    /// A paragraph over the numbers, or empty.
+    /// The answer in one bold line of everyday words, over the numbers, or
+    /// empty (the plain-words cards, 2026-12-10).
     pub lead: String,
     pub readings: Vec<Reading>,
     /// A small table under a heading: each row's name, stars and p.
@@ -172,6 +173,13 @@ pub struct Card {
     pub actions: Vec<Remedy>,
     /// A check's picture, drawn over the notes (P8.7.2).
     pub picture: Option<Picture>,
+    /// The numbers behind the readings that a reader seldom needs (log
+    /// odds, SE, z, t), on one gray line, or empty.
+    pub raw: String,
+    /// "Let's ask Rocky": the card's own numbers in a scene from
+    /// Rocky (1976), drawn in a box of its own, or empty. A made-up scene,
+    /// never a quote from the film.
+    pub rocky: String,
 }
 
 /// What a check's picture draws (P8.7.2): points or bars, and the lines a
@@ -529,11 +537,6 @@ pub(crate) fn how_often(p: f64) -> String {
     }
 }
 
-/// Whether the estimate is further from zero than a 95% interval reaches.
-pub(crate) fn far(f: &LmFacts, t: &TermFacts) -> bool {
-    f.t_crit.is_some_and(|c| t.t.abs() > c)
-}
-
 /// The APA line for a term: b, its interval, t and p as papers write them.
 pub fn apa_line(f: &LmFacts, t: &TermFacts, places: usize) -> String {
     let df = f
@@ -570,155 +573,121 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
 }
 
 /// How a term's standardized slope ranks among the others'.
-fn beta_rank(f: &LmFacts, t: &TermFacts, beta: f64, null: bool, places: usize) -> String {
-    let mut rest: Vec<(String, f64)> = f
-        .slopes()
-        .filter(|o| o.name != t.name)
-        .filter_map(|o| o.beta.map(|b| (term_words(o), b)))
-        .collect();
-    if rest.is_empty() {
-        return String::new();
-    }
-    rest.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
-    let with_beta = |(name, b): &(String, f64)| format!("{name} (β {})", num(*b, places));
-    let larger: Vec<String> = rest
-        .iter()
-        .filter(|(_, b)| b.abs() > beta.abs())
-        .take(4)
-        .map(with_beta)
-        .collect();
-    if larger.is_empty() {
-        let next = rest
-            .first()
-            .map(|(n, b)| format!("{n} β {}", num(*b, places)));
-        return format!(
-            " {} matters most in this model{}.",
-            capital(&term_words(t)),
-            next.map_or_else(String::new, |n| format!(" ({n})"))
-        );
-    }
-    let verb = if larger.len() == 1 {
-        "matters"
+/// "Heavier cars" style answers need the outcome's words: "lower mpg".
+fn higher_lower(f: &LmFacts, down: bool) -> String {
+    let y = response_words(f);
+    if counted(f) {
+        format!("{} {y}", if down { "fewer" } else { "more" })
     } else {
-        "matter"
-    };
-    let list = and_list(&larger);
-    if null {
-        format!(" Small too: {list} {verb} far more in this model.")
-    } else {
-        format!(" {} {verb} more in this model.", capital(&list))
+        format!("{} {y}", if down { "lower" } else { "higher" })
+    }
+}
+
+/// "Weight held the same. A link, not proof of cause."
+pub(crate) fn held_note(f: &LmFacts, t: &TermFacts) -> Note {
+    let held = others(f, t).map_or_else(String::new, |(o, _)| {
+        format!("{} held the same. ", capital(&o))
+    });
+    Note {
+        tone: Tone::Plain,
+        lead: String::new(),
+        text: format!("{held}A link, not proof of cause."),
     }
 }
 
 fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let x = term_words(t);
     let y = response_words(f);
-    let ys = f.response.clone();
     let null = t.is_null();
     let n = rows(f);
     let down = t.estimate < 0.0;
-    let size = if null {
-        let held = others(f, t).map_or_else(String::new, |(o, k)| {
-            format!(" once {o} {} held fixed", if k == 1 { "is" } else { "are" })
-        });
+    let numeric = t.beta.is_some() || unit(&t.label).is_some();
+    let lead = if null {
+        format!("No clear link between {x} and {y}.")
+    } else if numeric {
+        format!("More {x}, {}.", higher_lower(f, down))
+    } else {
         format!(
-            "Not read as a size: the data fit no link between {x} and {ys}{held} ({}).",
-            p_label(t.p)
+            "{}: {} than the first group.",
+            t.name,
+            higher_lower(f, down)
+        )
+    };
+    let amount = num(t.estimate.abs(), places);
+    let range = format!(
+        "Range: {} to {}.",
+        fixed(t.low, places),
+        fixed(t.high, places)
+    );
+    let caption = match (numeric, unit(&t.label)) {
+        (true, Some(u)) => format!("Per {u}"),
+        (true, None) => "Per 1 unit".into(),
+        (false, _) => "Against the first group".into(),
+    };
+    let size = if counted(f) {
+        format!(
+            "About {amount} {} {y}. {range}",
+            if down { "fewer" } else { "more" }
         )
     } else {
-        let held = others(f, t).map_or_else(String::new, |(o, _)| format!(", holding {o} fixed"));
-        let amount = num(t.estimate.abs(), places);
-        let what = match (t.beta.is_some(), unit(&t.label)) {
-            (true, Some(u)) => format!("Each extra {u}"),
-            (true, None) => format!("Each one-unit rise in {x}"),
-            // a factor's level or an interaction: no one-unit reading of its own
-            (false, _) => format!(
-                "A one-unit change in {} (for a factor's level: being in it rather than the first level)",
-                t.name
-            ),
-        };
-        let change = if counted(f) {
-            format!("{amount} {} {y}", if down { "fewer" } else { "more" })
-        } else {
-            format!("{y} {amount} {}", if down { "lower" } else { "higher" })
-        };
-        format!("{what} goes with {change} on average{held}.")
+        format!(
+            "{} {} by about {amount}. {range}",
+            capital(&y),
+            if down { "drops" } else { "rises" }
+        )
     };
-    let mut readings = vec![Reading {
-        value: num(t.estimate, places),
-        caption: "Coefficient".into(),
-        text: size,
-    }];
-    if let Some(beta) = t.beta {
-        let way = if beta < 0.0 { "fewer" } else { "more" };
-        let text = format!(
-            "One SD more {x} goes with {} SD {way} {ys}.{}",
-            num(beta.abs(), places),
-            beta_rank(f, t, beta, null, places)
-        );
-        readings.push(Reading {
-            value: num(beta, places),
-            caption: "Standardized (β)".into(),
-            text,
-        });
+    let readings = vec![
+        Reading {
+            value: num(t.estimate, places),
+            caption,
+            text: size,
+        },
+        Reading {
+            value: p_label(t.p),
+            caption: if null {
+                "Not significant".into()
+            } else {
+                "Significant".into()
+            },
+            text: if null {
+                format!(
+                    "The data can't rule out no link. {} rows may be too few to see a small one.",
+                    capital(&n)
+                )
+            } else {
+                format!(
+                    "Chance alone would give a result this strong {}.",
+                    crate::rocky::one_in(t.p)
+                )
+            },
+        },
+    ];
+    let beta = t
+        .beta
+        .map_or_else(String::new, |b| format!("β {} · ", num(b, places)));
+    let raw = format!(
+        "{beta}SE {} · t {}: the raw numbers behind it.",
+        num(t.se, places),
+        num(t.t, places)
+    );
+    let mut notes = Vec::new();
+    if !null {
+        notes.push(held_note(f, t));
     }
-    let (low, high) = (fixed(t.low, places), fixed(t.high, places));
-    readings.push(Reading {
-        value: num(t.se, places),
-        caption: "SE".into(),
-        text: if null {
-            format!("Large next to the estimate: the 95% interval, {low} to {high}, includes zero.")
-        } else {
-            format!(
-                "How far the estimate would move from sample to sample. 95% interval: {low} to {high}."
-            )
-        },
+    notes.push(Note {
+        tone: Tone::Plain,
+        lead: "Report:".into(),
+        text: apa_line(f, t, places),
     });
-    let away = num(t.t.abs(), places);
-    readings.push(Reading {
-        value: num(t.t, places),
-        caption: "t value".into(),
-        text: if far(f, t) {
-            format!(
-                "The estimate is {away} standard errors {} zero, far more than chance alone tends to give.",
-                if t.t < 0.0 { "below" } else { "above" }
-            )
-        } else {
-            format!("Only {away} standard errors from zero; chance alone often gives that much.")
-        },
-    });
-    readings.push(Reading {
-        value: p_label(t.p),
-        caption: String::new(),
-        text: if null {
-            format!(
-                "Above 0.05, so the null (no link) is not rejected. That is not proof of no link: {n} rows may be too few to see a small one."
-            )
-        } else {
-            format!(
-                "If {x} had no link with {ys}, an estimate this far from zero would turn up {}.",
-                how_often(t.p)
-            )
-        },
-    });
-    let notes = if null {
-        vec![Note {
-            tone: Tone::Plain,
-            lead: "How it is usually reported:".into(),
-            text: format!(
-                "as a null finding, without reading its size: {}.",
-                apa_line(f, t, places)
-            ),
-        }]
+    let held = others(f, t).is_some();
+    let rocky = if null {
+        crate::rocky::no_link()
     } else {
-        vec![Note {
-            tone: Tone::Warn,
-            lead: String::new(),
-            text: format!(
-                "These {n} rows show an association, not proof that {x} causes {} {ys}.",
-                if down { "lower" } else { "higher" }
-            ),
-        }]
+        format!(
+            "{} {}",
+            crate::rocky::slope(&amount, down, held),
+            crate::rocky::luck(t.p)
+        )
     };
     let (title, context) = if t.label.is_empty() {
         (t.name.clone(), in_model(f))
@@ -729,7 +698,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         title,
         context,
         badge: None,
-        lead: String::new(),
+        lead,
         readings,
         table: None,
         notes,
@@ -746,32 +715,19 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         },
         actions: Vec::new(),
         picture: None,
+        raw,
+        rocky,
     }
 }
 
 fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
-    let ys = f.response.clone();
+    let y = response_words(f);
     let k = f.slopes().count();
     let all = predictors(f);
-    let estimate = match k {
-        0 => format!("With no predictors it is the mean of {ys}."),
-        1 => format!(
-            "The predicted {ys} when {all} is 0. When no row is near that, this number only places the line."
-        ),
-        _ => format!(
-            "The predicted {ys} when {all} are all 0. When no row is near that, this number only places the line."
-        ),
-    };
-    let asks = if k == 0 {
-        format!("It tests whether the mean of {ys} is 0.")
-    } else if far(f, t) {
-        format!(
-            "Far from zero, but it tests whether {ys} is 0 when every predictor is 0, a question seldom worth asking."
-        )
-    } else {
-        format!(
-            "It tests whether {ys} is 0 when every predictor is 0, a question seldom worth asking."
-        )
+    let text = match k {
+        0 => format!("The average {y}."),
+        1 => format!("The predicted {y} when {all} is 0."),
+        _ => format!("The predicted {y} when {all} are all 0."),
     };
     let mut notes = Vec::new();
     if k > 0 {
@@ -782,10 +738,10 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             .sum::<Option<f64>>()
             .map(|s| s + t.estimate);
         notes.push(Note {
-            tone: Tone::Warn,
-            lead: "To make it meaningful,".into(),
+            tone: Tone::Plain,
+            lead: "To make it useful,".into(),
             text: format!(
-                "centre {all}: the intercept becomes the {ys} of an average row{}.",
+                "center {all} on their averages. Then this number is the {y} of a typical case{}.",
                 at_means.map_or_else(String::new, |v| format!(", {}", num(v, places)))
             ),
         });
@@ -794,33 +750,20 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         title: "(Intercept)".into(),
         context: in_model(f),
         badge: Some("Usually not read on its own".into()),
-        lead: String::new(),
-        readings: vec![
-            Reading {
-                value: num(t.estimate, places),
-                caption: "Coefficient".into(),
-                text: estimate,
+        lead: if k == 0 {
+            format!("The average {y}.")
+        } else {
+            "The starting point of the line.".into()
+        },
+        readings: vec![Reading {
+            value: num(t.estimate, places),
+            caption: "Intercept".into(),
+            text: if k == 0 {
+                text
+            } else {
+                format!("{text} If no case is near that, it only places the line. Not a finding to report.")
             },
-            Reading {
-                value: num(t.se, places),
-                caption: "SE".into(),
-                text: format!(
-                    "How far it would move from sample to sample. 95% interval: {} to {}.",
-                    fixed(t.low, places),
-                    fixed(t.high, places)
-                ),
-            },
-            Reading {
-                value: num(t.t, places),
-                caption: "t value".into(),
-                text: asks,
-            },
-            Reading {
-                value: p_label(t.p),
-                caption: String::new(),
-                text: "The exact probability R computed. Not a finding to report.".into(),
-            },
-        ],
+        }],
         table: None,
         notes,
         read_more: manual("The intercept"),
@@ -828,6 +771,13 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         sources: vec![AIKEN_WEST, GELMAN_HILL],
         actions: Vec::new(),
         picture: None,
+        raw: format!(
+            "SE {} · t {} · {}: the raw numbers behind it.",
+            num(t.se, places),
+            num(t.t, places),
+            p_label(t.p)
+        ),
+        rocky: crate::rocky::start(),
     }
 }
 
@@ -900,6 +850,8 @@ pub(crate) fn stars_card(f: &LmFacts, t: &TermFacts) -> Card {
         sources: vec![ASA, APA],
         actions: Vec::new(),
         picture: None,
+        raw: String::new(),
+        rocky: String::new(),
     }
 }
 
@@ -1142,7 +1094,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 });
                 notes.push(Note {
                     tone: Tone::Good,
-                    lead: "How it is usually reported:".into(),
+                    lead: "Report:".into(),
                     text: format!(
                         "F({}, {}) = {}, {}{r2}.",
                         whole(a),
@@ -1169,11 +1121,47 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
             )
         }
     };
+    // the answer first, and the same numbers in a scene from Rocky
+    let (lead, rocky) = match m {
+        Measure::R2 => (
+            format!(
+                "{} explain {} of the differences in {ys}.",
+                capital(&all),
+                if value >= 0.5 {
+                    "most"
+                } else if value >= 0.2 {
+                    "some"
+                } else {
+                    "little"
+                }
+            ),
+            crate::rocky::share(&pct(value), &pct(1.0 - value)),
+        ),
+        Measure::AdjR2 => (
+            "R² with a charge for each predictor.".to_string(),
+            crate::rocky::charge(),
+        ),
+        Measure::Sigma => (
+            format!("The model typically misses by about {shown} {ys}."),
+            crate::rocky::miss(&format!("{shown} punches")),
+        ),
+        _ => {
+            let beats = f.f_p.is_some_and(|p| p < 0.05);
+            (
+                if beats {
+                    "The model does far better than a plain average.".to_string()
+                } else {
+                    "The model does no better than a plain average.".to_string()
+                },
+                crate::rocky::whole_plan(beats),
+            )
+        }
+    };
     Some(Card {
         title,
         context: format!("{about} · {}", in_model(f)),
         badge: None,
-        lead: String::new(),
+        lead,
         readings,
         table: None,
         notes,
@@ -1182,6 +1170,8 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         sources,
         actions: Vec::new(),
         picture: None,
+        raw: String::new(),
+        rocky,
     })
 }
 
@@ -1232,6 +1222,7 @@ mod tests {
             let line = format!("{:?}: {} {}\n", n.tone, n.lead, n.text);
             s.push_str(&line.replace(":  ", ": "));
         }
+        s.push_str(&format!("raw: {}\nrocky: {}\n", c.raw, c.rocky));
         s
     }
 
@@ -1299,12 +1290,13 @@ mod tests {
         assert_eq!(c.badge, None);
         let text = all_text(&c);
         for want in [
-            "−3.23 Coefficient Each extra 1,000 lb goes with 3.23 fewer miles per gallon on average, holding hp and drat fixed.",
-            "−0.52 Standardized (β) One SD more weight goes with 0.52 SD fewer mpg. Weight matters most in this model (hp β −0.37).",
-            "0.80 SE How far the estimate would move from sample to sample. 95% interval: −4.86 to −1.60.",
-            "The estimate is 4.05 standard errors below zero, far more than chance alone tends to give.",
-            "p-value: 0.00036  If weight had no link with mpg, an estimate this far from zero would turn up about once in 2,745 samples.",
-            "Warn: These 32 rows show an association, not proof that weight causes lower mpg.",
+            "More weight, fewer miles per gallon.",
+            "−3.23 Per 1,000 lb About 3.23 fewer miles per gallon. Range: −4.86 to −1.60.",
+            "p-value: 0.00036 Significant Chance alone would give a result this strong about 1 time in 2,745.",
+            "Plain: Hp and drat held the same. A link, not proof of cause.",
+            "Plain: Report: b = −3.23, 95% CI [−4.86, −1.60], t(28) = −4.05, p < .001",
+            "raw: β −0.52 · SE 0.80 · t −4.05: the raw numbers behind it.",
+            "rocky: Every extra hour Rocky spends collecting debts for the loan shark means about 3.23 fewer punches",
         ] {
             assert!(text.contains(want), "{want}\n---\n{text}");
         }
@@ -1318,12 +1310,10 @@ mod tests {
         assert_eq!(c.title, "drat");
         let text = all_text(&c);
         for want in [
-            "Not read as a size: the data fit no link between drat and mpg once weight and hp are held fixed (p-value: 0.19876).",
-            "Small too: weight (β −0.52) and hp (β −0.37) matter far more in this model.",
-            "Large next to the estimate: the 95% interval, −0.90 to 4.13, includes zero.",
-            "Only 1.32 standard errors from zero; chance alone often gives that much.",
-            "That is not proof of no link: 32 rows may be too few to see a small one.",
-            "Plain: How it is usually reported: as a null finding, without reading its size: b = 1.62, 95% CI [−0.90, 4.13], t(28) = 1.32, p = .199.",
+            "No clear link between drat and miles per gallon.",
+            "Not significant The data can't rule out no link. 32 rows may be too few to see a small one.",
+            "Plain: Report: b = 1.62, 95% CI [−0.90, 4.13], t(28) = 1.32, p = .199",
+            "rocky: Feeding his turtles, Cuff and Link, shows no clear link",
         ] {
             assert!(text.contains(want), "{want}\n---\n{text}");
         }
@@ -1342,11 +1332,11 @@ mod tests {
         assert_eq!(c.badge.as_deref(), Some("Usually not read on its own"));
         let text = all_text(&c);
         for want in [
-            "The predicted mpg when weight, hp and drat are all 0.",
-            "95% interval: 16.78 to 42.01.",
-            "Far from zero, but it tests whether mpg is 0",
-            "p-value: 0.00005",
-            "Warn: To make it meaningful, centre weight, hp and drat: the intercept becomes the mpg of an average row, 20.09.",
+            "The starting point of the line.",
+            "The predicted miles per gallon when weight, hp and drat are all 0.",
+            "Plain: To make it useful, center weight, hp and drat on their averages. Then this number is the miles per gallon of a typical case, 20.09.",
+            "raw: SE 6.16 · t 4.77 · p-value: 0.00005",
+            "rocky: Rocky with no training at all is the starting point",
         ] {
             assert!(text.contains(want), "{want}\n---\n{text}");
         }
@@ -1409,7 +1399,7 @@ mod tests {
             "47.88 F Together, weight, hp and drat explain far more of mpg than chance alone would.",
             "3 and 28 Degrees of freedom 3 predictors tested, and 28 left over: 32 rows minus the 4 numbers estimated.",
             "p-value: < .00001  If none of the three mattered, a fit this good would turn up fewer than once in 100,000 samples.",
-            "Good: How it is usually reported: F(3, 28) = 47.88, p < .001, R² = .84.",
+            "Good: Report: F(3, 28) = 47.88, p < .001, R² = .84.",
         ] {
             assert!(ft.contains(want), "{want}\n---\n{ft}");
         }

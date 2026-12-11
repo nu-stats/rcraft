@@ -8,9 +8,9 @@
 //! [`ModelKind::Logistic`]: rcraft_rproto::model::ModelKind::Logistic
 
 use crate::explain::{
-    apa_p, capital, count_words, far, how_often, in_model, num, others, p_label, predictors,
-    response_words, rows, stars_card, term_words, unit, whole, Card, Elsewhere, LmFacts,
-    ManualLink, Measure, Note, Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA, GELMAN_HILL,
+    apa_p, capital, count_words, how_often, in_model, num, p_label, predictors, response_words,
+    rows, stars_card, term_words, unit, whole, Card, Elsewhere, LmFacts, ManualLink, Measure, Note,
+    Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA, GELMAN_HILL,
 };
 
 /// The manual page the logistic cards' Read more opens.
@@ -89,11 +89,6 @@ fn yes(f: &LmFacts) -> String {
     }
 }
 
-/// "the odds that am is 1".
-fn odds(f: &LmFacts) -> String {
-    format!("the odds that {}", yes(f))
-}
-
 /// The logistic curve: a log odds as a probability.
 fn probability(log_odds: f64) -> f64 {
     1.0 / (1.0 + (-log_odds).exp())
@@ -125,151 +120,152 @@ pub fn apa_line(t: &TermFacts, places: usize) -> String {
     format!("{or}z = {}, {}", num(t.t, places), apa_p(t.p))
 }
 
+/// "manual", or "a yes for am": the outcome in a few words.
+fn yes_word(f: &LmFacts) -> String {
+    let y = response_words(f);
+    if f.yes.is_empty() {
+        format!("a yes for {y}")
+    } else if f.yes.parse::<f64>().is_ok() {
+        format!("{y} = {}", f.yes)
+    } else {
+        f.yes.clone()
+    }
+}
+
+/// "more likely manual" for a named outcome, "a higher chance of am = 1"
+/// for a coded one, where "likely 1" would not read.
+fn likely(f: &LmFacts, down: bool) -> String {
+    let what = yes_word(f);
+    let named = !f.yes.is_empty() && f.yes.parse::<f64>().is_err();
+    match (named, down) {
+        (true, true) => format!("less likely {what}"),
+        (true, false) => format!("more likely {what}"),
+        (false, true) => format!("a lower chance of {what}"),
+        (false, false) => format!("a higher chance of {what}"),
+    }
+}
+
+/// "4% higher odds" or "6.10 times the odds", from an odds ratio.
+fn odds_words(r: f64, places: usize) -> String {
+    if (0.1..=10.0).contains(&r) {
+        let change = ((r - 1.0) * 100.0).abs();
+        format!(
+            "{}% {} odds",
+            num(change, if change < 1.0 { 1 } else { 0 }),
+            if r < 1.0 { "lower" } else { "higher" }
+        )
+    } else {
+        format!("{} times the odds", num(r, places))
+    }
+}
+
 fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let x = term_words(t);
     let null = t.is_null();
     let n = rows(f);
     let down = t.estimate < 0.0;
     let numeric = t.sd.is_some() || unit(&t.label).is_some();
-    let per = match (numeric, unit(&t.label)) {
-        (true, Some(u)) => format!("each extra {u}"),
-        (true, None) => format!("each one-unit rise in {x}"),
-        // a factor's level or an interaction: no one-unit reading of its own
-        (false, _) => format!(
-            "a one-unit change in {} (for a factor's level: being in it rather than the first level)",
-            t.name
-        ),
+    let what = yes_word(f);
+    let lead = if null {
+        format!("No clear link between {x} and the chance of {what}.")
+    } else if numeric {
+        format!("More {x}, {}.", likely(f, down))
+    } else {
+        format!("{}: {} than the first group.", t.name, likely(f, down))
     };
-    let held = others(f, t).map_or_else(String::new, |(o, _)| format!(", holding {o} fixed"));
-    let mut readings = vec![Reading {
-        value: num(t.estimate, places),
-        caption: "Log odds".into(),
-        text: if null {
-            format!(
-                "Not read as a size: its 95% interval includes 0, so these rows do not show a link between {x} and {}{held} ({}).",
-                odds(f),
-                p_label(t.p)
-            )
-        } else {
-            format!(
-                "In a logistic model a coefficient is a change in the log odds. Here {per} goes with a {} of {} in the log odds that {}{held}. Log odds are hard to picture; the odds ratio reads more easily.",
-                if down { "drop" } else { "rise" },
-                num(t.estimate.abs(), places),
-                yes(f)
-            )
-        },
-    }];
+    let step = match (numeric, unit(&t.label)) {
+        (true, Some(u)) => format!("Each extra {u}"),
+        (true, None) => format!("Each extra 1 unit of {x}"),
+        (false, _) => "This group, against the first,".to_string(),
+    };
+    let mut readings = Vec::new();
+    let mut odds_line = String::new();
     if let Some((r, lo, hi)) = t.odds_ratio() {
         let (lo, hi) = (num(lo, places), num(hi, places));
-        let text = if null {
-            format!(
-                "An odds ratio of 1 means no change in the odds. Its 95% interval, {lo} to {hi}, includes 1."
-            )
-        } else {
-            let change = (r - 1.0) * 100.0;
-            let size = if (0.1..=10.0).contains(&r) {
-                format!(
-                    ", that is {:.0}% {} odds",
-                    change.abs(),
-                    if down { "lower" } else { "higher" }
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                "The coefficient raised to e: {per} multiplies {} by {}{size}{held}. 95% interval: {lo} to {hi}.",
-                odds(f),
-                num(r, places)
-            )
-        };
+        odds_line = odds_words(r, places);
         readings.push(Reading {
             value: num(r, places),
             caption: "Odds ratio".into(),
-            text,
+            text: if null {
+                format!("1 would mean no change. Range: {lo} to {hi}, which includes 1.")
+            } else {
+                format!("{step} gives {odds_line} of {what}. Range: {lo} to {hi}.")
+            },
         });
     }
     if !null && numeric {
         let points = t.estimate.abs() / 4.0 * 100.0;
         if points.is_finite() && points < 100.0 {
             readings.push(Reading {
-                value: format!("{} pts", num(points, places)),
-                caption: "At most, per unit".into(),
+                value: format!(
+                    "{}{} pts",
+                    if down { "−" } else { "+" },
+                    num(points, places.min(1))
+                ),
+                caption: "Chance".into(),
                 text: format!(
-                    "The divide-by-4 rule: one unit more of {x} moves the probability that {} by at most about {} percentage points. The whole step comes only where the probability is near 50%; near 0% or 100% the step is smaller.",
-                    yes(f),
-                    num(points, places)
+                    "{step} {} the chance of {what} by up to about {} percentage {}.",
+                    if down { "lowers" } else { "raises" },
+                    num(points, if points < 10.0 { 1 } else { 0 }),
+                    if (points - 1.0).abs() < 0.05 {
+                        "point"
+                    } else {
+                        "points"
+                    }
                 ),
             });
         }
     }
     readings.push(Reading {
-        value: num(t.se, places),
-        caption: "SE".into(),
-        text: format!(
-            "How far the log-odds estimate would move from sample to sample. 95% interval (Wald: the estimate ± 1.96 SE, the one z and p agree with): {} to {} in log odds. R's confint() gives profile-likelihood intervals, which can differ a little.",
-            num(t.low, places),
-            num(t.high, places)
-        ),
-    });
-    let away = num(t.t.abs(), places);
-    readings.push(Reading {
-        value: num(t.t, places),
-        caption: "z value".into(),
-        text: if far(f, t) {
-            format!(
-                "The estimate is {away} standard errors {} zero; past 1.96, chance alone seldom gives that much.",
-                if t.t < 0.0 { "below" } else { "above" }
-            )
-        } else {
-            format!("Only {away} standard errors from zero; chance alone often gives that much.")
-        },
-    });
-    readings.push(Reading {
         value: p_label(t.p),
-        caption: String::new(),
+        caption: if null {
+            "Not significant".into()
+        } else {
+            "Significant".into()
+        },
         text: if null {
             format!(
-                "Above 0.05, so the null (no link) is not rejected. That is not proof of no link: {n} rows may be too few to see a small one."
+                "The data can't rule out no link. {} rows may be too few to see a small one.",
+                capital(&n)
             )
         } else {
             format!(
-                "If {x} had no link with {}, an estimate this far from zero would turn up {}.",
-                f.response,
-                how_often(t.p)
+                "Chance alone would give a result this strong {}.",
+                crate::rocky::one_in(t.p)
             )
         },
     });
+    let raw = format!(
+        "Log odds {} · SE {} · z {}: the raw numbers behind it.",
+        num(t.estimate, places),
+        num(t.se, places),
+        num(t.t, places)
+    );
     let mut notes = Vec::new();
-    if null {
+    if !null {
+        notes.push(crate::explain::held_note(f, t));
         notes.push(Note {
             tone: Tone::Plain,
-            lead: "How it is usually reported:".into(),
-            text: format!(
-                "as a null finding, without reading its size: {}.",
-                apa_line(t, places)
-            ),
-        });
-    } else {
-        notes.push(Note {
-            tone: Tone::Warn,
-            lead: String::new(),
-            text: format!(
-                "These {n} rows show an association, not proof that {x} changes {}.",
-                odds(f)
-            ),
-        });
-        notes.push(Note {
-            tone: Tone::Plain,
-            lead: "Odds, not probabilities:".into(),
-            text: "an odds ratio of 2 doubles the odds, which does not double the probability; how far the probability moves depends on where it starts.".into(),
+            lead: "Odds aren't chances:".into(),
+            text: "doubling the odds doesn't double the chance.".into(),
         });
         notes.extend(unit_note(t));
-        notes.push(Note {
-            tone: Tone::Plain,
-            lead: "How it is usually reported:".into(),
-            text: format!("{}.", apa_line(t, places)),
-        });
     }
+    notes.push(Note {
+        tone: Tone::Plain,
+        lead: "Report:".into(),
+        text: apa_line(t, places),
+    });
+    let rocky = if null || odds_line.is_empty() {
+        crate::rocky::no_link()
+    } else {
+        let scene = if down {
+            crate::rocky::odds_down(&odds_line)
+        } else {
+            crate::rocky::odds_up(&odds_line)
+        };
+        format!("{scene} {}", crate::rocky::luck(t.p))
+    };
     let (title, context) = if t.label.is_empty() {
         (t.name.clone(), in_model(f))
     } else {
@@ -279,7 +275,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         title,
         context,
         badge: None,
-        lead: String::new(),
+        lead,
         readings,
         table: None,
         notes,
@@ -296,67 +292,21 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         },
         actions: Vec::new(),
         picture: None,
+        raw,
+        rocky,
     }
 }
 
 fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let k = f.slopes().count();
     let all = predictors(f);
+    let what = yes_word(f);
     let at_zero = match k {
         0 => String::new(),
         1 => format!(" when {all} is 0"),
         _ => format!(" when {all} are all 0"),
     };
-    let estimate = if k == 0 {
-        format!(
-            "With no predictors it is the log odds that {} over all the rows.",
-            yes(f)
-        )
-    } else {
-        format!(
-            "The log odds that {}{at_zero}. When no row is near that, this number only places the curve.",
-            yes(f)
-        )
-    };
-    let mut readings = vec![Reading {
-        value: num(t.estimate, places),
-        caption: "Log odds".into(),
-        text: estimate,
-    }];
-    let odds_at = t.estimate.exp();
-    if odds_at.is_finite() {
-        readings.push(Reading {
-            value: num(odds_at, places),
-            caption: "Odds".into(),
-            text: format!(
-                "Raised to e it is odds, not a ratio: as a probability, {}{at_zero}.",
-                percent(probability(t.estimate))
-            ),
-        });
-    }
-    readings.push(Reading {
-        value: num(t.se, places),
-        caption: "SE".into(),
-        text: format!(
-            "How far it would move from sample to sample. 95% interval (Wald): {} to {} in log odds.",
-            num(t.low, places),
-            num(t.high, places)
-        ),
-    });
-    readings.push(Reading {
-        value: num(t.t, places),
-        caption: "z value".into(),
-        text: if k == 0 {
-            "It tests whether the probability is 50% (log odds 0).".into()
-        } else {
-            "It tests whether the probability is 50% (log odds 0) when every predictor is 0, a question seldom worth asking.".into()
-        },
-    });
-    readings.push(Reading {
-        value: p_label(t.p),
-        caption: String::new(),
-        text: "The exact probability R computed. Not a finding to report.".into(),
-    });
+    let chance = percent(probability(t.estimate));
     let mut notes = Vec::new();
     if k > 0 {
         let at_means: Option<f64> = f
@@ -365,13 +315,12 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             .sum::<Option<f64>>()
             .map(|s| s + t.estimate);
         notes.push(Note {
-            tone: Tone::Warn,
-            lead: "To make it meaningful,".into(),
+            tone: Tone::Plain,
+            lead: "To make it useful,".into(),
             text: format!(
-                "center {all}: the intercept becomes the log odds for a row at their means{}.",
+                "center {all} on their averages. Then it gives the chance of {what} for a typical case{}.",
                 at_means.map_or_else(String::new, |v| format!(
-                    ", {} (a probability of {})",
-                    num(v, places),
+                    ", {}",
                     percent(probability(v))
                 ))
             ),
@@ -381,8 +330,20 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         title: "(Intercept)".into(),
         context: in_model(f),
         badge: Some("Usually not read on its own".into()),
-        lead: String::new(),
-        readings,
+        lead: if k == 0 {
+            format!("The overall chance of {what}: {chance}.")
+        } else {
+            "The starting point of the curve.".into()
+        },
+        readings: vec![Reading {
+            value: chance,
+            caption: "Chance".into(),
+            text: if k == 0 {
+                format!("The chance of {what} across all the cases.")
+            } else {
+                format!("The chance of {what}{at_zero}. If no case is near that, it only places the curve. Not a finding to report.")
+            },
+        }],
         table: None,
         notes,
         read_more: manual("The intercept"),
@@ -390,6 +351,14 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         sources: vec![HOSMER, GELMAN_HILL],
         actions: Vec::new(),
         picture: None,
+        raw: format!(
+            "Log odds {} · SE {} · z {} · {}: the raw numbers behind it.",
+            num(t.estimate, places),
+            num(t.se, places),
+            num(t.t, places),
+            p_label(t.p)
+        ),
+        rocky: crate::rocky::start(),
     }
 }
 
@@ -474,12 +443,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 value: shown,
                 caption: "McFadden R²".into(),
                 text: format!(
-                    "{} Adding {all} cuts the misfit by {}, compared with a model with no predictors.",
-                    if value >= 0.2 {
-                        "An excellent fit."
-                    } else {
-                        "A modest fit."
-                    },
+                    "Adding {all} cuts the misfit by {}, compared with a model with no predictors.",
                     percent(value)
                 ),
             }],
@@ -540,7 +504,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                     .map_or_else(String::new, |used| format!(", N = {}", whole(used)));
                 notes.push(Note {
                     tone: Tone::Good,
-                    lead: "How it is usually reported:".into(),
+                    lead: "Report:".into(),
                     text: format!(
                         "χ²({}{size}) = {}, {}.",
                         whole(df),
@@ -623,11 +587,46 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         }
         Measure::R2 | Measure::AdjR2 | Measure::Sigma | Measure::F => return None,
     };
+    // the answer first, and the same numbers in a scene from Rocky
+    let beats = f.lr_p.is_some_and(|p| p < 0.05);
+    let (lead, rocky) = match m {
+        Measure::Deviance => (
+            "How far the predictions miss. Smaller is closer.".to_string(),
+            crate::rocky::misfit(),
+        ),
+        Measure::Aic => (
+            "For choosing between models: lower is better.".to_string(),
+            crate::rocky::simplest(),
+        ),
+        Measure::PseudoR2 => (
+            if value >= 0.2 {
+                "An excellent fit.".to_string()
+            } else {
+                "A modest fit.".to_string()
+            },
+            crate::rocky::guesswork(&percent(value), value >= 0.2),
+        ),
+        Measure::Lr => (
+            if beats {
+                "The model predicts far better than a blind guess.".to_string()
+            } else {
+                "The model predicts no better than a blind guess.".to_string()
+            },
+            crate::rocky::whole_plan(beats),
+        ),
+        _ => (
+            f.n.map_or_else(
+                || "The cases the model used.".to_string(),
+                |n| format!("{} cases used.", whole(n)),
+            ),
+            crate::rocky::sessions(&rows(f)),
+        ),
+    };
     Some(Card {
         title: title.to_string(),
         context: format!("{about} · {}", in_model(f)),
         badge: None,
-        lead: String::new(),
+        lead,
         readings,
         table: None,
         notes,
@@ -636,6 +635,8 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         sources,
         actions: Vec::new(),
         picture: None,
+        raw: String::new(),
+        rocky,
     })
 }
 
@@ -712,6 +713,8 @@ mod tests {
         for n in &c.notes {
             out.push(format!("{} {}", n.lead, n.text));
         }
+        out.push(format!("raw: {}", c.raw));
+        out.push(format!("rocky: {}", c.rocky));
         out.join("\n")
     }
 
@@ -745,26 +748,43 @@ mod tests {
         let t = text(&c);
         assert_eq!(c.title, "Weight (1,000 lb)");
         assert_eq!(c.context, "wt · in am ~ wt + hp");
-        assert!(t.contains("In a logistic model a coefficient is a change in the log odds. Here each extra 1,000 lb goes with a drop of 8.08 in the log odds that am is 1, holding hp fixed."), "{t}");
+        assert!(t.contains("More weight, a lower chance of am = 1."), "{t}");
         // exp(-8.083) = 0.000308: two significant digits
-        assert!(t.contains("0.00031 | Odds ratio | The coefficient raised to e: each extra 1,000 lb multiplies the odds that am is 1 by 0.00031, holding hp fixed. 95% interval: 0.00000075 to 0.13."), "{t}");
-        assert!(t.contains("202.1 pts") || !t.contains("pts"), "{t}");
+        assert!(t.contains("0.00031 | Odds ratio | Each extra 1,000 lb gives 0.00031 times the odds of am = 1. Range: 0.00000075 to 0.13."), "{t}");
+        assert!(t.contains("p-value: 0.00843 | Significant | Chance alone would give a result this strong about 1 time in 119."), "{t}");
         assert!(
-            t.contains("z value | The estimate is 2.63 standard errors below zero"),
+            t.contains("Hp held the same. A link, not proof of cause."),
             "{t}"
         );
-        assert!(t.contains("p-value: 0.00843"), "{t}");
+        assert!(t.contains("Odds aren't chances"), "{t}");
         assert!(
             t.contains("OR = 0.00031, 95% CI [0.00000075, 0.13], z = −2.63, p = .008"),
             "{t}"
         );
+        assert!(t.contains("raw: Log odds −8.08 · SE 3.07 · z −2.63"), "{t}");
+        assert!(
+            t.contains(
+                "rocky: Each extra night out with Paulie gives Rocky 0.00031 times the odds"
+            ),
+            "{t}"
+        );
         assert_eq!(c.read_more.slug, MANUAL_PAGE);
         assert_eq!(c.elsewhere.url, UCLA_ODDS_RATIOS);
-        // hp: a small step per unit, the divide-by-4 rule
+        // hp: a small step per unit reads as a percent
         let t = text(&card_of(&f, Topic::Term("hp".into())));
-        assert!(t.contains("0.91 pts | At most, per unit | The divide-by-4 rule: one unit more of hp moves the probability that am is 1 by at most about 0.91 percentage points."), "{t}");
-        assert!(t.contains("1.04 | Odds ratio"), "{t}");
-        assert!(t.contains("that is 4% higher odds"), "{t}");
+        assert!(t.contains("More hp, a higher chance of am = 1."), "{t}");
+        assert!(
+            t.contains(
+                "1.04 | Odds ratio | Each extra 1 unit of hp gives 4% higher odds of am = 1."
+            ),
+            "{t}"
+        );
+        assert!(
+            t.contains(
+                "rocky: Each extra morning run up the art museum steps gives Rocky 4% higher odds"
+            ),
+            "{t}"
+        );
     }
 
     #[test]
@@ -789,16 +809,16 @@ mod tests {
     fn the_intercept_the_stars_and_a_null_term() {
         let f = cars();
         let t = text(&card_of(&f, Topic::Term("(Intercept)".into())));
+        assert!(t.contains("The starting point of the curve."), "{t}");
         assert!(
-            t.contains("The log odds that am is 1 when weight and hp are all 0."),
+            t.contains("The chance of am = 1 when weight and hp are all 0."),
             "{t}"
         );
         assert!(
-            t.contains(
-                "center weight and hp: the intercept becomes the log odds for a row at their means"
-            ),
+            t.contains("center weight and hp on their averages. Then it gives the chance of am = 1 for a typical case, 14%."),
             "{t}"
         );
+        assert!(t.contains("rocky: Rocky with no training at all"), "{t}");
         let c = card_of(&f, Topic::Stars("hp".into()));
         assert_eq!(c.title, "*");
         assert_eq!(c.read_more.slug, MANUAL_PAGE);
@@ -811,10 +831,11 @@ mod tests {
         }
         let t = text(&card_of(&g, Topic::Term("hp".into())));
         assert!(
-            t.contains("Not read as a size: its 95% interval includes 0"),
+            t.contains("No clear link between hp and the chance of am = 1."),
             "{t}"
         );
-        assert!(t.contains("An odds ratio of 1 means no change in the odds. Its 95% interval, 0.99 to 1.07, includes 1."), "{t}");
+        assert!(t.contains("Not significant"), "{t}");
+        assert!(t.contains("rocky: Feeding his turtles"), "{t}");
         assert!(!t.contains("pts"), "{t}");
     }
 
@@ -829,14 +850,16 @@ mod tests {
         assert!(t.contains("χ²(2, N = 32) = 33.17, p < .001."), "{t}");
         assert!(t.contains("p-value: < .00001"), "{t}");
         let t = text(&card_of(&f, Topic::Measure(Measure::PseudoR2)));
+        assert!(t.contains("An excellent fit."), "{t}");
         assert!(
-            t.contains("An excellent fit. Adding weight and hp cuts the misfit by 77%, compared with a model with no predictors."),
+            t.contains("Adding weight and hp cuts the misfit by 77%, compared with a model with no predictors."),
             "{t}"
         );
         assert!(
             t.contains("Not the R² from OLS. It is not the % of variance explained"),
             "{t}"
         );
+        assert!(t.contains("rocky: Nobody saw Rocky coming"), "{t}");
         assert!(!t.contains("Nagelkerke"), "{t}");
         let t = text(&card_of(&f, Topic::Measure(Measure::Aic)));
         assert!(

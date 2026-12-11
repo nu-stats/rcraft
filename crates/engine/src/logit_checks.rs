@@ -464,6 +464,8 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         sources,
         actions: if look { remedies(f, kind) } else { Vec::new() },
         picture,
+        raw: String::new(),
+        rocky: String::new(),
     })
 }
 

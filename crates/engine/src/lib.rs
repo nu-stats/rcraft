@@ -16,6 +16,7 @@ pub mod manual_pdf;
 pub mod manual_ref;
 pub mod package_index;
 pub mod results;
+pub mod rocky;
 pub mod sources;
 pub mod transcript;
 pub mod visuals;
