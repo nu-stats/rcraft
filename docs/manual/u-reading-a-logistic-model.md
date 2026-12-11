@@ -68,6 +68,8 @@ How many rows the model was fitted to, and how many were left out for a missing 
 
 Under the tiles, a **Model checks** line sums up the checks of a logistic model: how many are worth a look and how many are fine. Click it for a chip per check and the assumptions table. Each check reads a number against a usual cut, worked out by fixed rules in base R; it is a tool for you to read, and whether a flagged number matters for your question is yours to judge. The checks come when RCraft can see the fitted model (the object named in `summary(fit)`, or a `glm()` call of plain arguments) and its outcome is rows of 0 and 1 without weights.
 
+Each check's card opens with the answer in one bold line, such as "2 cases pull the fit hard: Toyota Corona and Mazda RX4 Wag.", adds a **Try** line when the check is worth a look, puts the test's own numbers in one gray line, and ends with a **Let's ask Rocky** box.
+
 ![A logistic model's checks: a chip per check, and the assumptions table](images/logit-checks.png)
 
 - **Separation** (fitted 0 or 1): rows whose fitted probability is 0 or 1 to R's precision, or a fit that did not converge. It happens when a predictor, or a mix of them, splits the yes and no rows perfectly; the coefficients involved then drift toward infinity, as R's warning "fitted probabilities numerically 0 or 1 occurred" says. The card names the rows and shows each row at its fitted log odds with the logistic curve.
