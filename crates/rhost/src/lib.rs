@@ -2,20 +2,20 @@
 //!
 //! P1.1 lives here: [`find`] looks for installed copies of R.
 
+mod download;
 pub mod find;
 pub mod folder;
 pub mod library;
 pub mod pinokio;
 pub mod portable;
+mod process;
 pub mod procinfo;
 pub mod recent;
 pub mod session;
-#[cfg(target_arch = "wasm32")]
-mod webr;
 
 pub use session::{
-    Event, InterruptOutcome, Limit, RError, RunOutput, RunStatus, Session, SessionConfig,
-    SessionError, Stream,
+    items_of_line, Event, InterruptOutcome, Limit, Link, RError, Raw, RunOutput, RunStatus,
+    Session, SessionConfig, SessionError, Stream,
 };
 
 pub use find::{find_installs, Env, Platform, RInstall, RVersion, MIN_VERSION};

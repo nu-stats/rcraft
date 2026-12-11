@@ -200,7 +200,7 @@ impl PortableOffer {
         let pin = offer.pin.clone();
         // a thread that cannot start (a browser has none) drops `tx`; the job
         // then ends as failed when it is polled, instead of a crash
-        let _ = std::thread::Builder::new().spawn(move || {
+        let _ = rcraft_core::platform::spawn("rcraft-portable-r", move || {
             let env = Env::from_process();
             let result = (|| {
                 let dir = rcraft_rhost::library::app_data_dir(&env)

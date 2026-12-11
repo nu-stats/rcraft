@@ -12,6 +12,9 @@ authors.workspace = true
 layer = 0
 
 [dependencies]
+# P8.5.2: a clock that also works in a browser (std's own on desktop); see
+# src/platform.rs.
+web-time = "1.1"
 
 [lints]
 workspace = true

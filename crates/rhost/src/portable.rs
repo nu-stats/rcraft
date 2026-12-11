@@ -1,4 +1,3 @@
-#![cfg_attr(target_arch = "wasm32", allow(unused_imports))]
 //! P1.2: a portable R, downloaded on first run when no R is found.
 //!
 //! The R version and, for each system, the file to fetch with its SHA-256
@@ -27,10 +26,12 @@
 //! the session pass to `Rscript` as `RHOME`.
 
 use std::fmt;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use rcraft_core::platform::{self, Cpu, CPU};
 
 use sha2::{Digest, Sha256};
 
@@ -48,7 +49,7 @@ pub const MARKER: &str = "rcraft-portable.txt";
 const PORTABLE_FOLDER: &str = "R";
 
 /// Bytes read per step between progress reports.
-const CHUNK: usize = 256 * 1024;
+pub(crate) const CHUNK: usize = 256 * 1024;
 
 /// No pinned R is larger than this; a pin claiming more is not believed.
 const MAX_PIN_BYTES: u64 = 1 << 30;
@@ -298,13 +299,13 @@ pub fn linux_distro(os_release: &str) -> Option<String> {
 /// The build this machine needs.
 pub fn this_target() -> Result<Target, PortableError> {
     match Platform::current() {
-        Platform::Windows if cfg!(target_arch = "x86_64") || cfg!(target_arch = "aarch64") => {
+        Platform::Windows if CPU != Cpu::Other => {
             // CRAN's installer is x86_64; Windows on Arm runs it emulated.
             Ok(Target::Windows)
         }
-        Platform::MacOs if cfg!(target_arch = "aarch64") => Ok(Target::MacArm64),
-        Platform::MacOs if cfg!(target_arch = "x86_64") => Ok(Target::MacX86_64),
-        Platform::Linux if cfg!(target_arch = "x86_64") => {
+        Platform::MacOs if CPU == Cpu::Aarch64 => Ok(Target::MacArm64),
+        Platform::MacOs if CPU == Cpu::X86_64 => Ok(Target::MacX86_64),
+        Platform::Linux if CPU == Cpu::X86_64 => {
             let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
             match linux_distro(&text) {
                 Some(d) => Ok(Target::Linux(d)),
@@ -429,7 +430,7 @@ fn download_with(
         .map_err(|e| PortableError::Io(format!("{}: {e}", dir.display())))?;
     let file = dir.join(pin.file_name());
     let part = dir.join(format!("{}.part", pin.file_name()));
-    let result = fetch_to(pin, &part, https_only, progress);
+    let result = crate::download::fetch_to(pin, &part, https_only, progress);
     if let Err(e) = result {
         let _ = std::fs::remove_file(&part);
         return Err(e);
@@ -441,95 +442,6 @@ fn download_with(
     }
     verify(&file, &pin.sha256)?;
     Ok(file)
-}
-
-/// A browser does not download R: webR brings its own (P8.5.1).
-#[cfg(target_arch = "wasm32")]
-fn fetch_to(
-    pin: &Pin,
-    _part: &Path,
-    _https_only: bool,
-    _progress: &mut dyn FnMut(u64, u64) -> Control,
-) -> Result<(), PortableError> {
-    Err(PortableError::Fetch(format!(
-        "{}: R is not downloaded in a browser",
-        pin.url
-    )))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn fetch_to(
-    pin: &Pin,
-    part: &Path,
-    https_only: bool,
-    progress: &mut dyn FnMut(u64, u64) -> Control,
-) -> Result<(), PortableError> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(https_only)
-        .max_redirects(5)
-        .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_global(Some(Duration::from_secs(60 * 60)))
-        .user_agent(format!(
-            "RCraft/{} (portable R; +https://github.com/nu-stats/rcraft)",
-            rcraft_core::version()
-        ))
-        .build()
-        .into();
-    let mut response = agent.get(&pin.url).call().map_err(|e| match e {
-        ureq::Error::StatusCode(code) => {
-            PortableError::Fetch(format!("{}: the server answered {code}", pin.url))
-        }
-        other => PortableError::Fetch(format!("{}: {other}", pin.url)),
-    })?;
-    if let Some(total) = response.body().content_length() {
-        if total != pin.bytes {
-            return Err(PortableError::Size(format!(
-                "{} is {total} bytes, the pin says {}",
-                pin.url, pin.bytes
-            )));
-        }
-    }
-    if progress(0, pin.bytes) == Control::Cancel {
-        return Err(PortableError::Cancelled);
-    }
-    let mut reader = response
-        .body_mut()
-        .with_config()
-        .limit(pin.bytes.saturating_add(1))
-        .reader();
-    let mut out = std::fs::File::create(part)
-        .map_err(|e| PortableError::Io(format!("{}: {e}", part.display())))?;
-    let mut buf = vec![0u8; CHUNK];
-    let mut done: u64 = 0;
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| {
-            PortableError::Fetch(format!("{}: the download broke off ({e})", pin.url))
-        })?;
-        if n == 0 {
-            break;
-        }
-        done = done.saturating_add(n as u64);
-        if done > pin.bytes {
-            return Err(PortableError::Size(format!(
-                "{} is larger than the pinned {} bytes",
-                pin.url, pin.bytes
-            )));
-        }
-        out.write_all(buf.get(..n).unwrap_or(&[]))
-            .map_err(|e| PortableError::Io(format!("{}: {e}", part.display())))?;
-        if progress(done, pin.bytes) == Control::Cancel {
-            return Err(PortableError::Cancelled);
-        }
-    }
-    out.flush()
-        .map_err(|e| PortableError::Io(format!("{}: {e}", part.display())))?;
-    if done != pin.bytes {
-        return Err(PortableError::Size(format!(
-            "{}: the download stopped at {done} of {} bytes",
-            pin.url, pin.bytes
-        )));
-    }
-    Ok(())
 }
 
 /// The folder a pinned version goes into: `<app data>/R/<version>`.
@@ -584,18 +496,10 @@ fn run(mut command: Command, what: &str) -> Result<(), PortableError> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| PortableError::Install(format!("{what} did not start: {e}")))?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() >= INSTALL_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(PortableError::Install(format!("{what} took too long")));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
-            Err(e) => return Err(PortableError::Install(format!("{what}: {e}"))),
-        }
+    match crate::process::wait_child(&mut child, INSTALL_TIMEOUT, Duration::from_millis(200)) {
+        Ok(true) => {}
+        Ok(false) => return Err(PortableError::Install(format!("{what} took too long"))),
+        Err(e) => return Err(PortableError::Install(format!("{what}: {e}"))),
     }
     let output = child
         .wait_with_output()
@@ -662,7 +566,7 @@ fn work_dir(dest: &Path, what: &str) -> Result<PathBuf, PortableError> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let work = dest.with_file_name(format!(".{name}-{what}-{}", std::process::id()));
+    let work = dest.with_file_name(format!(".{name}-{what}-{}", platform::process_id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)
         .map_err(|e| PortableError::Io(format!("{}: {e}", work.display())))?;
@@ -945,6 +849,7 @@ pub fn missing_libraries_message(missing: &[String], distro: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::net::TcpListener;
 
     fn temp(name: &str) -> PathBuf {

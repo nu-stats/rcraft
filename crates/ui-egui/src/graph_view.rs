@@ -112,32 +112,18 @@ fn load(path: &Path) -> Result<egui::ColorImage, String> {
     Ok(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }
 
-/// The PNG at `path` as a picture for the clipboard.
-#[cfg(not(target_arch = "wasm32"))]
-fn clipboard_image(path: &Path) -> Result<arboard::ImageData<'static>, String> {
+/// The PNG at `path` as a picture for the clipboard: width, height and
+/// straight RGBA pixels.
+fn clipboard_pixels(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let img = rgba(path)?;
-    Ok(arboard::ImageData {
-        width: img.width() as usize,
-        height: img.height() as usize,
-        bytes: img.into_raw().into(),
-    })
+    let (width, height) = (img.width() as usize, img.height() as usize);
+    Ok((width, height, img.into_raw()))
 }
 
-/// The browser edition cannot put a picture on the clipboard yet (P8.5.1).
-#[cfg(target_arch = "wasm32")]
-fn copy_picture(_path: &Path) -> Result<(), String> {
-    Err("copying a picture does not work in the browser edition yet".into())
-}
-
-/// Puts the plot at `path` on the system clipboard as a picture.
-#[cfg(not(target_arch = "wasm32"))]
+/// Puts the plot at `path` on the clipboard as a picture.
 fn copy_picture(path: &Path) -> Result<(), String> {
-    let image = clipboard_image(path)?;
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|e| format!("could not reach the clipboard: {e}"))?;
-    clipboard
-        .set_image(image)
-        .map_err(|e| format!("could not copy the plot: {e}"))
+    let (width, height, pixels) = clipboard_pixels(path)?;
+    crate::platform::copy_picture(width, height, pixels)
 }
 
 /// How much to scale a picture of `size` to fit in `room`: both directions, never
@@ -340,7 +326,7 @@ impl GraphView {
     /// Copies the plot file where the user chooses.
     fn save(&mut self, from: &Path) {
         self.problem = None;
-        let Some(to) = crate::files::FileDialog::new()
+        let Some(to) = crate::platform::FileDialog::new()
             .set_file_name("plot.png")
             .add_filter("PNG picture", &["png"])
             .save_file()
@@ -415,16 +401,16 @@ mod tests {
         let pixels = load(&good);
         assert_eq!(pixels.as_ref().map(|p| p.size), Ok([2, 1]));
         // the clipboard gets the same pixels, straight RGBA, half-clear kept as it is
-        let clip = clipboard_image(&good);
+        let clip = clipboard_pixels(&good);
         assert!(clip.is_ok());
-        if let Ok(c) = clip {
-            assert_eq!((c.width, c.height), (2, 1));
-            assert_eq!(&c.bytes[..], &[255, 0, 0, 255, 0, 0, 255, 128]);
+        if let Ok((width, height, bytes)) = clip {
+            assert_eq!((width, height), (2, 1));
+            assert_eq!(&bytes[..], &[255, 0, 0, 255, 0, 0, 255, 128]);
         }
         let bad = dir.join("bad.png");
         assert!(std::fs::write(&bad, b"not a png").is_ok());
         assert!(load(&bad).is_err());
-        assert!(clipboard_image(&bad).is_err());
+        assert!(clipboard_pixels(&bad).is_err());
         assert!(load(&dir.join("missing.png")).is_err());
         assert!(copy_picture(&dir.join("missing.png")).is_err());
         let _ = std::fs::remove_dir_all(&dir);

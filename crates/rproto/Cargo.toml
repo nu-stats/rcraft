@@ -13,8 +13,6 @@ layer = 1
 
 [dependencies]
 rcraft-core.workspace = true
-# A clock that also works in a browser; on desktop it is std's own.
-web-time = "1.1"
 
 [lints]
 workspace = true

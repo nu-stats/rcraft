@@ -2481,6 +2481,9 @@ dependencies = [
 [[package]]
 name = "rcraft-core"
 version = "0.0.1"
+dependencies = [
+ "web-time",
+]
 
 [[package]]
 name = "rcraft-desktop"
@@ -2502,8 +2505,8 @@ dependencies = [
  "rcraft-rhost",
  "rcraft-rpkg",
  "rcraft-rproto",
+ "rcraft-rweb",
  "rcraft-statatr",
- "web-time",
 ]
 
 [[package]]
@@ -2547,14 +2550,10 @@ dependencies = [
 name = "rcraft-rhost"
 version = "0.0.1"
 dependencies = [
- "js-sys",
  "rcraft-core",
  "rcraft-rproto",
  "sha2",
  "ureq",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-time",
 ]
 
 [[package]]
@@ -2571,7 +2570,18 @@ name = "rcraft-rproto"
 version = "0.0.1"
 dependencies = [
  "rcraft-core",
- "web-time",
+]
+
+[[package]]
+name = "rcraft-rweb"
+version = "0.0.1"
+dependencies = [
+ "js-sys",
+ "rcraft-core",
+ "rcraft-rhost",
+ "rcraft-rproto",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -2597,7 +2607,6 @@ dependencies = [
  "rfd",
  "softbuffer",
  "wasm-bindgen-futures",
- "web-time",
  "winit",
 ]
 

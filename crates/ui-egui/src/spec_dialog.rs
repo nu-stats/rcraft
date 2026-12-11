@@ -396,7 +396,7 @@ fn suggested_extension(spec: &dyn Dialog, values: &Values) -> &'static str {
 /// so the dialog's own Replace box is ticked for it.
 fn browse_save(open: &mut Open, id: &str) {
     let ext = suggested_extension(&*open.spec, &open.values);
-    let mut chooser = crate::files::FileDialog::new()
+    let mut chooser = crate::platform::FileDialog::new()
         .set_title("Save as")
         .set_file_name(format!("{}.{ext}", open.ctx.dataset))
         .add_filter(format!(".{ext} file"), &[ext])

@@ -5,10 +5,10 @@
 //! the CRAN list (HTTPS only, capped, cancellable). Local files are read by R,
 //! not here.
 
+use rcraft_core::platform;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::thread;
 
 use rcraft_rpkg::archive::{archive_folder_url, archived_versions, Archived};
 use rcraft_rpkg::dcf;
@@ -306,7 +306,7 @@ impl SourceLookups {
         let l = lookup.clone();
         // a thread that cannot start (a browser has none) drops `tx`, and the
         // job then ends as failed when it is polled, instead of a crash
-        let _ = thread::Builder::new().spawn(move || {
+        let _ = platform::spawn("rcraft-package-lookup", move || {
             let _ = tx.send(work(&*fetcher, &l, &flag));
         });
         self.job = Some((rx, cancel));
@@ -354,9 +354,10 @@ impl SourceLookups {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcraft_core::platform::Instant;
     use rcraft_rpkg::{Error, Result};
+    use std::thread;
     use std::time::Duration;
-    use web_time::Instant;
 
     const PACKAGES_GZ: &[u8] = include_bytes!("../../rpkg/tests/fixtures/PACKAGES.gz");
 

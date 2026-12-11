@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The oldest R that RCraft supports.
 pub const MIN_VERSION: RVersion = RVersion {
@@ -389,18 +389,10 @@ pub fn probe(rscript: &Path) -> Result<RInstall, ProbeError> {
         .spawn()
         .map_err(|e| ProbeError::NotRunnable(e.to_string()))?;
 
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() >= PROBE_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(ProbeError::TimedOut);
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(ProbeError::NotRunnable(e.to_string())),
-        }
+    match crate::process::wait_child(&mut child, PROBE_TIMEOUT, Duration::from_millis(20)) {
+        Ok(true) => {}
+        Ok(false) => return Err(ProbeError::TimedOut),
+        Err(e) => return Err(ProbeError::NotRunnable(e.to_string())),
     }
     let output = child
         .wait_with_output()

@@ -117,9 +117,9 @@ impl fmt::Display for ProtoError {
 pub fn new_token() -> String {
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u64(
-        // web_time is std's clock on desktop; std's panics in a browser
-        web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
+        // the platform seam's clock: std's own panics in a browser
+        rcraft_core::platform::SystemTime::now()
+            .duration_since(rcraft_core::platform::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or_default(),
     );

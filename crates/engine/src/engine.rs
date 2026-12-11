@@ -7,14 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-// std's clock on desktop; std's own panics in a browser (P8.5.1)
-use web_time::Instant;
+use rcraft_core::platform::Instant;
 
 use rcraft_rdata::Table;
 use rcraft_rhost::{
     Event, InterruptOutcome, Limit, RunStatus, Session, SessionConfig, SessionError, Stream,
 };
 use rcraft_rproto::RunId;
+
+use crate::rsession::RSession;
 
 use crate::history::{CommandId, History, Outcome, Source};
 use crate::results::{Item, Results};
@@ -72,7 +73,7 @@ pub struct Polled {
 }
 
 pub struct Engine {
-    session: Session,
+    session: Box<dyn RSession>,
     history: History,
     results: Results,
     transcript: Transcript,
@@ -131,17 +132,21 @@ enum InternalKind {
 }
 
 impl Engine {
+    /// Starts R (desktop: a child process) and waits until it is ready.
     pub fn start(config: SessionConfig) -> Result<Engine, SessionError> {
-        Ok(Engine::with(Session::start(config)?))
+        Ok(Engine::with_session(Box::new(Session::start(config)?)))
     }
 
-    /// In a browser: starts R (webR) without blocking the page (P8.5.1).
-    #[cfg(target_arch = "wasm32")]
+    /// The browser edition: starts R (webR) without blocking the page
+    /// (P8.5.1). On desktop it says that webR is for browsers.
     pub async fn start_web(config: SessionConfig) -> Result<Engine, SessionError> {
-        Ok(Engine::with(Session::start_web(config).await?))
+        Ok(Engine::with_session(Box::new(
+            rcraft_rweb::start(config).await?,
+        )))
     }
 
-    fn with(session: Session) -> Engine {
+    /// An engine over any R session (the `RSession` seam, P8.5.2).
+    pub fn with_session(session: Box<dyn RSession>) -> Engine {
         Engine {
             session,
             history: History::new(),
@@ -230,7 +235,7 @@ impl Engine {
         let limit = Instant::now() + INTERNAL_WAIT;
         while self.internal.is_some() && Instant::now() < limit {
             self.drain(Duration::from_millis(50));
-            if cfg!(target_arch = "wasm32") {
+            if !self.session.can_wait() {
                 break;
             }
         }
