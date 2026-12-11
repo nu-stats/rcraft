@@ -246,15 +246,16 @@ pub fn or_text(x: f64) -> String {
     format!("{x:.places$}")
 }
 
-/// An odds ratio as a picture and its reading show it: two significant
-/// digits (12, 1.1, 0.13, 0.00037), a whole number from 10 up.
+/// An odds ratio as a picture and its reading show it: two decimals from 1
+/// to 10, so one near 1 still shows its size (1.04, not 1.0), a whole
+/// number from 10 up (12), two significant digits below 1 (0.13, 0.00037).
 pub fn or_short(x: f64) -> String {
     if !(x.is_finite() && x > 0.0) {
         "NA".into()
     } else if x >= 10.0 {
         format!("{x:.0}")
     } else if x >= 1.0 {
-        format!("{x:.1}")
+        format!("{x:.2}")
     } else {
         or_text(x)
     }

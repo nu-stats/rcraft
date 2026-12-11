@@ -29,6 +29,7 @@ A logistic model predicts the log odds that the outcome is "yes": for a 0/1 outc
 
 - **Odds ratio**: the coefficient raised to e. The odds are multiplied by it for each unit more of the predictor: 1.04 means 4% higher odds, 0.5 halves them, 1 is no change.
 - **Odds, not probabilities**: doubling the odds does not double the probability. How far the probability moves depends on where it starts.
+- **Per unit**: a coefficient is per one unit of its predictor. When the odds ratio per unit is very close to 1 (a tiny effect, such as 1.04 per horsepower), the card reminds you that a larger amount (per 10, 100 or 1,000) can make it more intuitive; when it is very far from 1 (such as 0.00031 per 1,000 lb), a smaller amount.
 - **The divide-by-4 rule**: a coefficient divided by 4 is the most one unit can move the probability, a move that happens only near 50% (Gelman and Hill, 2007). The card gives it for a numeric predictor when it is under 100 points.
 - **SE**, **z value** and **p-value**: as in a linear model, with z in place of t.
 
