@@ -356,3 +356,179 @@ fn a_logistic_models_checks_come_with_its_summary_and_their_steps_run() {
         "{b:?} vs {haldane}"
     );
 }
+
+/// A CSV file's rows, each a list of cells (R's `write.csv` quoting).
+fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .map(|line| {
+            let mut cells = Vec::new();
+            let mut cell = String::new();
+            let mut quoted = false;
+            let mut chars = line.chars().peekable();
+            while let Some(c) = chars.next() {
+                match (c, quoted) {
+                    ('"', true) if chars.peek() == Some(&'"') => {
+                        cell.push('"');
+                        chars.next();
+                    }
+                    ('"', _) => quoted = !quoted,
+                    (',', false) => cells.push(std::mem::take(&mut cell)),
+                    _ => cell.push(c),
+                }
+            }
+            cells.push(cell);
+            cells
+        })
+        .collect()
+}
+
+#[test]
+fn a_logistic_models_visualizations_are_rs_numbers_and_their_code_runs() {
+    use rcraft_engine::logit_visuals::{self as lv, Levels, Per};
+    use rcraft_engine::visuals::{self, Viz};
+    let Some(mut e) = engine() else { return };
+    run(
+        &mut e,
+        "cars <- datasets::mtcars; \
+         cars$gearbox <- factor(cars$am, levels = 0:1, labels = c('automatic', 'manual')); \
+         attr(cars$wt, 'label') <- 'Weight (1,000 lb)'; \
+         attr(cars$hp, 'label') <- 'Horsepower'; \
+         fit <- glm(gearbox ~ wt + hp, family = binomial, data = cars)",
+    );
+    let f = facts(&mut e, "summary(fit)").unwrap_or_else(|| panic!("no model numbers"));
+    assert_eq!(visuals::offered(&f), Viz::LOGIT.to_vec(), "{f:?}");
+    assert_eq!(f.yes, "manual");
+
+    // the covariance, the ranges and the quartiles are R's
+    let vc = numbers(&mut e, "vcov(fit)");
+    assert_eq!(vc.len(), 9);
+    for (i, a) in ["(Intercept)", "wt", "hp"].iter().enumerate() {
+        for (j, b) in ["(Intercept)", "wt", "hp"].iter().enumerate() {
+            let v = f.covariance(a, b).unwrap_or(f64::NAN);
+            assert!(
+                close(v, vc.get(j * 3 + i).copied().unwrap_or(0.0)),
+                "{a} {b}"
+            );
+        }
+    }
+    assert_eq!(f.range("hp"), Some((52.0, 335.0)));
+    let q = numbers(&mut e, "quantile(cars$hp, c(0.25, 0.5, 0.75))");
+    assert_eq!(f.quartiles("hp").map(|q| q.to_vec()), Some(q));
+
+    // a chance and its interval, as predict() on the log-odds scale gives them
+    let r = numbers(
+        &mut e,
+        "local({ p <- predict(fit, data.frame(wt = 3, hp = 150), type = 'link', se.fit = TRUE); \
+         z <- qnorm(0.975); plogis(c(p$fit, p$fit - z * p$se.fit, p$fit + z * p$se.fit)) })",
+    );
+    let c = lv::predict(&f, &[3.0, 150.0]).unwrap_or_else(|| panic!("no chance"));
+    assert!(
+        close(c.p, r[0]) && close(c.low, r[1]) && close(c.high, r[2]),
+        "{c:?} {r:?}"
+    );
+
+    // the odds ratio per standard deviation, as R works it out
+    let mut ch = lv::choices(&f);
+    let or_sd = numbers(
+        &mut e,
+        "local({ s <- coef(summary(fit)); k <- sd(cars$hp); z <- qnorm(0.975); \
+         exp(c(s['hp', 1], s['hp', 1] - z * s['hp', 2], s['hp', 1] + z * s['hp', 2]) * k) })",
+    );
+    let hp = lv::odds_rows(&f, &ch, 2)
+        .into_iter()
+        .find(|r| r.name == "hp")
+        .unwrap_or_else(|| panic!("no hp"));
+    assert!(
+        close(hp.or, or_sd[0]) && close(hp.low, or_sd[1]) && close(hp.high, or_sd[2]),
+        "{hp:?}"
+    );
+
+    // the calibration groups, by the rule the shelf's R draws them with
+    let cal = numbers(
+        &mut e,
+        "local({ p <- fitted(fit); y <- fit$y; k <- max(2L, min(10L, length(p) %/% 5L)); \
+         br <- unique(quantile(p, seq(0, 1, length.out = k + 1L), names = FALSE)); \
+         g <- cut(p, br, include.lowest = TRUE); c(tapply(p, g, mean), tapply(y, g, mean)) })",
+    );
+    assert_eq!(f.calibration.len() * 2, cal.len());
+    let half = f.calibration.len();
+    for (i, g) in f.calibration.iter().enumerate() {
+        assert!(close(g[0], cal[i]) && close(g[1], cal[half + i]), "{g:?}");
+    }
+
+    // every tile's code runs in R, with each control as the reader may set it
+    let table = lv::table(&f).unwrap_or_else(|| panic!("no table"));
+    let dir = std::env::temp_dir().join(format!("rcraft-logit-shelf-{}", std::process::id()));
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    let mut settings = vec![ch.clone()];
+    for per in [Per::Unit, Per::Step] {
+        settings.push(lv::Choices { per, ..ch.clone() });
+    }
+    for levels in [Levels::Quartiles, Levels::Typed] {
+        settings.push(lv::Choices {
+            levels,
+            ..ch.clone()
+        });
+    }
+    for (k, choices) in settings.iter().enumerate() {
+        for viz in Viz::LOGIT {
+            let code = lv::code(&f, viz, choices).unwrap_or_else(|| panic!("no code for {viz:?}"));
+            let text: String = run(&mut e, &code.code)
+                .into_iter()
+                .map(|(t, _)| t)
+                .collect();
+            if viz == Viz::OddsTable {
+                // R writes the table the way the window shows it
+                for row in &table.rows {
+                    for cell in row {
+                        assert!(text.contains(cell.as_str()), "{cell} in {text}");
+                    }
+                }
+                assert!(text.contains(&table.note), "{text}");
+            }
+            if viz == Viz::ChanceIf && k == 0 {
+                let at_means = lv::predict(&f, &ch.values).unwrap_or_else(|| panic!("no chance"));
+                let shown = format!("{:.1}", 100.0 * at_means.p);
+                assert!(text.contains(&shown), "{shown} in {text}");
+            }
+            if let (Some(body), 0) = (code.body, k) {
+                for ext in ["png", "pdf"] {
+                    let path = dir.join(format!("{viz:?}.{ext}"));
+                    let save =
+                        rcraft_catalog::model_shelf::to_file(&body, &path.to_string_lossy(), ext)
+                            .unwrap_or_default();
+                    run(&mut e, &save);
+                    assert!(
+                        std::fs::metadata(&path).is_ok_and(|m| m.len() > 1000),
+                        "no {ext} for {viz:?}"
+                    );
+                }
+            }
+        }
+    }
+    // the other way round: along horsepower, lines at weight
+    ch.along = "hp".into();
+    ch.by = "wt".into();
+    let code = lv::code(&f, Viz::AtLevels, &ch).unwrap_or_default();
+    run(&mut e, &code.code);
+
+    // the table saved as CSV is the card's table
+    let (before, after) = lv::table_file(&f, "csv").unwrap_or_else(|| panic!("no CSV code"));
+    let path = dir.join("odds.csv");
+    let code = rcraft_catalog::model_shelf::with_path(&before, &after, &path.to_string_lossy());
+    let text: String = run(&mut e, &code).into_iter().map(|(t, _)| t).collect();
+    assert!(text.contains("Wrote "), "{text}");
+    let written = String::from_utf8(std::fs::read(&path).unwrap_or_default()).unwrap_or_default();
+    let rows = csv_rows(&written);
+    assert_eq!(
+        rows.first().map(|r| r.join("|")),
+        Some("Predictor|OR|95% CI|z|p".to_string()),
+        "{written}"
+    );
+    assert_eq!(rows[1..], table.rows[..], "{written}");
+    if std::env::var_os("RCRAFT_KEEP").is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    } else {
+        eprintln!("kept {}", dir.display());
+    }
+}

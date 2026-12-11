@@ -26,9 +26,17 @@ pub enum Viz {
     Resid,
     Table,
     WhatIf,
+    // a logistic model's tiles (P8.7o step 3, [`crate::logit_visuals`])
+    OddsRatio,
+    Chance,
+    AtLevels,
+    Calibration,
+    OddsTable,
+    ChanceIf,
 }
 
 impl Viz {
+    /// A linear model's tiles.
     pub const ALL: [Viz; 5] = [
         Viz::Coef,
         Viz::Predicted,
@@ -36,14 +44,27 @@ impl Viz {
         Viz::Table,
         Viz::WhatIf,
     ];
+    /// A logistic model's tiles.
+    pub const LOGIT: [Viz; 6] = [
+        Viz::OddsRatio,
+        Viz::Chance,
+        Viz::AtLevels,
+        Viz::Calibration,
+        Viz::OddsTable,
+        Viz::ChanceIf,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Viz::Coef => "Coefficient plot",
             Viz::Predicted => "Predicted outcome",
             Viz::Resid => "Residuals vs fitted",
-            Viz::Table => "Table for a paper",
-            Viz::WhatIf => "What would it predict?",
+            Viz::Table | Viz::OddsTable => "Table for a paper",
+            Viz::WhatIf | Viz::ChanceIf => "What would it predict?",
+            Viz::OddsRatio => "Odds ratios",
+            Viz::Chance => "Predicted chance",
+            Viz::AtLevels => "Chance at chosen levels",
+            Viz::Calibration => "Calibration",
         }
     }
 
@@ -55,12 +76,32 @@ impl Viz {
             Viz::Resid => "Checks the straight line",
             Viz::Table => "APA style, with stars",
             Viz::WhatIf => "Move a slider, read the outcome",
+            Viz::OddsRatio => "Multiplies the odds, 95% intervals",
+            Viz::Chance => "Others held at their means",
+            Viz::AtLevels => "A line per level of another predictor",
+            Viz::Calibration => "Predicted against what happened",
+            Viz::OddsTable => "APA style, odds ratios",
+            Viz::ChanceIf => "Move a slider, read the chance",
         }
     }
 
     /// Whether a picture file can be saved (not a table or a prediction).
     pub fn is_plot(self) -> bool {
-        matches!(self, Viz::Coef | Viz::Predicted | Viz::Resid)
+        matches!(
+            self,
+            Viz::Coef
+                | Viz::Predicted
+                | Viz::Resid
+                | Viz::OddsRatio
+                | Viz::Chance
+                | Viz::AtLevels
+                | Viz::Calibration
+        )
+    }
+
+    /// Whether the tile is a logistic model's.
+    pub fn is_logit(self) -> bool {
+        Viz::LOGIT.contains(&self)
     }
 }
 
@@ -96,7 +137,7 @@ pub fn outcome(f: &LmFacts) -> String {
     }
 }
 
-fn label_of(t: &TermFacts) -> String {
+pub(crate) fn label_of(t: &TermFacts) -> String {
     if t.label.is_empty() {
         t.name.clone()
     } else {
@@ -142,6 +183,9 @@ pub fn predictors(f: &LmFacts) -> Vec<&TermFacts> {
 /// The tiles this model gets: those the model's numbers can draw, and only
 /// when R sent the model's object or call (the code needs one).
 pub fn offered(f: &LmFacts) -> Vec<Viz> {
+    if f.is_logistic() {
+        return crate::logit_visuals::offered(f);
+    }
     if fit_of(f).line().is_none() || f.slopes().next().is_none() {
         return Vec::new();
     }
@@ -152,6 +196,7 @@ pub fn offered(f: &LmFacts) -> Vec<Viz> {
             Viz::Resid => !f.points.is_empty(),
             Viz::Table => standardized_ok(f),
             Viz::Predicted | Viz::WhatIf => !predictors(f).is_empty(),
+            _ => false,
         })
         .collect()
 }
@@ -205,7 +250,7 @@ pub fn coef_rows(f: &LmFacts, standardized: bool) -> Vec<CoefRow> {
     rows
 }
 
-fn more_or_less(x: f64) -> &'static str {
+pub(crate) fn more_or_less(x: f64) -> &'static str {
     if x < 0.0 {
         "less"
     } else {
@@ -213,7 +258,7 @@ fn more_or_less(x: f64) -> &'static str {
     }
 }
 
-fn and_list(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -453,8 +498,9 @@ pub fn what_if_notes(f: &LmFacts, values: &[f64], places: usize) -> Vec<Note> {
 /// The table as it is written in a paper.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Apa {
-    pub header: [&'static str; 4],
-    pub rows: Vec<[String; 4]>,
+    pub header: Vec<&'static str>,
+    /// One cell for each column of the header.
+    pub rows: Vec<Vec<String>>,
     pub note: String,
 }
 
@@ -472,7 +518,7 @@ fn apa_stars(p: f64) -> &'static str {
 }
 
 /// A number with its leading zero dropped, as APA writes a β or an R².
-fn no_lead(text: String) -> String {
+pub(crate) fn no_lead(text: String) -> String {
     if let Some(rest) = text.strip_prefix("−0.") {
         format!("−.{rest}")
     } else if let Some(rest) = text.strip_prefix("0.") {
@@ -490,7 +536,7 @@ pub fn apa(f: &LmFacts) -> Option<Apa> {
     let rows = f
         .slopes()
         .map(|t| {
-            [
+            vec![
                 label_of(t),
                 format!("{}{}", fixed(t.estimate, 2), apa_stars(t.p)),
                 fixed(t.se, 2),
@@ -504,7 +550,7 @@ pub fn apa(f: &LmFacts) -> Option<Apa> {
     }
     note.push_str(" * p < .05. ** p < .01. *** p < .001.");
     Some(Apa {
-        header: ["Predictor", "b", "SE", "β"],
+        header: vec!["Predictor", "b", "SE", "β"],
         rows,
         note,
     })
@@ -592,6 +638,8 @@ pub fn code(f: &LmFacts, viz: Viz, standardized: bool, var: &str, values: &[f64]
                 body: None,
             });
         }
+        // a logistic model's tiles have their own choices
+        _ => return None,
     };
     Some(Code {
         code: body.clone(),
@@ -656,6 +704,7 @@ pub fn sources(viz: Viz) -> Vec<&'static str> {
         Viz::Predicted | Viz::WhatIf => vec![GELMAN_HILL],
         Viz::Resid => vec![crate::explain::FOX, GELMAN_HILL],
         Viz::Table => vec![APA_MANUAL, GELMAN_PASARICA],
+        _ => crate::logit_visuals::sources(viz),
     }
 }
 
@@ -672,7 +721,9 @@ pub const ELSEWHERE: Elsewhere = Elsewhere {
 /// What a tile cannot be drawn without, for the line under the shelf when
 /// the shelf is empty.
 pub fn why_none(f: &LmFacts) -> &'static str {
-    if fit_of(f).line().is_none() {
+    if fit_of(f).line().is_none() && f.is_logistic() {
+        "The shelf needs the model saved as an object, as in fit <- glm(...) then summary(fit)."
+    } else if fit_of(f).line().is_none() {
         "The shelf needs the model saved as an object, as in fit <- lm(...) then summary(fit)."
     } else {
         "No figure can be drawn from this model."
