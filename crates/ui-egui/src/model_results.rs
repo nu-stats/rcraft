@@ -1242,8 +1242,16 @@ fn card_body(
 ) {
     ui.spacing_mut().item_spacing.y = 4.0;
     ui.spacing_mut().interact_size.y = 16.0;
+    // the answer first, in one bold line
     if !card.lead.is_empty() {
-        ui.add(egui::Label::new(RichText::new(&card.lead).color(pal.text)).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(&card.lead)
+                    .font(look::bold(ui.ctx(), 16.0))
+                    .color(pal.text),
+            )
+            .wrap(),
+        );
         ui.add_space(8.0);
     }
     if !card.readings.is_empty() {
@@ -1294,6 +1302,10 @@ fn card_body(
                 }
             });
     }
+    if !card.raw.is_empty() {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(RichText::new(&card.raw).small().color(pal.dim)).wrap());
+    }
     if let Some(pic) = &card.picture {
         ui.add_space(8.0);
         draw_picture(ui, pal, pic);
@@ -1303,6 +1315,10 @@ fn card_body(
         for n in &card.notes {
             note(ui, pal, n);
         }
+    }
+    if !card.rocky.is_empty() {
+        ui.add_space(10.0);
+        rocky_box(ui, pal, &card.rocky);
     }
     if !card.actions.is_empty() {
         ui.add_space(8.0);
@@ -1358,6 +1374,36 @@ fn card_body(
         ui.add_space(8.0);
         ui.label(RichText::new("Esc closes").small().color(pal.dim));
     });
+}
+
+/// "Let's ask Rocky": the card's numbers in a scene from the film, in
+/// a box of its own under the card's notes.
+fn rocky_box(ui: &mut egui::Ui, pal: &Palette, text: &str) {
+    egui::Frame::none()
+        .fill(pal.field)
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            look::mix(pal.accent, pal.canvas, 55),
+        ))
+        .rounding(egui::Rounding::same(10.0))
+        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(rcraft_engine::rocky::TITLE)
+                    .font(look::bold(ui.ctx(), 14.0))
+                    .color(pal.accent),
+            );
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(rcraft_engine::rocky::FOOTER)
+                    .small()
+                    .italics()
+                    .color(pal.dim),
+            );
+        });
 }
 
 #[cfg(test)]

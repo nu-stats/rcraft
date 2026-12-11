@@ -260,15 +260,6 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
     steps.into_iter().flatten().collect()
 }
 
-/// The words for "p ≥ .05" or "p < .05".
-pub(crate) fn p_side(p: Option<f64>) -> &'static str {
-    if p.is_some_and(|p| p < 0.05) {
-        "p < .05"
-    } else {
-        "p ≥ .05"
-    }
-}
-
 /// "the 32 rows", or "the rows".
 fn the_rows(f: &LmFacts) -> String {
     f.n.map_or_else(|| "the rows".into(), |n| format!("the {n:.0} rows"))
@@ -290,109 +281,86 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
         caption: String::new(),
         text: p_meaning(kind, c.p),
     };
-    let rows = || Reading {
-        value: f.n.map_or_else(|| "NA".into(), |n| format!("{n:.0}")),
-        caption: "rows".into(),
-        text: "The rows the model used.".into(),
-    };
+    let n = f.n.map_or_else(|| "NA".into(), |n| format!("{n:.0}"));
     let df = |x: Option<f64>| x.map_or_else(|| "NA".into(), |d| format!("{d:.0}"));
     let look = c.status == CheckStatus::Look;
     let mut notes = Vec::new();
-    let (lead, readings, section, sources) = match kind {
+    let try_note = |text: String| Note {
+        tone: Tone::Warn,
+        lead: "Try:".into(),
+        text,
+    };
+    let (lead, readings, raw, rocky, sources) = match kind {
         CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
             return None;
         }
         CheckKind::Spread => {
-            notes.push(if look {
-                Note {
-                    tone: Tone::Warn,
-                    lead: "Worth a look:".into(),
-                    text: format!("the spread of the residuals changes with the predictors ({}). The estimates stay unbiased, but the usual standard errors and p-values may be off; robust (HC3) errors do not assume a constant spread.", p_side(c.p)),
-                }
-            } else {
-                Note {
-                    tone: Tone::Good,
-                    lead: "All well:".into(),
-                    text: format!("nothing says the spread changes with the predictors ({}).", p_side(c.p)),
-                }
-            });
+            if look {
+                notes.push(try_note("robust (HC3) standard errors, which don't assume an even spread. The estimates themselves are fine.".into()));
+            }
             (
-                "Does the spread of the residuals stay the same across the fitted values? The usual standard errors assume it does.",
-                vec![
-                    Reading {
-                        value: num(c.number, places),
-                        caption: format!("BP (χ², {} df)", df(c.df1)),
-                        text: "Koenker's form of Breusch–Pagan: the rows times the R² of the squared residuals on the predictors.".into(),
-                    },
-                    p(),
-                    rows(),
-                ],
-                "Model checks",
+                if look {
+                    "The spread changes. The p-values may be off.".to_string()
+                } else {
+                    "The spread stays even. Nothing to fix.".to_string()
+                },
+                vec![p()],
+                format!(
+                    "Breusch–Pagan χ²({}) = {} · {n} rows",
+                    df(c.df1),
+                    num(c.number, places)
+                ),
+                crate::rocky::spread(look),
                 vec![BREUSCH_PAGAN, KOENKER, MACKINNON_WHITE],
             )
         }
         CheckKind::Normal => {
-            notes.push(if look {
-                Note {
-                    tone: Tone::Warn,
-                    lead: "Worth a look:".into(),
-                    text: format!("the residuals stray from a normal curve ({}). That does not bias the estimates, but with {} the p-values and intervals may be off; bootstrap intervals do not assume normal residuals.", p_side(c.p), the_rows(f)),
-                }
-            } else {
-                Note {
-                    tone: Tone::Good,
-                    lead: "All well:".into(),
-                    text: format!("nothing says the residuals stray from a normal curve ({}).", p_side(c.p)),
-                }
-            });
+            if look {
+                notes.push(try_note("bootstrap intervals, which don't need a bell shape. The estimates themselves are fine.".into()));
+            }
             if f.n.is_some_and(|n| n >= 200.0) {
                 notes.push(Note {
                     tone: Tone::Plain,
-                    lead: "With many rows".into(),
-                    text: "the test flags departures too small to matter, and the t tests lean on large numbers anyway. Look at the normal Q–Q plot.".into(),
+                    lead: "With many rows:".into(),
+                    text: "this test flags tiny departures, and the p-values hold up anyway. Trust the picture.".into(),
                 });
             }
             (
-                "Are the residuals roughly normal? The t tests and intervals assume they are, which matters most in small samples.",
-                vec![
-                    Reading {
-                        value: num(c.number, places.max(3)),
-                        caption: "W".into(),
-                        text: "Shapiro–Wilk's W: 1 for residuals exactly on a normal curve, lower the further they stray.".into(),
-                    },
-                    p(),
-                    rows(),
-                ],
-                "Model checks",
+                if look {
+                    "The misses aren't bell-shaped. The p-values may be off.".to_string()
+                } else {
+                    "The misses are bell-shaped. Nothing to fix.".to_string()
+                },
+                vec![p()],
+                format!(
+                    "Shapiro–Wilk W = {} · {n} rows",
+                    num(c.number, places.max(3))
+                ),
+                crate::rocky::bell(look),
                 vec![SHAPIRO_WILK, EFRON_TIBSHIRANI],
             )
         }
         CheckKind::Form => {
-            notes.push(if look {
-                Note {
-                    tone: Tone::Warn,
-                    lead: "Worth a look:".into(),
-                    text: format!("the squares and cubes of the fitted values help ({}), so the link may be a curve, or a term may be missing. The slopes then average over a curve, and their p-values can mislead.", p_side(c.p)),
-                }
-            } else {
-                Note {
-                    tone: Tone::Good,
-                    lead: "All well:".into(),
-                    text: format!("the squares and cubes of the fitted values add nothing clear ({}): a straight line fits.", p_side(c.p)),
-                }
-            });
+            if look {
+                notes.push(try_note(
+                    "adding a square of a predictor. Until then, a slope averages over a curve."
+                        .into(),
+                ));
+            }
             (
-                "Is a straight line the right shape? RESET adds the squares and cubes of the fitted values and asks whether they help.",
-                vec![
-                    Reading {
-                        value: num(c.number, places),
-                        caption: format!("F ({} and {} df)", df(c.df1), df(c.df2)),
-                        text: "What the squares and cubes add, against the noise left over.".into(),
-                    },
-                    p(),
-                    rows(),
-                ],
-                "Model checks",
+                if look {
+                    "The line bends. A curve may fit better.".to_string()
+                } else {
+                    "A straight line fits. Nothing to fix.".to_string()
+                },
+                vec![p()],
+                format!(
+                    "RESET F({}, {}) = {} · {n} rows",
+                    df(c.df1),
+                    df(c.df2),
+                    num(c.number, places)
+                ),
+                crate::rocky::bend(look),
                 vec![RAMSEY, FOX],
             )
         }
@@ -403,23 +371,27 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
                 .filter(|v| v.value > VIF_CUT)
                 .map(|v| v.term.as_str())
                 .collect();
-            notes.push(match c.status {
-                CheckStatus::Fine => Note {
-                    tone: Tone::Good,
-                    lead: "All well:".into(),
-                    text: "every VIF is under 5 (some use 10).".into(),
-                },
-                CheckStatus::Look => Note {
-                    tone: Tone::Warn,
-                    lead: "Worth a look:".into(),
-                    text: format!("{} over 5. The estimates stay unbiased but swing from sample to sample, and their standard errors grow, so their p-values rise.", and_list(&over)),
-                },
-                CheckStatus::Design => Note {
-                    tone: Tone::Plain,
-                    lead: "Comes from the design:".into(),
-                    text: format!("{} over 5, but each shares a variable with another term (a square or an interaction). That tangle is built in and is no problem by itself; centering the variable lowers it.", and_list(&over)),
-                },
-            });
+            let lead = match c.status {
+                CheckStatus::Fine => "Each predictor's effect can be told apart.".to_string(),
+                CheckStatus::Look => {
+                    notes.push(try_note("dropping or combining predictors that measure the same thing. The estimates are fine, but their p-values rise.".into()));
+                    format!(
+                        "{} move together. Their effects are hard to tell apart.",
+                        capital(&and_list(&over))
+                    )
+                }
+                CheckStatus::Design => {
+                    notes.push(Note {
+                        tone: Tone::Plain,
+                        lead: "By design:".into(),
+                        text: "each shares a variable with another term (a square or an interaction). That is expected; centering the variable lowers it.".into(),
+                    });
+                    format!(
+                        "{} move together, by design. That's expected.",
+                        capital(&and_list(&over))
+                    )
+                }
+            };
             let readings = f
                 .vifs
                 .iter()
@@ -432,38 +404,27 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
                         v.term.clone()
                     },
                     text: format!(
-                        "Its standard error is {} times what it would be if the other predictors were unrelated to it.",
+                        "Its uncertainty is {} times what it would be on its own.",
                         num(v.value.max(0.0).sqrt(), places)
                     ),
                 })
                 .collect();
             (
-                "Do the predictors move together so closely that their slopes are hard to tell apart? A VIF says how many times a slope's variance is inflated by the others.",
+                lead,
                 readings,
-                "Model checks",
+                "VIF: over 5 is the usual cut (some use 10). A measure, not a test, so no p-value."
+                    .to_string(),
+                crate::rocky::tangle(c.status == CheckStatus::Fine),
                 vec![FOX_MONETTE, FOX],
             )
         }
         CheckKind::Pull => {
             let rows = pulling_rows(f);
-            if rows.is_empty() {
-                notes.push(Note {
-                    tone: Tone::Good,
-                    lead: "All well:".into(),
-                    text: "no case has a Cook's distance over 4/n.".into(),
-                });
+            let lead = if rows.is_empty() {
+                "No case pulls the line much on its own.".to_string()
             } else {
                 let over = c.df1.map_or(rows.len(), |k| k.clamp(0.0, 1e9) as usize);
-                let named = if over > rows.len() {
-                    format!("{} (the first {} named)", cases_count(over), rows.len())
-                } else {
-                    cases_count(over)
-                };
-                notes.push(Note {
-                    tone: Tone::Warn,
-                    lead: "Worth a look:".into(),
-                    text: format!("{named} over 4/n: {}. A case over the cut is not wrong: check it is entered right, then see whether the findings change without it.", and_list(&rows)),
-                });
+                notes.push(try_note("check they're entered right, then refit without them and compare. A case over the cut isn't wrong.".into()));
                 if c.number > 1.0 {
                     notes.push(Note {
                         tone: Tone::Warn,
@@ -471,27 +432,30 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
                         text: format!("{} on its own moves the fit a lot.", c.word),
                     });
                 }
-            }
-            let mut readings = Vec::new();
-            if let Some(cut) = c.cut {
-                readings.push(Reading {
-                    value: num(cut, places.max(3)),
-                    caption: "4/n".into(),
-                    text: format!(
-                        "The usual cut for a closer look: 4 divided by {}.",
-                        the_rows(f)
-                    ),
-                });
-            }
-            readings.extend(f.cases.iter().map(|case| Reading {
-                value: num(case.cooks, places),
-                caption: "Cook's D".into(),
-                text: case.row.clone(),
-            }));
+                format!(
+                    "{} {} the line hard: {}.",
+                    capital(&cases_count(over)),
+                    if over == 1 { "pulls" } else { "pull" },
+                    and_list(&rows)
+                )
+            };
+            let readings = f
+                .cases
+                .iter()
+                .map(|case| Reading {
+                    value: num(case.cooks, places),
+                    caption: "Cook's D".into(),
+                    text: case.row.clone(),
+                })
+                .collect();
             (
-                "Does any case move the fitted line much on its own? Cook's distance measures how far all the fitted values shift when a case is left out.",
+                lead,
                 readings,
-                "Model checks",
+                format!(
+                    "Cook's D: over 4/n = {} is the usual cut. A measure, not a test, so no p-value.",
+                    c.cut.map_or_else(|| "NA".into(), |x| num(x, places.max(3)))
+                ),
+                crate::rocky::pull(!rows.is_empty()),
                 vec![COOK, FOX],
             )
         }
@@ -503,77 +467,35 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
             text,
         });
     }
-    if matches!(kind, CheckKind::Tangle | CheckKind::Pull) {
-        notes.push(Note {
-            tone: Tone::Plain,
-            lead: "No p-value:".into(),
-            text: format!(
-                "{} is a measure read against a cut ({}), not a test, so it has no p.",
-                test(kind),
-                if kind == CheckKind::Tangle {
-                    "5, or 10 for some"
-                } else {
-                    "4/n"
-                }
-            ),
-        });
-    }
-    let words = words(kind);
-    notes.push(Note {
-        tone: Tone::Plain,
-        lead: "What to look for:".into(),
-        text: lower(words.look_for),
-    });
-    notes.push(Note {
-        tone: Tone::Plain,
-        lead: "If it fails:".into(),
-        text: format!(
-            "the estimates: {}. The p-values: {}.",
-            lower(words.estimates),
-            lower(words.p_values)
-        ),
-    });
     Some(Card {
         title: name(kind).into(),
         context: format!("{} · {}", test(kind), in_model(f)),
         badge: Some(capital(status_words(c.status))),
-        lead: lead.into(),
+        lead,
         readings,
         table: None,
         notes,
-        read_more: manual(section),
+        read_more: manual("Model checks"),
         elsewhere: ELSEWHERE,
         sources,
         actions: if look { remedies(f, kind) } else { Vec::new() },
         picture: picture(f, kind),
+        raw: if raw.ends_with('.') {
+            raw
+        } else {
+            format!("{raw}: the raw numbers behind it.")
+        },
+        rocky,
     })
 }
 
-/// What a test's p says, in plain words: what the test assumes, how often
-/// a result this far out turns up by chance then, and what a significant
-/// one means here.
+/// What a test's p says, in plain words.
 pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
-    let (holds, means, test_of) = match kind {
-        CheckKind::Spread => (
-            "the spread of the residuals stays the same across the predictors",
-            "the spread likely changes with the predictors (heteroscedasticity), so the usual standard errors and p-values may be off",
-            "Breusch–Pagan",
-        ),
-        CheckKind::Normal => (
-            "the residuals follow a normal curve",
-            "the residuals likely stray from a normal curve, so the p-values and intervals, which lean on it, may be off in a sample this size",
-            "Shapiro–Wilk",
-        ),
-        CheckKind::Form => (
-            "a straight line is the right shape",
-            "the line likely misses a curve or a term, so the slopes average over it and can mislead",
-            "RESET",
-        ),
-        CheckKind::Logit => (
-            "the log odds change in a straight line with each predictor tested",
-            "the log odds likely bend with a predictor, so a single coefficient averages over a curve",
-            "Box–Tidwell",
-        ),
+    let holds = match kind {
+        CheckKind::Spread => "the spread stayed even",
+        CheckKind::Normal => "the misses were bell-shaped",
+        CheckKind::Form => "a straight line fit",
+        CheckKind::Logit => "the odds changed in a straight line",
         CheckKind::Tangle
         | CheckKind::Pull
         | CheckKind::Separation
@@ -581,45 +503,23 @@ pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
         | CheckKind::Influence => return String::new(),
     };
     let Some(p) = p else {
-        return format!("R gave no p for {test_of} here.");
+        return "R gave no p-value here.".into();
     };
-    let often = if p < 0.001 {
-        "less than once in 1,000 samples".to_string()
-    } else {
-        let pct = p * 100.0;
-        let pct = if pct < 10.0 {
-            format!("{pct:.1}")
-        } else {
-            format!("{pct:.0}")
-        };
-        format!("in about {pct}% of samples")
-    };
-    let verdict = if p < 0.05 {
-        format!("Here p is under .05, so the result is significant: {means}.")
-    } else {
-        format!("Here p is .05 or more, so the result is not significant: the test gives no reason to doubt that {holds}. That is not proof it holds; with few rows the test misses small departures.")
-    };
-    format!("{test_of} starts from the idea that {holds}. If it does, a result this far out turns up {often}. {verdict}")
-}
-
-/// "A curve in the residuals", from "A curve in the residuals".
-pub(crate) fn lower(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+    format!(
+        "If {holds}, a result this far out would turn up {}.",
+        crate::rocky::one_in(p)
+    )
 }
 
 /// A check's words in the assumptions table and its card.
 pub(crate) struct Words {
     pub(crate) assumption: &'static str,
-    pub(crate) look_for: &'static str,
     pub(crate) estimates: &'static str,
     pub(crate) p_values: &'static str,
 }
 
 pub(crate) fn words(kind: CheckKind) -> Words {
-    let (assumption, look_for, estimates, p_values) = match kind {
+    let (assumption, _look_for, estimates, p_values) = match kind {
         CheckKind::Form => (
             "A straight line",
             "A curve in the residuals against the fitted values",
@@ -677,7 +577,6 @@ pub(crate) fn words(kind: CheckKind) -> Words {
     };
     Words {
         assumption,
-        look_for,
         estimates,
         p_values,
     }
@@ -1101,7 +1000,7 @@ mod tests {
         assert_eq!(
             card_of(&f, CheckKind::Normal)
                 .readings
-                .get(1)
+                .first()
                 .map(|r| r.value.as_str()),
             Some("p-value: 0.01744")
         );
@@ -1120,7 +1019,7 @@ mod tests {
         assert_eq!(
             card_of(&f2, CheckKind::Spread)
                 .readings
-                .get(1)
+                .first()
                 .map(|r| r.value.as_str()),
             Some("p-value: < .00001")
         );
@@ -1141,7 +1040,7 @@ mod tests {
                 "Show them in Data"
             ]
         );
-        let text: String = pull.notes.iter().map(|n| n.text.clone()).collect();
+        let text = pull.lead.clone();
         assert!(
             text.contains("Chrysler Imperial, Maserati Bora, Toyota Corolla and Lotus Europa"),
             "{text}"
@@ -1155,10 +1054,11 @@ mod tests {
         }
         let spread = card_of(&f, CheckKind::Spread);
         assert!(spread.actions.is_empty());
-        assert_eq!(spread.notes.first().map(|n| n.tone), Some(Tone::Good));
-        assert_eq!(
-            spread.readings.first().map(|r| r.caption.as_str()),
-            Some("BP (χ², 3 df)")
+        assert!(!spread.notes.iter().any(|n| n.lead == "Try:"));
+        assert!(
+            spread.raw.starts_with("Breusch–Pagan χ²(3) = "),
+            "{}",
+            spread.raw
         );
         let form = card_of(&f, CheckKind::Form);
         match form.actions.first().map(|a| &a.step) {
@@ -1223,39 +1123,42 @@ mod tests {
     fn a_tests_p_is_read_out_and_what_significant_means() {
         let f = mtcars();
         let normal = card_of(&f, CheckKind::Normal);
+        assert_eq!(
+            normal.lead,
+            "The misses aren't bell-shaped. The p-values may be off."
+        );
         let p = normal
             .readings
-            .get(1)
+            .first()
             .map(|r| r.text.clone())
             .unwrap_or_default();
-        assert!(p.contains("about 1.7% of samples"), "{p}");
-        assert!(
-            p.contains("so the result is significant: the residuals likely stray"),
-            "{p}"
+        assert_eq!(
+            p,
+            "If the misses were bell-shaped, a result this far out would turn up about 1 time in 57."
         );
+        assert!(
+            normal.raw.starts_with("Shapiro–Wilk W = "),
+            "{}",
+            normal.raw
+        );
+        assert!(normal.rocky.contains("wild haymakers"), "{}", normal.rocky);
         let spread = card_of(&f, CheckKind::Spread);
-        let p = spread
-            .readings
-            .get(1)
-            .map(|r| r.text.clone())
-            .unwrap_or_default();
-        assert!(
-            p.contains("about 66% of samples") && p.contains("not significant"),
-            "{p}"
-        );
-        assert!(p_meaning(CheckKind::Form, Some(1e-6)).contains("less than once in 1,000"));
+        assert_eq!(spread.lead, "The spread stays even. Nothing to fix.");
+        assert!(spread.rocky.contains("round 15"), "{}", spread.rocky);
+        assert!(p_meaning(CheckKind::Form, Some(1e-6)).contains("less than 1 time in 100,000"));
         // VIF and Cook's D have no p, and say so
         let pull = card_of(&f, CheckKind::Pull);
-        assert!(pull.notes.iter().any(|n| n.lead == "No p-value:"));
-        // every card says what to look for and what a failure does
+        assert!(
+            pull.raw.contains("not a test, so no p-value."),
+            "{}",
+            pull.raw
+        );
+        // every card gives the answer, the raw numbers and Rocky
         for kind in f.checks.iter().map(|c| c.kind) {
-            let leads: Vec<String> = card_of(&f, kind)
-                .notes
-                .into_iter()
-                .map(|n| n.lead)
-                .collect();
-            assert!(leads.iter().any(|l| l == "What to look for:"), "{kind:?}");
-            assert!(leads.iter().any(|l| l == "If it fails:"), "{kind:?}");
+            let c = card_of(&f, kind);
+            assert!(!c.lead.is_empty(), "{kind:?}");
+            assert!(c.raw.ends_with('.'), "{kind:?}");
+            assert!(!c.rocky.is_empty(), "{kind:?}");
         }
     }
 

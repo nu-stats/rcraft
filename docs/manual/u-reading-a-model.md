@@ -21,8 +21,11 @@ A term whose 95% interval reaches zero is drawn faded: a null finding at the 5% 
 Each card has the same parts:
 
 - its title, and beside it R's name and the model;
-- the numbers, each with what it says for this model;
-- a note after a dot: orange for a watch-out, green when all is well, grey for how a result is usually reported;
+- the answer, in one bold line, for example "More weight, fewer miles per gallon.";
+- a few numbers, each with one plain sentence;
+- the raw numbers behind them (the standardized β, SE and t), in one gray line;
+- a note after a dot: orange for a watch-out, green when all is well, gray for the line to report;
+- **Let's ask Rocky**: the same numbers in a made-up scene from the film *Rocky* (1976), for a second way in;
 - **Read more**: this page;
 - **Elsewhere**: a page of UCLA's statistics consulting site, opened in your browser only when you click it (see [What RCraft sends](u-privacy));
 - **Sources**, and **Copy citations**, which puts them on the clipboard.
@@ -33,7 +36,7 @@ An exact p is written as a plain decimal, for example "p-value: 0.00036", never 
 
 ## Coefficients
 
-A slope is the change in the outcome that goes with one unit more of the predictor, on average, with the other predictors held fixed. The card also gives:
+A slope is the change in the outcome that goes with one unit more of the predictor, on average, with the other predictors held fixed. The card gives it per unit with its 95% range and the p-value; its gray line gives the raw numbers:
 
 - **Standardized β**: the slope when both are measured in standard deviations, so predictors in different units can be compared. It is given for numeric predictors of a model with an intercept and no weights.
 - **SE**: the standard error, how far the estimate would move from sample to sample, and the 95% interval.
@@ -48,7 +51,7 @@ R's stars only sort p into bins: `***` below 0.001, `**` below 0.01, `*` below 0
 
 ## The intercept
 
-The intercept is the outcome the line gives when every predictor is 0 (and each factor is at its first level). When 0 lies outside the data, it is not read on its own: it sets where the line sits. Centring the predictors (taking their means away) makes it the outcome of an average row; the card gives that number.
+The intercept is the outcome the line gives when every predictor is 0 (and each factor is at its first level). When 0 lies outside the data, it is not read on its own: it sets where the line sits. Centering the predictors (taking their means away) makes it the outcome of an average row; the card gives that number.
 
 ## Results that are not significant
 
@@ -70,7 +73,7 @@ The F test asks whether all the slopes are zero together. A small p says the pre
 
 Under the fit measures a **Model checks** line sums up how the model stands up to five checks: how many are fine, how many are worth a look, and how many come from the design. Click it for the full checks. They are worked out by R from fixed rules on the model you fitted (base R only, nothing installed); nothing is sent anywhere. They come with a model fitted by `lm()` without weights, when RCraft can find the model: the object you gave `summary()`, or the `lm()` call, which is run again only when all its arguments are plain names, formulas or numbers.
 
-Each check is a chip with its test and what it found, in the same words for every check: fine, worth a look (with how many cases, for Cook's D), or comes from the design. Click a chip for its card. The card gives the test's full results: its statistic and degrees of freedom, the exact p ("p-value: 0.01744", or "p-value: < .00001" below that) and the rows used, or each term's VIF, or each case's Cook's distance. It reads the p in plain words: what the test assumes, how often a result this far out turns up by chance if that holds, and what a significant result (p below .05) means for this model. VIF and Cook's D are measures read against a cut, not tests, so they have no p.
+Each check is a chip with its test and what it found, in the same words for every check: fine, worth a look (with how many cases, for Cook's D), or comes from the design. Click a chip for its card. The card opens with the answer in one bold line ("The spread stays even. Nothing to fix.", or "The misses aren't bell-shaped. The p-values may be off."), then the exact p in plain words ("If the misses were bell-shaped, a result this far out would turn up about 1 time in 57."), or each term's VIF, or each case's Cook's distance. A check that is worth a look adds a **Try** line with the usual remedy. The test's statistic, degrees of freedom and rows are in the gray line. VIF and Cook's D are measures read against a cut, not tests, so they have no p. A **Let's ask Rocky** box puts the check into a scene from *Rocky* (1976).
 
 Each card also shows the test's picture, drawn from the model you fitted (nothing is run again), and says what is in it and what that means:
 
@@ -78,8 +81,6 @@ Each card also shows the test's picture, drawn from the model you fitted (nothin
 - **Normal residuals**: the normal Q–Q plot, the sorted residuals against what a normal curve gives, with a dashed line through their quartiles. Points that climb above the line at the upper right are a long upper tail; points that bend away at both ends are heavy tails.
 - **Predictors not tangled**: a bar for each term's VIF, with the line at 5.
 - **Cases that pull the line**: a bar for each row's Cook's distance, with the line at 4/n and the cases over it named.
-
-The card ends with what to look for and what a failure does to the estimates and to the p-values.
 
 - **Spread**: Breusch–Pagan, in Koenker's studentized form. A small p says the residuals spread out more for some fitted values than others.
 - **Normal residuals**: Shapiro–Wilk (for 3 to 5,000 rows). A small p says the residuals stray from a normal curve.

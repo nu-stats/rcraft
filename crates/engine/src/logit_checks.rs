@@ -12,8 +12,8 @@ use rcraft_catalog::logit_checks as steps;
 use rcraft_catalog::model_checks;
 
 use crate::checks::{
-    and_list, cases_count, clustered, correlations, fit, lm_card, lower, name, p_meaning, p_side,
-    pulling_rows, run, show_in_data, status_words, test, verdict, words, Assumption,
+    and_list, cases_count, clustered, correlations, fit, lm_card, name, p_meaning, pulling_rows,
+    run, show_in_data, status_words, test, verdict, words, Assumption,
 };
 use crate::explain::{
     capital, in_model, num, whole, Card, CheckKind, Elsewhere, LmFacts, ManualLink, Note, Picture,
@@ -203,79 +203,79 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
     let mut notes = Vec::new();
     let mut readings = Vec::new();
     let mut picture = None;
-    let (lead, elsewhere, sources): (&str, Elsewhere, Vec<&'static str>) = match kind {
+    let try_note = |text: &str| Note {
+        tone: Tone::Warn,
+        lead: "Try:".into(),
+        text: text.into(),
+    };
+    let (lead, raw, rocky, elsewhere, sources): (
+        String,
+        String,
+        String,
+        Elsewhere,
+        Vec<&'static str>,
+    ) = match kind {
         CheckKind::Separation => {
             let rows = c.number.clamp(0.0, 1e9) as usize;
             let named: Vec<&str> = f.edges.iter().map(|(r, _)| r.as_str()).take(8).collect();
-            readings.push(Reading {
-                value: whole(c.number),
-                caption: "rows at 0 or 1".into(),
-                text: if named.is_empty() {
-                    "Rows whose fitted probability is 0 or 1 to R's precision.".into()
-                } else {
-                    format!(
-                        "Rows whose fitted probability is 0 or 1 to R's precision: {}{}.",
-                        and_list(&named),
-                        if rows > named.len() { " and more" } else { "" }
-                    )
-                },
-            });
-            if let Some(iter) = c.df1 {
-                let settled = c.df2 != Some(0.0);
+            if rows > 0 {
                 readings.push(Reading {
-                    value: whole(iter),
-                    caption: "iterations".into(),
-                    text: if settled {
-                        format!(
-                            "R's fit settled after {} steps (it stops at {}).",
-                            whole(iter),
-                            whole(MAXIT)
-                        )
+                    value: whole(c.number),
+                    caption: "rows called certain".into(),
+                    text: if named.is_empty() {
+                        "Rows the model predicts with a chance of 0% or 100%.".into()
                     } else {
                         format!(
-                            "R's fit did not settle in {} steps: the numbers are where it stopped.",
-                            whole(iter)
+                            "Rows the model predicts with a chance of 0% or 100%: {}{}.",
+                            and_list(&named),
+                            if rows > named.len() { " and more" } else { "" }
                         )
                     },
                 });
             }
-            if let Some(t) = f.term(&c.word) {
+            if let Some(t) = f.term(&c.word).filter(|_| look) {
                 readings.push(Reading {
                     value: num(t.se, places),
                     caption: "largest SE".into(),
-                    text: format!(
-                        "{}: under separation a standard error grows very large next to its estimate.",
-                        c.word
-                    ),
+                    text: format!("{}: a huge standard error is the telltale sign.", c.word),
                 });
             }
-            notes.push(if look {
-                Note {
-                    tone: Tone::Warn,
-                    lead: "Past the usual cut:".into(),
-                    text: if rows > 0 {
-                        format!("{} sit at a fitted probability of 0 or 1. A predictor, or a mix of them, splits the yes and no rows there, so the coefficients involved drift toward infinity and their size, SE and p are not to be read. Look at which predictor does it and why: a category with only yes or only no, or a predictor that settles the outcome.", if rows == 1 { "One row".to_string() } else { format!("{rows} rows") })
-                    } else {
-                        "R's fit did not converge, which separation often causes; the numbers are where it stopped.".into()
-                    },
-                }
-            } else {
-                Note {
-                    tone: Tone::Good,
-                    lead: "Under the usual cut:".into(),
-                    text: "no row has a fitted probability of 0 or 1, and R's fit settled.".into(),
-                }
-            });
+            let settled = c.df2 != Some(0.0);
+            if look {
+                notes.push(try_note("Firth's fit, which gives finite estimates. Then look at why: a group with only yes or only no, or a predictor that settles the outcome."));
+            }
             picture = separation_picture(f);
             if picture.is_some() {
                 notes.push(Note {
                     tone: Tone::Plain,
                     lead: "In the picture:".into(),
-                    text: "each row at its fitted log odds, at 1 for yes and 0 for no, with the logistic curve. Where the yes and no rows overlap along the log odds, the model is unsure; where they do not overlap at all, that is separation.".into(),
+                    text: "each row at its predicted log odds, yes at the top and no at the bottom. Where yes and no don't overlap at all, that's separation.".into(),
                 });
             }
             (
-                "Do the yes and no rows overlap along the fitted log odds? When a predictor, or a mix of them, splits them perfectly, the fitted probabilities run to 0 or 1 and the coefficients have no finite value. R's warning \"fitted probabilities numerically 0 or 1 occurred\" says the same.",
+                if !look {
+                    "No row is predicted perfectly. Nothing to fix.".to_string()
+                } else if rows == 0 {
+                    "R's fit did not settle. The numbers may not be trustworthy.".to_string()
+                } else if rows == 1 {
+                    "One row is predicted perfectly. Its coefficients can't be trusted.".to_string()
+                } else {
+                    format!(
+                        "{rows} rows are predicted perfectly. Their coefficients can't be trusted."
+                    )
+                },
+                c.df1.map_or_else(
+                    || "Rows with a fitted chance of 0 or 1 to R's precision".to_string(),
+                    |iter| {
+                        format!(
+                            "R's fit {} after {} steps (it stops at {})",
+                            if settled { "settled" } else { "did not settle" },
+                            whole(iter),
+                            whole(MAXIT)
+                        )
+                    },
+                ),
+                crate::rocky::separation(look),
                 SEPARATION,
                 vec![ALBERT_ANDERSON, HEINZE_SCHEMPER, FIRTH],
             )
@@ -283,54 +283,45 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         CheckKind::Events => {
             let rare = c.df1.unwrap_or_default();
             let k = c.df2.unwrap_or_default();
-            let which = if c.word.is_empty() {
+            let which = if c.word.is_empty() || c.word.parse::<f64>().is_ok() {
                 String::new()
             } else {
                 format!(" ({})", c.word)
             };
+            let coefs = format!(
+                "{} coefficient{}",
+                whole(k),
+                if (k - 1.0).abs() < f64::EPSILON {
+                    ""
+                } else {
+                    "s"
+                }
+            );
             readings.push(Reading {
                 value: num(c.number, 1),
                 caption: "per coefficient".into(),
                 text: format!(
-                    "{} rows of the rarer outcome{which} for {} coefficient{} beyond the intercept.",
+                    "{} rows of the rarer outcome{which} for {coefs}. The usual rule asks for about 10 each.",
                     whole(rare),
-                    whole(k),
-                    if (k - 1.0).abs() < f64::EPSILON { "" } else { "s" }
                 ),
             });
-            notes.push(if look {
-                Note {
-                    tone: Tone::Warn,
-                    lead: "Under the rule of 10:".into(),
-                    text: "with fewer events per coefficient, coefficients tend to be biased away from 0 and their intervals can be off. The rule is a rough guide: later work finds 5 to 9 often enough (Vittinghoff and McCulloch). Firth's penalized fit lowers the bias; fewer predictors is the other usual answer.".into(),
-                }
-            } else {
-                Note {
-                    tone: Tone::Good,
-                    lead: "At or over the rule of 10:".into(),
-                    text: "the rarer outcome has about 10 rows or more for each coefficient.".into(),
-                }
-            });
-            notes.push(Note {
-                tone: Tone::Plain,
-                lead: "No p-value:".into(),
-                text: "a count read against a rule of thumb, not a test.".into(),
-            });
+            if look {
+                notes.push(try_note("fewer predictors, or Firth's fit. The rule is rough: 5 to 9 per coefficient is often enough."));
+            }
             (
-                "Are there enough rows of the rarer outcome for the number of coefficients? A common rule of thumb asks for about 10 per coefficient (Peduzzi and others).",
+                if look {
+                    "Few events for this many predictors. The coefficients may run too large."
+                        .to_string()
+                } else {
+                    "Enough events for this many predictors.".to_string()
+                },
+                "Rule of 10 (Peduzzi and others). A count, not a test, so no p-value.".to_string(),
+                crate::rocky::events(&whole(rare), &whole(k), look),
                 DIAGNOSTICS,
                 vec![PEDUZZI, VITTINGHOFF, FIRTH],
             )
         }
         CheckKind::Logit => {
-            readings.push(Reading {
-                value: num(c.number, places),
-                caption: format!("χ² ({} df)", c.df1.map_or_else(|| "NA".into(), whole)),
-                text: format!(
-                    "How much the x log(x) terms lower the deviance. Tested: {}.",
-                    if c.word.is_empty() { "none" } else { &c.word }
-                ),
-            });
             readings.push(Reading {
                 value: c.p.map_or_else(|| "NA".into(), crate::explain::p_label),
                 caption: String::new(),
@@ -342,87 +333,68 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                 .filter(|t| t.sd.is_some() && !tested.contains(&t.name.as_str()))
                 .map(|t| t.name.as_str())
                 .collect();
+            if look {
+                notes.push(try_note("adding a square of a predictor. Until then, a coefficient averages over a curve."));
+            }
             if !untested.is_empty() {
                 notes.push(Note {
                     tone: Tone::Plain,
                     lead: "Not tested:".into(),
-                    text: format!(
-                        "{}: Box–Tidwell needs a predictor whose values are all above 0 (a square of it can still be tried).",
-                        and_list(&untested)
-                    ),
+                    text: format!("{}: this test needs values above 0.", and_list(&untested)),
                 });
             }
-            notes.push(if look {
-                Note {
-                    tone: Tone::Warn,
-                    lead: "Past the usual cut:".into(),
-                    text: format!("the x log(x) terms help ({}), so the log odds may bend with a predictor rather than follow a straight line. A single coefficient then averages over the curve.", p_side(c.p)),
-                }
-            } else {
-                Note {
-                    tone: Tone::Good,
-                    lead: "Under the usual cut:".into(),
-                    text: format!("the x log(x) terms add nothing clear ({}).", p_side(c.p)),
-                }
-            });
             picture = residual_picture(f);
             if picture.is_some() {
                 notes.push(Note {
                     tone: Tone::Plain,
                     lead: "In the picture:".into(),
-                    text: "each row's standardized deviance residual against its fitted log odds. With a 0/1 outcome the points fall in two bands, so read the smooth curve through them: a clear bend away from 0 hints at a curve the model misses.".into(),
+                    text: "each row's miss against its predicted log odds. The points fall in two bands, so read the smooth curve: a clear bend away from 0 hints at a curve the model misses.".into(),
                 });
             }
             (
-                "Do the log odds change in a straight line with each numeric predictor? Box–Tidwell adds x log(x) for each predictor tested and asks whether the fit improves.",
+                if look {
+                    "The odds bend with a predictor. A curve may fit better.".to_string()
+                } else {
+                    "The odds change in a straight line. Nothing to fix.".to_string()
+                },
+                format!(
+                    "Box–Tidwell χ²({}) = {} · tested: {}",
+                    c.df1.map_or_else(|| "NA".into(), whole),
+                    num(c.number, places),
+                    if c.word.is_empty() { "none" } else { &c.word }
+                ),
+                crate::rocky::bend(look),
                 DIAGNOSTICS,
                 vec![BOX_TIDWELL, HOSMER],
             )
         }
         CheckKind::Influence => {
             let rows = pulling_rows(f);
-            if let Some(cut) = c.cut {
-                readings.push(Reading {
-                    value: num(cut, places.max(3)),
-                    caption: "4/n".into(),
-                    text: format!(
-                        "The usual cut for a closer look: 4 divided by the {} rows.",
-                        f.n.map_or_else(|| "number of".into(), whole)
-                    ),
-                });
-            }
             readings.extend(f.cases.iter().map(|case| Reading {
                 value: num(case.cooks, places),
                 caption: "Cook's D".into(),
                 text: case.row.clone(),
             }));
-            notes.push(if rows.is_empty() {
-                Note {
-                    tone: Tone::Good,
-                    lead: "Under the usual cut:".into(),
-                    text: "no case has a Cook's distance over 4/n.".into(),
-                }
+            let lead = if rows.is_empty() {
+                "No case pulls the fit much on its own.".to_string()
             } else {
                 let over = c.df1.map_or(rows.len(), |k| k.clamp(0.0, 1e9) as usize);
-                let named = if over > rows.len() {
-                    format!("{} (the first {} named)", cases_count(over), rows.len())
-                } else {
-                    cases_count(over)
-                };
-                Note {
-                    tone: Tone::Warn,
-                    lead: "Past the usual cut:".into(),
-                    text: format!("{named} over 4/n: {}. A case over the cut is not wrong: check it is entered right, then see whether the coefficients change without it. In a logistic model a large distance often comes from a row whose outcome the model found unlikely.", and_list(&rows)),
-                }
-            });
-            notes.push(Note {
-                tone: Tone::Plain,
-                lead: "No p-value:".into(),
-                text: "Cook's D is a measure read against a cut (4/n), not a test.".into(),
-            });
+                notes.push(try_note("check they're entered right, then refit without them and compare. A case over the cut isn't wrong: often it's one the model found unlikely."));
+                format!(
+                    "{} {} the fit hard: {}.",
+                    capital(&cases_count(over)),
+                    if over == 1 { "pulls" } else { "pull" },
+                    and_list(&rows)
+                )
+            };
             picture = cooks_picture(f, c);
             (
-                "Does any case move the fit much on its own? Cook's distance, carried over to logistic models by Pregibon, measures how far the coefficients shift when a case is left out.",
+                lead,
+                format!(
+                    "Cook's D: over 4/n = {} is the usual cut. A measure, not a test, so no p-value.",
+                    c.cut.map_or_else(|| "NA".into(), |x| num(x, places.max(3)))
+                ),
+                crate::rocky::pull(!rows.is_empty()),
                 DIAGNOSTICS,
                 vec![PREGIBON, COOK, HOSMER],
             )
@@ -435,27 +407,12 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
             return None;
         }
     };
-    let w = words(kind);
-    notes.push(Note {
-        tone: Tone::Plain,
-        lead: "What to look for:".into(),
-        text: lower(w.look_for),
-    });
-    notes.push(Note {
-        tone: Tone::Plain,
-        lead: "If it fails:".into(),
-        text: format!(
-            "the estimates: {}. The p-values: {}.",
-            lower(w.estimates),
-            lower(w.p_values)
-        ),
-    });
     notes.push(yours());
     Some(Card {
         title: name(kind).into(),
         context: format!("{} · {}", test(kind), in_model(f)),
         badge: Some(capital(status_words(c.status))),
-        lead: lead.into(),
+        lead,
         readings,
         table: None,
         notes,
@@ -464,6 +421,12 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         sources,
         actions: if look { remedies(f, kind) } else { Vec::new() },
         picture,
+        raw: if raw.ends_with('.') {
+            raw
+        } else {
+            format!("{raw}: the raw numbers behind it.")
+        },
+        rocky,
     })
 }
 
@@ -472,7 +435,7 @@ fn yours() -> Note {
     Note {
         tone: Tone::Plain,
         lead: "Yours to judge:".into(),
-        text: "a check reads a number against a usual cut. Whether it matters depends on your question and your data.".into(),
+        text: "a check is a guide, not a verdict on your model.".into(),
     }
 }
 
@@ -688,8 +651,13 @@ mod tests {
         let f = cars();
         let c = card(&f, CheckKind::Events, 2).unwrap_or_else(|| panic!("no card"));
         let t = all_text(&c);
-        assert!(t.contains("6.5 | per coefficient | 13 rows of the rarer outcome (1) for 2 coefficients beyond the intercept."), "{t}");
-        assert!(t.contains("Under the rule of 10:"), "{t}");
+        assert!(t.contains("6.5 | per coefficient | 13 rows of the rarer outcome for 2 coefficients. The usual rule asks for about 10 each."), "{t}");
+        assert!(t.contains("Few events for this many predictors."), "{t}");
+        assert!(
+            c.rocky.contains("13 wins while weighing 2 things"),
+            "{}",
+            c.rocky
+        );
         assert!(t.contains("Yours to judge:"), "{t}");
         assert_eq!(
             c.actions
@@ -700,16 +668,18 @@ mod tests {
         );
         let c = card(&f, CheckKind::Logit, 2).unwrap_or_else(|| panic!("no card"));
         let t = all_text(&c);
-        assert!(t.contains("Tested: wt, hp."), "{t}");
+        assert!(c.raw.contains("tested: wt, hp"), "{}", c.raw);
         assert!(
             t.contains(
-                "Box–Tidwell starts from the idea that the log odds change in a straight line"
+                "If the odds changed in a straight line, a result this far out would turn up"
             ),
             "{t}"
         );
         assert!(c.actions.is_empty());
         let c = card(&f, CheckKind::Influence, 2).unwrap_or_else(|| panic!("no card"));
-        assert!(all_text(&c).contains("2 cases over 4/n: Toyota Corona and Mazda RX4 Wag."));
+        assert!(
+            all_text(&c).contains("2 cases pull the fit hard: Toyota Corona and Mazda RX4 Wag.")
+        );
         assert_eq!(c.picture.as_ref().map(|p| p.marked.len()), Some(2));
         // the VIF card is the linear model's, sent to the logistic page
         let c = card(&f, CheckKind::Tangle, 2).unwrap_or_else(|| panic!("no card"));
@@ -737,7 +707,11 @@ mod tests {
         let card = card(&f, CheckKind::Separation, 2).unwrap_or_else(|| panic!("no card"));
         let t = all_text(&card);
         assert!(t.contains("Fiat 128 and Honda Civic"), "{t}");
-        assert!(t.contains("did not settle in 25 steps"), "{t}");
+        assert!(
+            card.raw.contains("did not settle after 25 steps"),
+            "{}",
+            card.raw
+        );
         assert!(t.contains("3.07 | largest SE | wt:"), "{t}");
         assert_eq!(card.elsewhere.url, UCLA_SEPARATION);
         let pic = card.picture.unwrap_or_default();
