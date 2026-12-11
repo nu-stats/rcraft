@@ -130,6 +130,71 @@ pub fn sessions(n: &str) -> String {
     format!("Mickey judges Rocky on {n} sparring sessions. The ones he skipped don't count.")
 }
 
+/// The spread check: `look` when the spread changes.
+pub fn spread(look: bool) -> String {
+    if look {
+        "Rocky's punches land tight and steady in the early rounds and scatter wildly in the late ones. One average for the whole fight would hide how shaky the late rounds are.".into()
+    } else {
+        "Rocky's punches land just as steadily in round 15 as in round 1.".into()
+    }
+}
+
+/// The normal-residuals check: `look` when the misses are not bell-shaped.
+pub fn bell(look: bool) -> String {
+    if look {
+        "Most of Rocky's misses are near misses, but a few are wild haymakers, more than the usual bell shape allows.".into()
+    } else {
+        "Most of Rocky's misses are near misses and only a few go wide: the usual bell shape."
+            .into()
+    }
+}
+
+/// The straight-line check (RESET, or Box–Tidwell): `look` when it bends.
+pub fn bend(look: bool) -> String {
+    if look {
+        "The first weeks of roadwork add a lot to Rocky's stamina, the later weeks less and less: a curve, not a straight line.".into()
+    } else {
+        "Every week of roadwork adds about the same to Rocky's stamina, week 1 or week 10: a straight line.".into()
+    }
+}
+
+/// The tangle check (VIF): `fine` when the predictors can be told apart.
+pub fn tangle(fine: bool) -> String {
+    if fine {
+        "Rocky does his roadwork and his sparring on different days, so Mickey can tell which one helps.".into()
+    } else {
+        "Rocky always runs the museum steps right after his roadwork, so nobody can say which one built his legs.".into()
+    }
+}
+
+/// The cases-that-pull check: `some` when a case pulls hard.
+pub fn pull(some: bool) -> String {
+    if some {
+        "One fight, against the world champion, pulls Rocky's record more than all his club bouts put together.".into()
+    } else {
+        "No single fight pulls Rocky's record much: each club bout counts about the same.".into()
+    }
+}
+
+/// The separation check: `look` when rows are predicted perfectly.
+pub fn separation(look: bool) -> String {
+    if look {
+        "If Rocky won every fight he trained for and lost every one he didn't, nobody could say how much training helps: the odds run off to infinity.".into()
+    } else {
+        "Rocky sometimes wins without training and sometimes loses with it, so the odds can be measured.".into()
+    }
+}
+
+/// The events-per-predictor check: `rare` wins (or losses) for `k` things
+/// at once.
+pub fn events(rare: &str, k: &str, look: bool) -> String {
+    if look {
+        format!("Judging Rocky's chances from {rare} wins while weighing {k} things at once is guesswork.")
+    } else {
+        format!("With {rare} wins to go on, Mickey can weigh {k} things at once.")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
