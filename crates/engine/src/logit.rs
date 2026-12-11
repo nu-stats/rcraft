@@ -40,13 +40,13 @@ const PSEUDO: Elsewhere = Elsewhere {
     label: "UCLA statistics pages › pseudo R-squareds",
 };
 
-const HOSMER: &str = "Hosmer, D. W., Lemeshow, S., & Sturdivant, R. X. (2013). Applied Logistic Regression (3rd ed.). Wiley.";
+pub const HOSMER: &str = "Hosmer, D. W., Lemeshow, S., & Sturdivant, R. X. (2013). Applied Logistic Regression (3rd ed.). Wiley.";
 const AGRESTI: &str = "Agresti, A. (2013). Categorical Data Analysis (3rd ed.). Wiley.";
 const PEDUZZI: &str = "Peduzzi, P., Concato, J., Kemper, E., Holford, T. R., & Feinstein, A. R. (1996). A simulation study of the number of events per variable in logistic regression analysis. Journal of Clinical Epidemiology, 49(12), 1373–1379.";
 const VITTINGHOFF: &str = "Vittinghoff, E., & McCulloch, C. E. (2007). Relaxing the rule of ten events per variable in logistic and Cox regression. American Journal of Epidemiology, 165(6), 710–718.";
 const AKAIKE: &str = "Akaike, H. (1974). A new look at the statistical model identification. IEEE Transactions on Automatic Control, 19(6), 716–723.";
 const BURNHAM: &str = "Burnham, K. P., & Anderson, D. R. (2002). Model Selection and Multimodel Inference (2nd ed.). Springer.";
-const MCFADDEN: &str = "McFadden, D. (1974). Conditional logit analysis of qualitative choice behavior. In P. Zarembka (Ed.), Frontiers in Econometrics (pp. 105–142). Academic Press.";
+pub const MCFADDEN: &str = "McFadden, D. (1974). Conditional logit analysis of qualitative choice behavior. In P. Zarembka (Ed.), Frontiers in Econometrics (pp. 105–142). Academic Press.";
 const MCFADDEN_1979: &str = "McFadden, D. (1979). Quantitative methods for analysing travel behaviour of individuals: Some recent developments. In D. A. Hensher & P. R. Stopher (Eds.), Behavioural Travel Modelling (pp. 279–318). Croom Helm.";
 
 fn manual(section: &str) -> ManualLink {
@@ -474,20 +474,20 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 value: shown,
                 caption: "McFadden R²".into(),
                 text: format!(
-                    "1 minus the residual deviance over the null deviance: adding {all} removes {} of the intercept-alone model's misfit.",
+                    "{} Adding {all} cuts the misfit by {}, compared with a model with no predictors.",
+                    if value >= 0.2 {
+                        "An excellent fit."
+                    } else {
+                        "A modest fit."
+                    },
                     percent(value)
                 ),
             }],
             vec![
                 Note {
                     tone: Tone::Warn,
-                    lead: "Not a share of variance explained,".into(),
-                    text: "and not on a linear model's R² scale: McFadden's values run much lower. McFadden (1979) described values of 0.2 to 0.4 as an excellent fit.".into(),
-                },
-                Note {
-                    tone: Tone::Plain,
-                    lead: "Other pseudo R²s".into(),
-                    text: "(Cox and Snell, Nagelkerke, Tjur) give other numbers for the same model, so a paper names the one it reports.".into(),
+                    lead: "Not the R² from OLS.".into(),
+                    text: "It is not the % of variance explained, and it runs much lower: 0.2 to 0.4 is already excellent (McFadden, 1979).".into(),
                 },
             ],
             "Pseudo R²",
@@ -830,10 +830,14 @@ mod tests {
         assert!(t.contains("p-value: < .00001"), "{t}");
         let t = text(&card_of(&f, Topic::Measure(Measure::PseudoR2)));
         assert!(
-            t.contains("adding weight and hp removes 77% of the intercept-alone model's misfit"),
+            t.contains("An excellent fit. Adding weight and hp cuts the misfit by 77%, compared with a model with no predictors."),
             "{t}"
         );
-        assert!(t.contains("not on a linear model's R² scale"), "{t}");
+        assert!(
+            t.contains("Not the R² from OLS. It is not the % of variance explained"),
+            "{t}"
+        );
+        assert!(!t.contains("Nagelkerke"), "{t}");
         let t = text(&card_of(&f, Topic::Measure(Measure::Aic)));
         assert!(
             t.contains("plus 2 for each number the model estimated (here three)"),

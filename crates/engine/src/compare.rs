@@ -1,5 +1,7 @@
 //! P8.7.4: Compare models. Linear models pinned in a session are put side by
-//! side: each term with its estimate and R's stars, R², adjusted R², AIC, BIC
+//! side (and, since P8.7o, logistic models, which are compared with the
+//! likelihood-ratio test in place of the F test, McFadden's R² and the
+//! deviance in place of R² and adjusted R²; the two kinds are never mixed): each term with its estimate and R's stars, R², adjusted R², AIC, BIC
 //! and the rows used, and a verdict in plain words: whether the rows used are
 //! the same (the comparison is not valid when they are not), and which model
 //! fits better (R's F test of nested models, AIC and BIC for any). Every
@@ -32,6 +34,8 @@ pub struct Pin {
     /// Rows used and R², to tell a model pinned twice.
     pub n: Option<f64>,
     pub r2: Option<f64>,
+    /// A logistic regression (`glm(..., family = binomial)`), not a linear model.
+    pub logistic: bool,
 }
 
 impl Eq for Pin {}
@@ -40,10 +44,6 @@ impl Pin {
     /// A pin of the model `facts` came from; `None` when RCraft has neither
     /// its object nor a call that may be run again.
     pub fn from_facts(f: &LmFacts) -> Option<Pin> {
-        // only linear models are compared for now (P8.7o)
-        if f.is_logistic() {
-            return None;
-        }
         if f.object.is_empty() && f.call.is_empty() {
             return None;
         }
@@ -53,7 +53,8 @@ impl Pin {
             data: f.data.clone(),
             formula: f.formula.clone(),
             n: f.n,
-            r2: f.r2,
+            r2: f.r2.or(f.mcfadden),
+            logistic: f.is_logistic(),
         })
     }
 
@@ -68,10 +69,14 @@ impl Pin {
 
 /// The R that compares `pins`: the printed version (`show`) or the one run
 /// out of sight to fill the window. `common` fits each model again on the
-/// rows every model can use.
+/// rows every model can use. `None` when linear and logistic models are mixed.
 pub fn code(pins: &[Pin], common: bool, show: bool) -> Option<String> {
+    let logistic = pins.first()?.logistic;
+    if pins.iter().any(|p| p.logistic != logistic) {
+        return None;
+    }
     let fits: Vec<Fit> = pins.iter().map(Pin::fit).collect();
-    model_compare::compare(&fits, common, show)
+    model_compare::compare(&fits, common, show, logistic)
 }
 
 /// Whether the models can be fitted again on the rows they share: they all
@@ -113,6 +118,8 @@ pub struct Table {
     pub models: Vec<(String, String)>,
     pub terms: Vec<TermRow>,
     pub fit: Vec<FitRow>,
+    /// Logistic models: the estimates are log odds.
+    pub logistic: bool,
 }
 
 /// The index of the smallest (or largest) value, when it is alone.
@@ -131,7 +138,7 @@ fn best_of(values: &[Option<f64>], lowest: bool) -> Option<usize> {
 /// Whether the measures can be compared across the models: the same rows and
 /// the same outcome.
 pub fn comparable(f: &CompareFacts) -> bool {
-    f.rows_same && f.response_same
+    f.rows_same && f.response_same && f.kind_same()
 }
 
 /// The coefficient of `model` named `name`.
@@ -195,17 +202,37 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
     );
     let ok = comparable(f);
     let pick = |v: &[Option<f64>], lowest: bool| if ok { best_of(v, lowest) } else { None };
-    let fit = vec![
-        FitRow {
-            name: "R²",
-            cells: shown(&r2, &|x| fixed(x, 3)),
-            best: None,
-        },
-        FitRow {
-            name: "Adjusted R²",
-            cells: shown(&adj, &|x| fixed(x, 3)),
-            best: pick(&adj, false),
-        },
+    let logistic = f.is_logistic();
+    let mut fit = if logistic {
+        // the deviance always falls when a term is added, so it names no best
+        let dev = col(|m| m.deviance);
+        vec![
+            FitRow {
+                name: "McFadden R²",
+                cells: shown(&r2, &|x| fixed(x, 3)),
+                best: None,
+            },
+            FitRow {
+                name: "Deviance",
+                cells: shown(&dev, &|x| fixed(x, 2)),
+                best: None,
+            },
+        ]
+    } else {
+        vec![
+            FitRow {
+                name: "R²",
+                cells: shown(&r2, &|x| fixed(x, 3)),
+                best: None,
+            },
+            FitRow {
+                name: "Adjusted R²",
+                cells: shown(&adj, &|x| fixed(x, 3)),
+                best: pick(&adj, false),
+            },
+        ]
+    };
+    fit.extend([
         FitRow {
             name: "AIC",
             cells: shown(&aic, &|x| fixed(x, 2)),
@@ -221,7 +248,7 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
             cells: shown(&n, &|x| num(x, 0)),
             best: None,
         },
-    ];
+    ]);
     Table {
         models: f
             .models
@@ -230,6 +257,7 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
             .collect(),
         terms,
         fit,
+        logistic,
     }
 }
 
@@ -265,9 +293,11 @@ impl Table {
             }
             out.push('\n');
         }
-        out.push_str(
-            "Note. Standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
-        );
+        out.push_str(if self.logistic {
+            "Note. Estimates are log odds; standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n"
+        } else {
+            "Note. Standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n"
+        });
         out
     }
 }
@@ -364,6 +394,16 @@ fn lowest(f: &CompareFacts, get: fn(&ModelRow) -> Option<f64>) -> Option<usize> 
 /// The verdict in plain words, from fixed rules over R's numbers.
 pub fn verdict(f: &CompareFacts) -> Vec<Note> {
     let mut out = Vec::new();
+    let logistic = f.is_logistic();
+    let (test, test_lead, r2) = if logistic {
+        (
+            "likelihood-ratio test",
+            "Likelihood-ratio test.",
+            "McFadden R²",
+        )
+    } else {
+        ("F test", "F test.", "R²")
+    };
     let counts: Vec<String> = f
         .models
         .iter()
@@ -381,6 +421,14 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
             ),
         ));
     }
+    if !f.kind_same() {
+        out.push(note(
+            Tone::Warn,
+            "Not the same kind of model.",
+            "Linear and logistic models are not compared: their fit measures and tests are worked on different scales. Pin models of one kind.",
+        ));
+        return out;
+    }
     if !f.response_same {
         let outcomes: Vec<String> = f
             .models
@@ -391,7 +439,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
             Tone::Warn,
             "Not the same outcome.",
             format!(
-                "{}. R², AIC, BIC and the F test only compare models of the same outcome, so no model is called better.",
+                "{}. {r2}, AIC, BIC and the {test} only compare models of the same outcome, so no model is called better.",
                 and_list(&outcomes)
             ),
         ));
@@ -399,7 +447,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
     }
     if !f.rows_same {
         let mut text = format!(
-            "The models used {} rows. AIC, BIC and the F test compare models fitted to the same rows: a model that left rows out (a value missing for one of its predictors) is judged on different cases, so this comparison is not valid and no model is called better.",
+            "The models used {} rows. AIC, BIC and the {test} compare models fitted to the same rows: a model that left rows out (a value missing for one of its predictors) is judged on different cases, so this comparison is not valid and no model is called better.",
             and_list(&counts)
         );
         if let Some(n) = f.rows_common.filter(|n| *n > 0.0) {
@@ -426,7 +474,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
         out.push(note(
             Tone::Plain,
             "Not nested.",
-            "Neither model is a special case of the other (one has a term the other lacks, and the reverse), so the F test does not apply. AIC and BIC do not need nesting: they compare any models fitted to the same rows and the same outcome.",
+            format!("Neither model is a special case of the other (one has a term the other lacks, and the reverse), so the {test} does not apply. AIC and BIC do not need nesting: they compare any models fitted to the same rows and the same outcome."),
         ));
     } else {
         // read up the chain, stopping at the first test that is not significant
@@ -443,21 +491,30 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
             } else {
                 and_list(&terms)
             };
-            let reading = if better {
-                "The extra terms improve the fit by more than chance would (p below .05), so the larger model fits better."
+            let reading = match (better, logistic) {
+                (true, false) => "The extra terms improve the fit by more than chance would (p below .05), so the larger model fits better.",
+                (false, false) => "The extra terms do not improve the fit by more than chance would (p of .05 or more), so the smaller model is enough.",
+                (true, true) => "The extra terms lower the deviance (the misfit) by more than chance would (p below .05), so the larger model fits better.",
+                (false, true) => "The extra terms do not lower the deviance (the misfit) by more than chance would (p of .05 or more), so the smaller model is enough.",
+            };
+            // for logistic models `f` holds the drop in deviance, the chi-square
+            let stat = if logistic {
+                format!("χ²({}) = {}", num(s.df, 0), num(s.f, 2))
             } else {
-                "The extra terms do not improve the fit by more than chance would (p of .05 or more), so the smaller model is enough."
+                format!(
+                    "F({}, {}) = {}",
+                    num(s.df, 0),
+                    num(s.df_resid, 0),
+                    num(s.f, 2)
+                )
             };
             out.push(note(
                 if better { Tone::Good } else { Tone::Plain },
-                "F test.",
+                test_lead,
                 format!(
-                    "{} adds {what} to {}. F({}, {}) = {}, {}. {reading}",
+                    "{} adds {what} to {}. {stat}, {}. {reading}",
                     big.label,
                     small.label,
-                    num(s.df, 0),
-                    num(s.df_resid, 0),
-                    num(s.f, 2),
                     p_label(s.p),
                 ),
             ));
@@ -477,7 +534,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
             };
             out.push(note(
                 Tone::Good,
-                &format!("The F test prefers {}.", m.label),
+                &format!("The {test} prefers {}.", m.label),
                 format!("The model {} is the one to keep, {word}.", m.formula),
             ));
         }
@@ -507,7 +564,11 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
     out.push(note(
         Tone::Plain,
         "Read with care.",
-        "Lower AIC and BIC are better; R² never falls when a term is added, so it cannot choose, and adjusted R² charges for each term. A better fit is not a correct model: look at each model's Model checks, and choose by what the model is for.",
+        if logistic {
+            "Lower AIC and BIC are better. A better fit is not a correct model: look at each model's Model checks, and choose by what the model is for."
+        } else {
+            "Lower AIC and BIC are better; R² never falls when a term is added, so it cannot choose, and adjusted R² charges for each term. A better fit is not a correct model: look at each model's Model checks, and choose by what the model is for."
+        },
     ));
     out
 }
@@ -519,9 +580,14 @@ pub const SCHWARZ: &str =
     "Schwarz, G. (1978). Estimating the dimension of a model. The Annals of Statistics, 6(2), 461–464.";
 pub const BURNHAM_ANDERSON: &str = "Burnham, K. P., & Anderson, D. R. (2002). Model Selection and Multimodel Inference: A Practical Information-Theoretic Approach (2nd ed.). Springer.";
 
-/// Why the comparison is worked as it is, with the references.
-pub fn sources() -> Vec<&'static str> {
-    vec![crate::explain::FOX, BURNHAM_ANDERSON, AKAIKE, SCHWARZ]
+/// Why the comparison is worked as it is, with the references; logistic
+/// models add the likelihood-ratio test's and McFadden's R²'s.
+pub fn sources(logistic: bool) -> Vec<&'static str> {
+    let mut out = vec![crate::explain::FOX, BURNHAM_ANDERSON, AKAIKE, SCHWARZ];
+    if logistic {
+        out.extend([crate::logit::HOSMER, crate::logit::MCFADDEN]);
+    }
+    out
 }
 
 /// Where the manual says more.
@@ -592,6 +658,7 @@ mod tests {
             rows_same: true,
             rows_common: Some(32.0),
             response_same: true,
+            kind: "lm".into(),
             refit: false,
             nested: vec![1, 2],
             steps: vec![rcraft_rproto::compare::Step {
@@ -612,6 +679,62 @@ mod tests {
             .map(|n| format!("{} {}", n.lead, n.text))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// am ~ wt against am ~ wt + hp in mtcars, R's numbers.
+    fn logit_pair() -> CompareFacts {
+        let mut f = two();
+        f.kind = "binomial logit".into();
+        for m in &mut f.models {
+            m.response = "am".into();
+            m.adj_r2 = None;
+        }
+        f.models[0].formula = "am ~ wt".into();
+        f.models[0].r2 = Some(0.556414454731077);
+        f.models[0].deviance = Some(19.1760848074451);
+        f.models[1].formula = "am ~ wt + hp".into();
+        f.models[1].r2 = Some(0.767310373907582);
+        f.models[1].deviance = Some(10.059110472267);
+        f.steps[0] = rcraft_rproto::compare::Step {
+            from: 1,
+            to: 2,
+            df: 1.0,
+            df_resid: 29.0,
+            sum_sq: None,
+            f: 9.11697433517809,
+            p: 0.00253248481199101,
+        };
+        f
+    }
+
+    #[test]
+    fn logistic_models_get_the_likelihood_ratio_test_and_mcfadden() {
+        let f = logit_pair();
+        let text = words(&verdict(&f));
+        assert!(
+            text.contains("Likelihood-ratio test. Model 2 adds drat to Model 1. χ²(1) = 9.12, p-value: 0.00253."),
+            "{text}"
+        );
+        assert!(text.contains("lower the deviance (the misfit)"));
+        assert!(text.contains("The likelihood-ratio test prefers Model 2."));
+        assert!(!text.contains("F test") && !text.contains("F("), "{text}");
+        let t = table(&f, 2);
+        let names: Vec<&str> = t.fit.iter().map(|r| r.name).collect();
+        assert_eq!(
+            names,
+            ["McFadden R²", "Deviance", "AIC", "BIC", "Rows used"]
+        );
+        assert_eq!(t.fit[0].cells, ["0.556", "0.767"]);
+        assert_eq!(t.fit[1].cells, ["19.18", "10.06"]);
+        assert!(t.text().contains("Estimates are log odds"));
+        assert_eq!(sources(true).len(), sources(false).len() + 2);
+        // a mix of kinds is not compared
+        let mut mixed = logit_pair();
+        mixed.kind = "lm + binomial logit".into();
+        let text = words(&verdict(&mixed));
+        assert!(text.contains("Not the same kind of model."), "{text}");
+        assert!(!text.contains("prefers"));
+        assert!(table(&mixed, 2).fit.iter().all(|r| r.best.is_none()));
     }
 
     #[test]

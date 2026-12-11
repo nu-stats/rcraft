@@ -7,11 +7,15 @@
 //! compare   <models> <1 when refit on the rows every model can use>
 //! rows      same|differ <rows every model used>
 //! response  same|differ
+//! kind      <each kind once, joined by " + ": "lm", or "binomial logit" for a
+//!           logistic model>
 //! model     <i> <label> <formula> <outcome> <n> <rank> <df resid> <deviance>
 //!           <R²> <adjusted R²> <sigma> <logLik> <AIC> <BIC>
 //! coef      <i> <term> <estimate> <se> <p>
 //! nested    none | <model numbers, smallest model first>
 //! step      <from> <to> <df> <res df> <sum of squares> <F> <p>
+//!           (for logistic models: the drop in deviance, the likelihood-ratio
+//!           chi-square, in the F place, and NA for the sum of squares)
 //! ```
 //!
 //! Nothing here trusts the text: counts and lengths are capped, and anything
@@ -55,7 +59,8 @@ pub struct Coef {
     pub p: f64,
 }
 
-/// R's F test of a larger model against the next smaller one.
+/// R's F test of a larger model against the next smaller one; for logistic
+/// models the likelihood-ratio test, with its chi-square in `f`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     /// The smaller and the larger model, by number from 1.
@@ -78,6 +83,9 @@ pub struct CompareFacts {
     pub rows_common: Option<f64>,
     /// Whether every model has the same outcome.
     pub response_same: bool,
+    /// The kinds of model, each once, as R names them: "lm", "binomial logit"
+    /// (empty when R did not say, which reads as linear).
+    pub kind: String,
     /// Whether the numbers are from models refit on the rows they share.
     pub refit: bool,
     /// The models by number, smallest first, when each is nested in the next
@@ -113,6 +121,17 @@ impl CompareFacts {
     pub fn model(&self, i: usize) -> Option<&ModelRow> {
         self.models.get(i.checked_sub(1)?)
     }
+
+    /// Whether every model is a logistic regression: `glm(..., family =
+    /// binomial)` with the logit link.
+    pub fn is_logistic(&self) -> bool {
+        self.kind == "binomial logit"
+    }
+
+    /// Whether the models are of one kind (linear, or all logistic).
+    pub fn kind_same(&self) -> bool {
+        matches!(self.kind.as_str(), "" | "lm" | "binomial logit")
+    }
 }
 
 /// Reads the text R printed. `None` when it is not a comparison of at least
@@ -136,6 +155,7 @@ pub fn parse_compare(text: &str) -> Option<CompareFacts> {
                 facts.rows_common = number(next()).filter(|n| *n >= 0.0);
             }
             "response" => facts.response_same = next() == Some("same"),
+            "kind" => facts.kind = words(next()),
             "model" if facts.models.len() < MAX_MODELS => {
                 // the models come in order, 1, 2, 3, ...
                 if index(next()) != Some(facts.models.len() + 1) {
@@ -298,5 +318,35 @@ mod tests {
             .chain((1..=9).map(|i| format!("model\t{i}\tM\tf\ty\t3\t2\t1\t1\t1\t1\t1\t1\t1\t1\n")))
             .collect();
         assert!(parse_compare(&many).is_some_and(|f| f.models.len() == MAX_MODELS));
+    }
+
+    const LOGIT: &str = "compare\t2\t0\n\
+        rows\tsame\t32\n\
+        response\tsame\n\
+        kind\tbinomial logit\n\
+        model\t1\tModel 1\tam ~ wt\tam\t32\t2\t30\t19.1760848074451\t0.556414454731077\tNA\tNA\t-9.58804240372254\t23.1760848074451\t26.1075566130445\n\
+        coef\t1\t(Intercept)\t12.0403696589627\t4.50970610474971\t0.00758785837601803\n\
+        coef\t1\twt\t-4.02396994032789\t1.43641578432092\t0.00508819828847659\n\
+        model\t2\tModel 2\tam ~ wt + hp\tam\t32\t3\t29\t10.059110472267\t0.767310373907582\tNA\tNA\t-5.02955523613349\t16.059110472267\t20.4563181806662\n\
+        coef\t2\thp\t0.0362555960822165\t0.0177341536507693\t0.0409146464590299\n\
+        nested\t1 2\n\
+        step\t1\t2\t1\t29\tNA\t9.11697433517809\t0.00253248481199101\n";
+
+    #[test]
+    fn logistic_models_read_back_with_the_likelihood_ratio_test() {
+        let f = parse_compare(LOGIT).unwrap_or_default();
+        assert!(f.is_logistic() && f.kind_same());
+        assert_eq!(f.models.len(), 2);
+        assert_eq!(f.models[1].adj_r2, None);
+        assert_eq!(f.models[1].r2, Some(0.767310373907582));
+        let s = &f.steps[0];
+        assert_eq!((s.from, s.to, s.df, s.sum_sq), (1, 2, 1.0, None));
+        assert!((s.f - 9.11697433517809).abs() < 1e-12 && s.p < 0.003);
+        // no kind line reads as linear; a mix is not one kind
+        let old = parse_compare(TWO).unwrap_or_default();
+        assert!(!old.is_logistic() && old.kind_same());
+        let mixed = parse_compare(&LOGIT.replace("binomial logit\n", "lm + binomial logit\n"))
+            .unwrap_or_default();
+        assert!(!mixed.is_logistic() && !mixed.kind_same());
     }
 }
