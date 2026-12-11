@@ -79,6 +79,8 @@ pub const MAX_QQ: usize = 500;
 pub const MAX_SMOOTH: usize = 100;
 /// Most calibration groups read.
 pub const MAX_CAL: usize = 10;
+/// Most binned-residual groups read.
+pub const MAX_BINS: usize = 20;
 
 /// Which kind of model the numbers are from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -182,6 +184,12 @@ pub struct LmFacts {
     /// A logistic model's calibration groups: each group's average fitted
     /// chance, the share of it that was yes, and its rows (P8.7o step 3).
     pub calibration: Vec<[f64; 3]>,
+    /// The Wilson 95% interval of each calibration group's share, one for
+    /// each of [`LmFacts::calibration`] (P8.7o.3).
+    pub calibration_ci: Vec<[f64; 2]>,
+    /// A logistic model's binned residuals: each group's average fitted
+    /// chance, average miss, rows, and the 95% bound of the miss (P8.7o.3).
+    pub bins: Vec<[f64; 4]>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -534,9 +542,35 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             }
             "cal" if facts.calibration.len() < MAX_CAL => {
                 let (p, obs, n) = (number(next()), number(next()), number(next()));
-                if let (Some(p), Some(obs), Some(n)) = (p, obs, n) {
-                    if (0.0..=1.0).contains(&p) && (0.0..=1.0).contains(&obs) && n > 0.0 {
+                let (lo, hi) = (number(next()), number(next()));
+                if let (Some(p), Some(obs), Some(n), Some(lo), Some(hi)) = (p, obs, n, lo, hi) {
+                    let unit = 0.0..=1.0;
+                    if unit.contains(&p)
+                        && unit.contains(&obs)
+                        && n > 0.0
+                        && unit.contains(&lo)
+                        && unit.contains(&hi)
+                        && lo <= hi
+                    {
                         facts.calibration.push([p, obs, n]);
+                        facts.calibration_ci.push([lo, hi]);
+                    }
+                }
+            }
+            "bin" if facts.bins.len() < MAX_BINS => {
+                let (p, miss, n, bound) = (
+                    number(next()),
+                    number(next()),
+                    number(next()),
+                    number(next()),
+                );
+                if let (Some(p), Some(miss), Some(n), Some(bound)) = (p, miss, n, bound) {
+                    if (0.0..=1.0).contains(&p)
+                        && (-1.0..=1.0).contains(&miss)
+                        && n > 0.0
+                        && bound >= 0.0
+                    {
+                        facts.bins.push([p, miss, n, bound]);
                     }
                 }
             }
@@ -837,6 +871,30 @@ mod tests {
             .chain(std::iter::once(terms.to_string()))
             .collect();
         assert!(parse_lm(&many).unwrap_or_default().cov.is_empty());
+    }
+    #[test]
+    fn calibration_groups_and_binned_residuals_read_back_and_odd_ones_are_left_out() {
+        let terms = "term\ta\t1\t1\t1\t0.5\t0\t2\n";
+        let text = format!(
+            "kind\tlogit\n{terms}\
+             cal\t0.4\t0.6\t5\t0.23\t0.88\n\
+             cal\t0.4\t0.6\t5\t0.9\t0.2\n\
+             cal\t0.4\t0.6\t5\n\
+             cal\t0.4\t1.6\t5\t0.2\t0.9\n\
+             bin\t0.12\t0.018\t7\t0.24\n\
+             bin\t0.12\t-1.5\t7\t0.24\n\
+             bin\t0.12\t0.018\t0\t0.24\n\
+             bin\t0.12\t0.018\t7\t-0.1\n"
+        );
+        let f = parse_lm(&text).unwrap_or_default();
+        assert_eq!(f.calibration, [[0.4, 0.6, 5.0]]);
+        assert_eq!(f.calibration_ci, [[0.23, 0.88]]);
+        assert_eq!(f.bins, [[0.12, 0.018, 7.0, 0.24]]);
+        // at most 20 groups are read
+        let many: String = std::iter::once(format!("kind\tlogit\n{terms}"))
+            .chain((0..30).map(|_| "bin\t0.5\t0\t3\t0.1\n".to_string()))
+            .collect();
+        assert_eq!(parse_lm(&many).unwrap_or_default().bins.len(), MAX_BINS);
     }
     #[test]
     fn odd_text_gives_no_facts_and_no_panic() {

@@ -455,6 +455,39 @@ fn a_logistic_models_visualizations_are_rs_numbers_and_their_code_runs() {
     for (i, g) in f.calibration.iter().enumerate() {
         assert!(close(g[0], cal[i]) && close(g[1], cal[half + i]), "{g:?}");
     }
+    // each group's interval is Wilson's, as prop.test() without the
+    // continuity correction gives it
+    let wilson = numbers(
+        &mut e,
+        "local({ p <- fitted(fit); y <- fit$y; k <- max(2L, min(10L, length(p) %/% 5L)); \
+         br <- unique(quantile(p, seq(0, 1, length.out = k + 1L), names = FALSE)); \
+         g <- cut(p, br, include.lowest = TRUE); x <- tapply(y, g, sum); s <- tabulate(g, nbins = nlevels(g)); \
+         suppressWarnings(unlist(lapply(seq_along(s), function(i) prop.test(x[[i]], s[[i]], correct = FALSE)$conf.int))) })",
+    );
+    assert_eq!(f.calibration_ci.len() * 2, wilson.len());
+    for (i, ci) in f.calibration_ci.iter().enumerate() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(
+            near(ci[0], wilson[2 * i]) && near(ci[1], wilson[2 * i + 1]),
+            "{ci:?} {wilson:?}"
+        );
+    }
+    // the binned residuals (Gelman and Hill 2007): groups of nearly equal
+    // size in the order of the fitted chances, each one's average miss
+    let bins = numbers(
+        &mut e,
+        "local({ p <- fitted(fit); y <- fit$y; n <- length(p); k <- max(2L, min(20L, floor(sqrt(n)))); \
+         g <- ceiling(rank(p, ties.method = 'first') * k / n); \
+         c(tapply(p, g, mean), tapply(y - p, g, mean), qnorm(0.975) * sqrt(tapply(p, g, mean) * (1 - tapply(p, g, mean)) / tabulate(g))) })",
+    );
+    assert_eq!(f.bins.len() * 3, bins.len(), "{:?}", f.bins);
+    let k = f.bins.len();
+    for (i, b) in f.bins.iter().enumerate() {
+        assert!(
+            close(b[0], bins[i]) && close(b[1], bins[k + i]) && close(b[3], bins[2 * k + i]),
+            "{b:?} {bins:?}"
+        );
+    }
 
     // every tile's code runs in R, with each control as the reader may set it
     let table = lv::table(&f).unwrap_or_else(|| panic!("no table"));

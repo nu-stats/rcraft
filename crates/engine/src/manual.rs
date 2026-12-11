@@ -191,6 +191,7 @@ pub const PICTURES: &[Picture] = &[
     picture!("logit-shelf.png"),
     picture!("logit-odds.png"),
     picture!("logit-levels.png"),
+    picture!("logit-misses.png"),
     picture!("dialog-histogram.png"),
     picture!("graph-histogram.png"),
     picture!("data-tab.png"),
