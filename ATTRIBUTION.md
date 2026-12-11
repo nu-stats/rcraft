@@ -16,6 +16,8 @@ redistribution. Prefer art drawn in code over image files.
 | `assets/fonts/inter/Inter-Regular.ttf` | The Inter Project Authors (Rasmus Andersson) | github.com/rsms/inter release v4.1 (`extras/ttf`), unmodified | SIL Open Font License 1.1 (`assets/fonts/inter/OFL.txt`) |
 | `assets/fonts/inter/Inter-SemiBold.ttf` | The Inter Project Authors (Rasmus Andersson) | github.com/rsms/inter release v4.1 (`extras/ttf`), unmodified | SIL Open Font License 1.1 |
 | `assets/fonts/inter/OFL.txt` | The Inter Project Authors | the licence that comes with the fonts | SIL Open Font License 1.1 |
+| `assets/fonts/cascadia/CascadiaMono-Regular.ttf` | Microsoft Corporation | github.com/microsoft/cascadia-code release v2407.24 (`ttf/static`), unmodified | SIL Open Font License 1.1 (`assets/fonts/cascadia/OFL.txt`) |
+| `assets/fonts/cascadia/OFL.txt` | Microsoft Corporation | the licence in the cascadia-code repository at v2407.24 | SIL Open Font License 1.1 |
 
 ## Rust libraries for compressed data files
 
@@ -51,3 +53,8 @@ so RCraft looks the same on Windows, macOS and Linux. The Open Font License
 allows bundling the fonts with software; they are not sold on their own. The
 licence text is `assets/fonts/inter/OFL.txt`. The owner chose Inter and said
 yes to bundling it on 2026-12-05.
+
+Code and R's output use Cascadia Mono Regular, also compiled in whole and
+unchanged, so the desktop and the browser edition show the same fixed-width
+font. The licence text is `assets/fonts/cascadia/OFL.txt`. The owner said yes
+to bundling it on 2026-12-11.
