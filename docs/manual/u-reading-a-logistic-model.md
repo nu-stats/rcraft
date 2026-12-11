@@ -29,6 +29,7 @@ A logistic model predicts the log odds that the outcome is "yes": for a 0/1 outc
 
 - **Odds ratio**: the coefficient raised to e. The odds are multiplied by it for each unit more of the predictor: 1.04 means 4% higher odds, 0.5 halves them, 1 is no change.
 - **Odds, not probabilities**: doubling the odds does not double the probability. How far the probability moves depends on where it starts.
+- **Per unit**: a coefficient is per one unit of its predictor. When the odds ratio per unit is very close to 1 (a tiny effect, such as 1.04 per horsepower), the card reminds you that a larger amount (per 10, 100 or 1,000) can make it more intuitive; when it is very far from 1 (such as 0.00031 per 1,000 lb), a smaller amount.
 - **The divide-by-4 rule**: a coefficient divided by 4 is the most one unit can move the probability, a move that happens only near 50% (Gelman and Hill, 2007). The card gives it for a numeric predictor when it is under 100 points.
 - **SE**, **z value** and **p-value**: as in a linear model, with z in place of t.
 
@@ -97,12 +98,15 @@ Under the model checks a **Visualizations** shelf shows the figures and the tabl
 - **Odds ratios**: a dot for each predictor with its 95% interval, on a scale marked "Multiplies the odds by". The line at 1 is no change; dots to its left lower the odds and dots to its right raise them. The scale is logarithmic, so 2 and 0.5 sit the same distance from 1. **Per** picks the step: 1 standard deviation (the default, so predictors measured in different units can be compared), 1 unit, or a step you type for each predictor.
 - **Predicted chance**: the chance of the outcome along one predictor, with its 95% band, the other predictors held at their means. **Along** picks the predictor.
 - **Chance at chosen levels**: the same curve drawn once for each level of a second predictor, as Stata's `margins` with `marginsplot` would show. **Lines at** picks the predictor, and the levels are low, mean and high (one standard deviation below and above the mean), the quartiles, or values you type. Under the figure a table gives the chance at low, mean and high values of the first predictor for each line, and a worked example shows one of its numbers worked out by hand: the log odds as the sum of the model's coefficients times the values, then the chance as 1 / (1 + e^(−log odds)).
-- **Calibration**: the rows split into up to 10 groups by their predicted chance (fewer when there are under 50 rows, so each group has at least 5); for each group, its average predicted chance against the share that was yes. Points near the diagonal mean the predicted chances match what happened in these data (Steyerberg, 2019; Van Calster and others, 2019).
-- **APA table**: odds ratios, their 95% intervals, z and p, with a note giving N, McFadden's R² and the likelihood-ratio test. It has **Save as Word** and **Save as CSV**.
+- **Calibration**: the rows split into up to 10 groups by their predicted chance (fewer when there are under 50 rows, so each group has at least 5); for each group, its average predicted chance against the share that was yes. Points near the diagonal mean the predicted chances match what happened in these data (Steyerberg, 2019; Van Calster and others, 2019). The line through each dot is the 95% interval of that group's share (Wilson, 1927); a line that crosses the dashed line is a miss chance alone could give.
+- **Misses by group**: the binned residuals of Gelman and Hill (2007). The rows are sorted by their predicted chance into groups of nearly equal size (the square root of the rows, rounded down, 2 to 20; shown from 20 rows), and each dot is a group's average miss, what happened minus the predicted chance, against its average predicted chance. The gray lines are 95% bounds; with a model that fits, about 1 group in 20 falls outside them by chance alone, and a run of dots on one side hints at a pattern the model misses.
+- **APA table**: odds ratios, z, p and, in the last column, their 95% intervals, with a note giving N, McFadden's R² and the likelihood-ratio test. It has **Save as Word** and **Save as CSV**.
 - **What would it predict?**: a slider for each predictor; the card shows the predicted chance and its 95% interval as you move them.
 
 ![Chance at chosen levels: the chance along one predictor at low, mean and high levels of another](images/logit-levels.png)
 
 ![The odds-ratio card, per 1 standard deviation](images/logit-odds.png)
+
+![Misses by group: each group's average miss with its 95% bounds](images/logit-misses.png)
 
 On hold: lines at each level of a factor, and factor predictors in the tiles of predicted chances. Compare models works on linear models for now.

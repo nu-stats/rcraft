@@ -437,6 +437,9 @@ local({
         # P8.7o step 3: the calibration picture's groups
         out <- c(out, tryCatch(glm_calibration(m, num, line),
                                error = function(e) character()))
+        # the binned residuals: each group's average miss and its 95% bound
+        out <- c(out, tryCatch(glm_bins(m, num, line),
+                               error = function(e) character()))
       }
       mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
     }
@@ -488,8 +491,9 @@ local({
   # P8.7o step 3: the calibration picture of a logistic model of 0/1 rows:
   # the rows put into groups by their fitted chance (at most 10, about 5 rows
   # or more each, cut at the fitted chances' quantiles), each group's average
-  # fitted chance, the share of it that was yes, and its rows. `cal` lines;
-  # none when fewer than 2 groups come out. The shelf's R uses the same rule.
+  # fitted chance, the share of it that was yes, its rows, and the Wilson
+  # 95% interval of that share (Wilson 1927). `cal` lines; none when fewer
+  # than 2 groups come out. The shelf's R uses the same rule.
   glm_calibration <- function(m, num, line) {
     p <- stats::fitted(m)
     y <- m$y
@@ -504,7 +508,37 @@ local({
     size <- tabulate(g, nbins = nlevels(g))
     ok <- which(size > 0L & is.finite(pred) & is.finite(obs))
     if (length(ok) < 2L) return(character())
-    vapply(ok, function(i) line("cal", num(pred[[i]]), num(obs[[i]]), num(size[[i]])), "")
+    z <- stats::qnorm(0.975)
+    vapply(ok, function(i) {
+      o <- obs[[i]]
+      s <- size[[i]]
+      d <- 1 + z^2 / s
+      mid <- (o + z^2 / (2 * s)) / d
+      half <- z * sqrt(o * (1 - o) / s + z^2 / (4 * s^2)) / d
+      line("cal", num(pred[[i]]), num(o), num(s), num(max(0, mid - half)), num(min(1, mid + half)))
+    }, "")
+  }
+  # P8.7o.3: the binned residuals of a logistic model of 0/1 rows (Gelman
+  # and Hill 2007, 5.6): the rows sorted by fitted chance and put into k
+  # groups of nearly equal size, k = sqrt(n) rounded down, 2 to 20; for each
+  # group its average fitted chance, its average miss (y minus the fitted
+  # chance), its rows and the 95% bound of that average, z sqrt(p (1 - p) / n).
+  # `bin` lines; none under 20 rows. The shelf's R uses the same rule.
+  glm_bins <- function(m, num, line) {
+    p <- stats::fitted(m)
+    y <- m$y
+    n <- length(p)
+    if (n < 20L || length(y) != n || !all(is.finite(p))) return(character())
+    k <- max(2L, min(20L, as.integer(floor(sqrt(n)))))
+    g <- integer(n)
+    g[order(p)] <- ceiling(seq_len(n) * k / n)
+    z <- stats::qnorm(0.975)
+    vapply(seq_len(k), function(j) {
+      i <- which(g == j)
+      pb <- mean(p[i])
+      line("bin", num(pb), num(mean(y[i] - p[i])), num(length(i)),
+           num(z * sqrt(pb * (1 - pb) / length(i))))
+    }, "")
   }
   # P8.7o step 2: the checks of a logistic model of 0/1 rows, by fixed rules
   # in base R, in lm_checks()'s lines with these kinds:

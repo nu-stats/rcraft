@@ -1,9 +1,10 @@
 //! P8.7o step 3: the Visualizations shelf of a logistic model in Results, the
 //! counterpart of [`crate::visuals`] for `glm(..., family = binomial)` with
-//! the logit link. Six tiles, each drawn from the model's own numbers (R's,
+//! the logit link. Seven tiles, each drawn from the model's own numbers (R's,
 //! sent with the summary, see [`rcraft_rproto::model`]): the odds ratios per
 //! a step the reader picks, the chance along one predictor, the chance at
-//! chosen levels of a second predictor (the "margins" picture), calibration,
+//! chosen levels of a second predictor (the "margins" picture), calibration
+//! with each group's interval, the binned residuals ("misses by group"),
 //! a table for a paper and a "what would it predict?" panel. Every interval
 //! is a Wald 95% interval worked on the log-odds scale and turned into odds
 //! ratios or chances at the end, as `predict(..., type = "link", se.fit =
@@ -191,6 +192,7 @@ pub fn offered(f: &LmFacts) -> Vec<Viz> {
             Viz::Chance | Viz::ChanceIf => movable > 0,
             Viz::AtLevels => movable > 1,
             Viz::Calibration => f.calibration.len() >= 2,
+            Viz::Misses => f.bins.len() >= 2,
             _ => false,
         })
         .collect()
@@ -244,15 +246,16 @@ pub fn or_text(x: f64) -> String {
     format!("{x:.places$}")
 }
 
-/// An odds ratio as a picture and its reading show it: two significant
-/// digits (12, 1.1, 0.13, 0.00037), a whole number from 10 up.
+/// An odds ratio as a picture and its reading show it: two decimals from 1
+/// to 10, so one near 1 still shows its size (1.04, not 1.0), a whole
+/// number from 10 up (12), two significant digits below 1 (0.13, 0.00037).
 pub fn or_short(x: f64) -> String {
     if !(x.is_finite() && x > 0.0) {
         "NA".into()
     } else if x >= 10.0 {
         format!("{x:.0}")
     } else if x >= 1.0 {
-        format!("{x:.1}")
+        format!("{x:.2}")
     } else {
         or_text(x)
     }
@@ -568,6 +571,14 @@ pub struct ChanceChart {
     pub y_label: String,
     /// The key's title (the predictor whose levels the lines show).
     pub key: String,
+    /// A 95% interval drawn through a dot: x, low, high (calibration).
+    pub bars: Vec<[f64; 3]>,
+    /// Bounds drawn as a gray line above and below 0: x and the bound
+    /// (binned residuals).
+    pub bounds: Vec<[f64; 2]>,
+    /// The y axis's ends when it is not 0% to 100% (binned residuals: a
+    /// miss, either side of 0, with a dashed line at 0).
+    pub y_span: Option<(f64, f64)>,
 }
 
 fn setting<'a>(set: &'a [Setting], name: &str) -> Option<&'a Setting> {
@@ -947,6 +958,12 @@ pub fn calibration_chart(f: &LmFacts) -> Option<ChanceChart> {
     let yes = if f.yes.is_empty() { "1" } else { &f.yes };
     Some(ChanceChart {
         dots: f.calibration.clone(),
+        bars: f
+            .calibration
+            .iter()
+            .zip(&f.calibration_ci)
+            .map(|(g, ci)| [g[0], ci[0], ci[1]])
+            .collect(),
         diagonal: true,
         x_label: "Predicted chance, the group's average".into(),
         y_label: format!("Share that was {yes}"),
@@ -965,10 +982,11 @@ pub fn calibration_reading(f: &LmFacts) -> String {
     let sizes: Vec<f64> = f.calibration.iter().map(|g| g[2]).collect();
     let small = sizes.iter().copied().fold(f64::INFINITY, f64::min);
     let big = sizes.iter().copied().fold(0.0_f64, f64::max);
-    if let Some(g) = f
+    if let Some((g, ci)) = f
         .calibration
         .iter()
-        .max_by(|a, b| (a[1] - a[0]).abs().total_cmp(&(b[1] - b[0]).abs()))
+        .zip(&f.calibration_ci)
+        .max_by(|(a, _), (b, _)| (a[1] - a[0]).abs().total_cmp(&(b[1] - b[0]).abs()))
     {
         text.push_str(&format!(
             " The biggest miss is the group predicted at {} on average, where {} were {yes} ({} rows).",
@@ -976,10 +994,26 @@ pub fn calibration_reading(f: &LmFacts) -> String {
             pct(g[1]),
             num(g[2], 0)
         ));
+        // whether the group's 95% interval reaches what the model predicted
+        text.push_str(&if (ci[0]..=ci[1]).contains(&g[0]) {
+            format!(
+                " Its 95% interval, {} to {}, includes the predicted {}, so a miss that size is within what chance alone gives a group this small.",
+                pct(ci[0]),
+                pct(ci[1]),
+                pct(g[0])
+            )
+        } else {
+            format!(
+                " Its 95% interval, {} to {}, leaves out the predicted {}.",
+                pct(ci[0]),
+                pct(ci[1]),
+                pct(g[0])
+            )
+        });
     }
     text.push_str(HOW);
     text.push_str(&format!(
-        "each dot is one group. Across is the chance the model predicted for it, on average; up is the share of it that was {yes}. On the dashed line the two match; above it {yes} was more common than predicted, below it less common. A bigger dot has more rows."
+        "each dot is one group. Across is the chance the model predicted for it, on average; up is the share of it that was {yes}. On the dashed line the two match; above it {yes} was more common than predicted, below it less common. A bigger dot has more rows; the line through it is the 95% interval of its share, and a line that crosses the dashed line is a miss chance alone could give."
     ));
     if small.is_finite() && small < 20.0 {
         let rows = if (big - small).abs() < 0.5 {
@@ -992,6 +1026,76 @@ pub fn calibration_reading(f: &LmFacts) -> String {
             pct(1.0 / small)
         ));
     }
+    text
+}
+
+// ---- misses by group ----
+
+/// The binned residuals (Gelman and Hill 2007): each group's average miss
+/// against its average predicted chance, with the 95% bounds either side of 0.
+pub fn misses_chart(f: &LmFacts) -> Option<ChanceChart> {
+    if f.bins.len() < 2 {
+        return None;
+    }
+    // the y axis: every miss and bound inside, the same either side of 0
+    let top = f
+        .bins
+        .iter()
+        .map(|b| b[1].abs().max(b[3]))
+        .fold(0.0_f64, f64::max)
+        .max(0.01)
+        * 1.15;
+    Some(ChanceChart {
+        dots: f.bins.iter().map(|b| [b[0], b[1], b[2]]).collect(),
+        bounds: f.bins.iter().map(|b| [b[0], b[3]]).collect(),
+        y_span: Some((-top, top)),
+        x_label: "Predicted chance, the group's average".into(),
+        y_label: "Average miss in percentage points: what happened minus the predicted chance"
+            .into(),
+        ..ChanceChart::default()
+    })
+}
+
+/// Reading the binned residuals.
+pub fn misses_reading(f: &LmFacts) -> String {
+    let yes = if f.yes.is_empty() { "1" } else { &f.yes };
+    let k = f.bins.len();
+    let outside: Vec<&[f64; 4]> = f.bins.iter().filter(|b| b[1].abs() > b[3]).collect();
+    let mut text = format!(
+        "The rows are sorted by their predicted chance that {} and put into {} groups of about {} rows. ",
+        event(f),
+        num(k as f64, 0),
+        num(f.bins.iter().map(|b| b[2]).sum::<f64>() / k.max(1) as f64, 0),
+    );
+    text.push_str(&match outside.as_slice() {
+        [] => format!(
+            "Every group's average miss is inside its 95% bounds: in no range of predicted chances does {yes} happen clearly more or less often than predicted."
+        ),
+        some => {
+            let groups: Vec<String> = some
+                .iter()
+                .map(|b| {
+                    format!(
+                        "the group predicted at {} on average, where {yes} came {:.0} points {} often than that",
+                        pct(b[0]),
+                        (b[1] * 100.0).abs(),
+                        if b[1] > 0.0 { "more" } else { "less" }
+                    )
+                })
+                .collect();
+            format!(
+                "{} of {} groups {} outside the 95% bounds: {}.",
+                num(some.len() as f64, 0),
+                num(k as f64, 0),
+                if some.len() == 1 { "is" } else { "are" },
+                and_list(&groups)
+            )
+        }
+    });
+    text.push_str(HOW);
+    text.push_str(&format!(
+        "each dot is one group. Across is the chance the model predicted for its rows, on average; up is the average miss: the share that was {yes} minus that predicted chance, so 0 is a perfect match. The gray lines are 95% bounds: with a model that fits, about 1 group in 20 falls outside them by chance alone. Several dots outside on the same side, or a run of dots above or below 0 at one end, suggest a pattern the model misses, such as a curve in a predictor."
+    ));
     text
 }
 
@@ -1068,13 +1172,14 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
             vec![
                 label_of(t),
                 or_text(t.estimate.exp()),
+                fixed(t.t, 2),
+                p_text(t.p),
+                // the interval last, as the owner asked (2026-12-10)
                 format!(
                     "[{}, {}]",
                     or_text((t.estimate - z * t.se).exp()),
                     or_text((t.estimate + z * t.se).exp())
                 ),
-                fixed(t.t, 2),
-                p_text(t.p),
             ]
         })
         .collect();
@@ -1095,7 +1200,7 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
     }
     note.push_str(" OR = odds ratio for one unit more of the predictor; CI = confidence interval.");
     Some(Apa {
-        header: vec!["Predictor", "OR", "95% CI", "z", "p"],
+        header: vec!["Predictor", "OR", "z", "p", "95% CI"],
         rows,
         note,
     })
@@ -1186,6 +1291,7 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
             let yes = if f.yes.is_empty() { "1" } else { &f.yes };
             logit_shelf::calibration_plot(fit, &format!("Share that was {yes}"))?
         }
+        Viz::Misses => logit_shelf::misses_plot(fit)?,
         Viz::OddsTable => {
             let labels = table_labels(f);
             let labels: Vec<(&str, &str)> = labels
@@ -1225,6 +1331,7 @@ pub const HOSMER: &str = "Hosmer, D. W., Lemeshow, S., & Sturdivant, R. X. (2013
 pub const WILLIAMS: &str = "Williams, R. (2012). Using the margins command to estimate and interpret adjusted predictions and marginal effects. The Stata Journal, 12(2), 308–331.";
 pub const STEYERBERG: &str = "Steyerberg, E. W. (2019). Clinical Prediction Models: A Practical Approach to Development, Validation, and Updating (2nd ed.). Springer.";
 pub const VAN_CALSTER: &str = "Van Calster, B., McLernon, D. J., van Smeden, M., Wynants, L., & Steyerberg, E. W. (2019). Calibration: The Achilles heel of predictive analytics. BMC Medicine, 17, 230.";
+pub const WILSON: &str = "Wilson, E. B. (1927). Probable inference, the law of succession, and statistical inference. Journal of the American Statistical Association, 22(158), 209–212.";
 
 /// Why a tile is drawn, with the references.
 pub fn sources(viz: Viz) -> Vec<&'static str> {
@@ -1232,7 +1339,8 @@ pub fn sources(viz: Viz) -> Vec<&'static str> {
         Viz::OddsRatio => vec![GELMAN_PASARICA, KASTELLEC, HOSMER],
         Viz::Chance | Viz::ChanceIf => vec![GELMAN_HILL, HOSMER],
         Viz::AtLevels => vec![WILLIAMS, GELMAN_HILL],
-        Viz::Calibration => vec![VAN_CALSTER, STEYERBERG],
+        Viz::Calibration => vec![VAN_CALSTER, STEYERBERG, WILSON],
+        Viz::Misses => vec![GELMAN_HILL, HOSMER],
         Viz::OddsTable => vec![APA_MANUAL, HOSMER],
         _ => Vec::new(),
     }
@@ -1286,19 +1394,24 @@ mod tests {
         vcov\thp\t0.0778178878033295\t-0.0418323880355644\t0.000314500205709096\n\
         xrange\twt\t1.513\t5.424\n\
         xrange\thp\t52\t335\n\
-        cal\t0.0013920333612995\t0\t6\n\
-        cal\t0.00916768477407668\t0\t5\n\
-        cal\t0.032905587760639\t0\t5\n\
-        cal\t0.430043671141551\t0.6\t5\n\
-        cal\t0.934846463924609\t0.8\t5\n\
-        cal\t0.992805126971302\t1\t6\n";
+        cal\t0.0013920333612995\t0\t6\t0\t0.390334287902165\n\
+        cal\t0.00916768477407668\t0\t5\t2.77555756156289e-17\t0.434482464783175\n\
+        cal\t0.032905587760639\t0\t5\t2.77555756156289e-17\t0.434482464783175\n\
+        cal\t0.430043671141551\t0.6\t5\t0.230724281276013\t0.882379225767352\n\
+        cal\t0.934846463924609\t0.8\t5\t0.375534629762525\t0.96377589136757\n\
+        cal\t0.992805126971302\t1\t6\t0.609665712097835\t1\n\
+        bin\t0.0013920333612995\t-0.0013920333612995\t6\t0.0298328538728959\n\
+        bin\t0.0102284153680071\t-0.0102284153680071\t6\t0.0805089448113481\n\
+        bin\t0.12445824731695\t0.0183988955401925\t7\t0.244539681440613\n\
+        bin\t0.855375930277472\t-0.0220425969441384\t6\t0.281430568324235\n\
+        bin\t0.989544856391524\t0.0104551436084759\t7\t0.075349749895914\n";
 
     fn cars() -> LmFacts {
         parse_lm(CARS).unwrap_or_default()
     }
 
     #[test]
-    fn the_shelf_offers_six_tiles_for_a_logistic_model() {
+    fn the_shelf_offers_seven_tiles_for_a_logistic_model() {
         let f = cars();
         assert!(f.is_logistic());
         assert_eq!(crate::visuals::offered(&f), Viz::LOGIT.to_vec());
@@ -1307,7 +1420,12 @@ mod tests {
         bare.cov.clear();
         assert_eq!(
             offered(&bare),
-            vec![Viz::OddsRatio, Viz::Calibration, Viz::OddsTable]
+            vec![
+                Viz::OddsRatio,
+                Viz::Calibration,
+                Viz::Misses,
+                Viz::OddsTable
+            ]
         );
         // one predictor: no levels of a second
         let mut one = f.clone();
@@ -1477,26 +1595,48 @@ mod tests {
         );
         assert!(text.contains("where 60% were manual (5 rows)"), "{text}");
         assert!(text.contains("one row moves a dot by up to 20%"), "{text}");
+        assert!(
+            text.contains("Its 95% interval, 23% to 88%, includes the predicted 43%"),
+            "{text}"
+        );
+        assert_eq!(chart.bars.len(), 6);
+        // the binned residuals: five groups, every miss inside its bounds
+        let misses = misses_chart(&f).unwrap_or_default();
+        assert_eq!((misses.dots.len(), misses.bounds.len()), (5, 5));
+        assert!(misses.y_span.is_some_and(|(a, b)| a < 0.0 && b > 0.0));
+        let text = misses_reading(&f);
+        assert!(text.contains("put into 5 groups of about 6 rows"), "{text}");
+        assert!(
+            text.contains("Every group's average miss is inside its 95% bounds"),
+            "{text}"
+        );
+        let mut off = f.clone();
+        off.bins[2][1] = 0.3;
+        let text = misses_reading(&off);
+        assert!(
+            text.contains("1 of 5 groups is outside the 95% bounds: the group predicted at 12% on average, where manual came 30 points more often than that."),
+            "{text}"
+        );
     }
 
     #[test]
     fn the_table_is_written_as_apa_writes_it() {
         let f = cars();
         let t = table(&f).unwrap_or_else(|| panic!("no table"));
-        assert_eq!(t.header, ["Predictor", "OR", "95% CI", "z", "p"]);
+        assert_eq!(t.header, ["Predictor", "OR", "z", "p", "95% CI"]);
         assert_eq!(
             t.rows.first().cloned().unwrap_or_default(),
             [
                 "Weight (1,000 lb)",
                 "0.00031",
-                "[0.00000075, 0.13]",
                 "−2.63",
-                ".008"
+                ".008",
+                "[0.00000075, 0.13]"
             ]
         );
         assert_eq!(
             t.rows.get(1).cloned().unwrap_or_default(),
-            ["Horsepower", "1.04", "[1.00, 1.07]", "2.04", ".041"]
+            ["Horsepower", "1.04", "2.04", ".041", "[1.00, 1.07]"]
         );
         assert_eq!(
             t.note,

@@ -263,6 +263,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             lead: "Odds, not probabilities:".into(),
             text: "an odds ratio of 2 doubles the odds, which does not double the probability; how far the probability moves depends on where it starts.".into(),
         });
+        notes.extend(unit_note(t));
         notes.push(Note {
             tone: Tone::Plain,
             lead: "How it is usually reported:".into(),
@@ -647,6 +648,31 @@ fn data_words(f: &LmFacts) -> String {
     }
 }
 
+/// A short reminder on a coefficient card when one unit is an awkward step
+/// for a numeric predictor: its odds ratio per unit very close to 1 (a tiny
+/// step: the log odds move less than ln 1.1) or very far from it (a huge
+/// step: more than ln 10). The owner's wording, 2026-12-10.
+pub fn unit_note(t: &TermFacts) -> Option<Note> {
+    let b = t.estimate.abs();
+    let numeric = t.sd.is_some() || unit(&t.label).is_some();
+    if !numeric || !b.is_finite() || b == 0.0 || (0.1_f64.ln_1p()..=10f64.ln()).contains(&b) {
+        return None;
+    }
+    let per = match unit(&t.label) {
+        Some(u) => u.to_string(),
+        None => format!("one unit of {}", term_words(t)),
+    };
+    Some(Note {
+        tone: Tone::Plain,
+        lead: "Per unit:".into(),
+        text: if b < 1.0 {
+            format!("the coefficient is per {per}. Multiplying by a larger amount (per 10, 100 or 1,000) can make it more intuitive.")
+        } else {
+            format!("the coefficient is per {per}. A smaller amount (per a tenth or a hundredth) can make it more intuitive.")
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -739,6 +765,24 @@ mod tests {
         assert!(t.contains("0.91 pts | At most, per unit | The divide-by-4 rule: one unit more of hp moves the probability that am is 1 by at most about 0.91 percentage points."), "{t}");
         assert!(t.contains("1.04 | Odds ratio"), "{t}");
         assert!(t.contains("that is 4% higher odds"), "{t}");
+    }
+
+    #[test]
+    fn an_awkward_unit_gets_a_short_reminder() {
+        let f = cars();
+        let t = text(&card_of(&f, Topic::Term("hp".into())));
+        assert!(t.contains("Per unit: the coefficient is per one unit of hp. Multiplying by a larger amount (per 10, 100 or 1,000) can make it more intuitive."), "{t}");
+        let t = text(&card_of(&f, Topic::Term("wt".into())));
+        assert!(t.contains("Per unit: the coefficient is per 1,000 lb. A smaller amount (per a tenth or a hundredth) can make it more intuitive."), "{t}");
+        // a coefficient that reads well per unit gets none
+        let mut ok = f
+            .terms
+            .iter()
+            .find(|t| t.name == "hp")
+            .cloned()
+            .unwrap_or_else(|| panic!("no hp"));
+        ok.estimate = 0.5;
+        assert_eq!(unit_note(&ok), None);
     }
 
     #[test]

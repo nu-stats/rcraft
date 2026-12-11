@@ -31,6 +31,7 @@ pub enum Viz {
     Chance,
     AtLevels,
     Calibration,
+    Misses,
     OddsTable,
     ChanceIf,
 }
@@ -45,11 +46,12 @@ impl Viz {
         Viz::WhatIf,
     ];
     /// A logistic model's tiles.
-    pub const LOGIT: [Viz; 6] = [
+    pub const LOGIT: [Viz; 7] = [
         Viz::OddsRatio,
         Viz::Chance,
         Viz::AtLevels,
         Viz::Calibration,
+        Viz::Misses,
         Viz::OddsTable,
         Viz::ChanceIf,
     ];
@@ -65,6 +67,7 @@ impl Viz {
             Viz::Chance => "Predicted chance",
             Viz::AtLevels => "Chance at chosen levels",
             Viz::Calibration => "Calibration",
+            Viz::Misses => "Misses by group",
         }
     }
 
@@ -80,6 +83,7 @@ impl Viz {
             Viz::Chance => "Others held at their means",
             Viz::AtLevels => "A line per level of another predictor",
             Viz::Calibration => "Predicted against what happened",
+            Viz::Misses => "Average miss, 95% bounds",
             Viz::OddsTable => "APA style, odds ratios",
             Viz::ChanceIf => "Move a slider, read the chance",
         }
@@ -96,6 +100,7 @@ impl Viz {
                 | Viz::Chance
                 | Viz::AtLevels
                 | Viz::Calibration
+                | Viz::Misses
         )
     }
 

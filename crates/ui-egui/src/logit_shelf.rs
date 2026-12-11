@@ -88,10 +88,11 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
             }
             painter.vline(x(1.0), inner.y_range(), faint);
         }
-        Viz::Chance | Viz::AtLevels | Viz::Calibration => {
+        Viz::Chance | Viz::AtLevels | Viz::Calibration | Viz::Misses => {
             let chart = match viz {
                 Viz::Chance => lv::chance_chart(facts, &c.along),
                 Viz::AtLevels => lv::levels_chart(facts, &c),
+                Viz::Misses => lv::misses_chart(facts),
                 _ => lv::calibration_chart(facts),
             };
             if let Some(chart) = chart {
@@ -122,7 +123,7 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
                             "{:<8} {:>8} {:>5}",
                             cut(cell(0), 8),
                             cut(cell(1), 8),
-                            cell(4)
+                            cell(3)
                         ),
                         mono.clone(),
                         pal.text,
@@ -174,12 +175,34 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
 /// A chance picture in a tile: no numbers, the lines or dots only.
 fn small_chart(painter: &egui::Painter, pal: &Palette, chart: &ChanceChart, inner: egui::Rect) {
     let (x0, x1) = x_span(chart);
+    let (y0, y1) = chart.y_span.unwrap_or((0.0, 1.0));
     let at = |x: f64, y: f64| {
         egui::pos2(
             inner.left() + ((x - x0) / (x1 - x0).max(1e-9)) as f32 * inner.width(),
-            inner.bottom() - y as f32 * inner.height(),
+            inner.bottom()
+                - ((y - y0) / (y1 - y0).max(1e-9)).clamp(0.0, 1.0) as f32 * inner.height(),
         )
     };
+    if chart.y_span.is_some() {
+        painter.extend(egui::Shape::dashed_line(
+            &[at(x0, 0.0), at(x1, 0.0)],
+            egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 60)),
+            4.0,
+            3.0,
+        ));
+        bound_lines(
+            painter,
+            &chart.bounds,
+            &at,
+            egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 40)),
+        );
+    }
+    for b in &chart.bars {
+        painter.line_segment(
+            [at(b[0], b[1]), at(b[0], b[2])],
+            egui::Stroke::new(1.0_f32, look::mix(pal.accent, pal.canvas, 50)),
+        );
+    }
     if chart.diagonal {
         painter.extend(egui::Shape::dashed_line(
             &[at(x0, 0.0), at(x1, 1.0)],
@@ -283,6 +306,13 @@ pub(crate) fn body(
                 draw_chance(ui, pal, &chart);
             }
             reading(ui, lv::calibration_reading(facts), None);
+            None
+        }
+        Viz::Misses => {
+            if let Some(chart) = lv::misses_chart(facts) {
+                draw_chance(ui, pal, &chart);
+            }
+            reading(ui, lv::misses_reading(facts), None);
             None
         }
         Viz::OddsTable => {
@@ -611,6 +641,32 @@ fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
     }
 }
 
+/// The 95% bounds of the binned residuals: a line above 0 and its mirror
+/// below.
+fn bound_lines(
+    painter: &egui::Painter,
+    bounds: &[[f64; 2]],
+    at: &dyn Fn(f64, f64) -> egui::Pos2,
+    stroke: egui::Stroke,
+) {
+    for sign in [1.0, -1.0] {
+        let points: Vec<egui::Pos2> = bounds.iter().map(|b| at(b[0], sign * b[1])).collect();
+        painter.add(egui::Shape::line(points, stroke));
+    }
+}
+
+/// A miss on the y axis, in percentage points: "+20", "0", "−20".
+fn miss_tick(y: f64) -> String {
+    let v = (y * 100.0).round();
+    if v.abs() < 0.5 {
+        "0".into()
+    } else if v > 0.0 {
+        format!("+{v:.0}")
+    } else {
+        format!("−{:.0}", -v)
+    }
+}
+
 /// A chance picture: 0% to 100% up the side, the lines with their bands
 /// and a key, or the calibration groups with the dashed line where the
 /// predicted chance and the share that was yes agree.
@@ -625,20 +681,26 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
         egui::pos2(outer.right() - 16.0 - key_w, outer.bottom() - 40.0),
     );
     let (x0, x1) = x_span(chart);
+    let (y0, y1) = chart.y_span.unwrap_or((0.0, 1.0));
     let at = |x: f64, y: f64| {
         egui::pos2(
             plot.left() + ((x - x0) / (x1 - x0).max(1e-9)) as f32 * plot.width(),
-            plot.bottom() - y.clamp(0.0, 1.0) as f32 * plot.height(),
+            plot.bottom() - ((y - y0) / (y1 - y0).max(1e-9)).clamp(0.0, 1.0) as f32 * plot.height(),
         )
     };
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.field, 25));
-    for y in [0.0, 0.25, 0.5, 0.75, 1.0] {
+    for i in 0..5 {
+        let y = y0 + (y1 - y0) * f64::from(i) / 4.0;
         painter.hline(plot.x_range(), at(x0, y).y, grid);
         painter.text(
             egui::pos2(plot.left() - 6.0, at(x0, y).y),
             egui::Align2::RIGHT_CENTER,
-            format!("{:.0}%", y * 100.0),
+            if chart.y_span.is_some() {
+                miss_tick(y)
+            } else {
+                format!("{:.0}%", y * 100.0)
+            },
             small.clone(),
             pal.dim,
         );
@@ -648,7 +710,7 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
         ((x0 + x1) / 2.0, egui::Align2::CENTER_TOP),
         (x1, egui::Align2::RIGHT_TOP),
     ] {
-        let text = if chart.diagonal {
+        let text = if chart.diagonal || chart.y_span.is_some() {
             format!("{:.0}%", x * 100.0)
         } else {
             tick(x, x1 - x0)
@@ -676,6 +738,26 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
         pal.dim,
     );
     let clip = painter.with_clip_rect(plot.expand(2.0));
+    if chart.y_span.is_some() {
+        clip.extend(egui::Shape::dashed_line(
+            &[at(x0, 0.0), at(x1, 0.0)],
+            egui::Stroke::new(1.0_f32, look::mix(pal.text, pal.field, 55)),
+            5.0,
+            4.0,
+        ));
+        bound_lines(
+            &clip,
+            &chart.bounds,
+            &at,
+            egui::Stroke::new(1.5_f32, look::mix(pal.dim, pal.field, 45)),
+        );
+    }
+    for b in &chart.bars {
+        clip.line_segment(
+            [at(b[0], b[1]), at(b[0], b[2])],
+            egui::Stroke::new(1.5_f32, look::mix(pal.accent, pal.field, 55)),
+        );
+    }
     if chart.diagonal {
         clip.extend(egui::Shape::dashed_line(
             &[at(0.0, 0.0), at(1.0, 1.0)],

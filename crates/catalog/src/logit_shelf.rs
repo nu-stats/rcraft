@@ -233,9 +233,43 @@ pub fn calibration_plot(fit: Fit, y_label: &str) -> Option<String> {
          cex = 0.8 + 1.5 * sqrt(size[ok] / max(size)), xlab = \"Predicted chance, the group's average\",\n    \
          ylab = {}, main = \"Calibration: predicted against what happened\")\n  \
          graphics::abline(0, 1, lty = 2)\n  \
+         z <- stats::qnorm(0.975)\n  \
+         d <- 1 + z^2 / size\n  \
+         mid <- (obs + z^2 / (2 * size)) / d\n  \
+         half <- z * sqrt(obs * (1 - obs) / size + z^2 / (4 * size^2)) / d\n  \
+         graphics::segments(pred[ok], pmax(0, mid - half)[ok], pred[ok], pmin(1, mid + half)[ok])\n  \
          {PERCENT_X}\n  \
          {PERCENT_Y}\n}})",
         r_string(y_label)
+    ))
+}
+
+/// The binned residuals of a logistic model (Gelman and Hill 2007, 5.6): the
+/// rows sorted by fitted chance into k groups of nearly equal size (k = the
+/// square root of the rows, rounded down, 2 to 20, the rule the summary's
+/// numbers use), each group's average miss (y minus the fitted chance)
+/// against its average fitted chance, the gray lines its 95% bounds.
+pub fn misses_plot(fit: Fit) -> Option<String> {
+    let line = fit.line()?;
+    Some(format!(
+        "local({{\n{line}  \
+         p <- stats::fitted(fit)\n  \
+         y <- fit$y\n  \
+         n <- length(p)\n  \
+         k <- max(2L, min(20L, as.integer(floor(sqrt(n)))))\n  \
+         g <- integer(n)\n  \
+         g[order(p)] <- ceiling(seq_len(n) * k / n)\n  \
+         pb <- tapply(p, g, mean)\n  \
+         miss <- tapply(y - p, g, mean)\n  \
+         bound <- stats::qnorm(0.975) * sqrt(pb * (1 - pb) / tabulate(g, nbins = k))\n  \
+         top <- 1.15 * max(abs(miss), bound, 0.01)\n  \
+         graphics::plot(pb, miss, xlim = c(0, 1), ylim = c(-top, top), pch = 19, xaxt = \"n\",\n    \
+         xlab = \"Predicted chance, the group's average\", ylab = \"Average miss\",\n    \
+         main = \"Misses by group: average miss with 95% bounds\")\n  \
+         graphics::abline(h = 0, lty = 2)\n  \
+         graphics::lines(pb, bound, col = \"gray50\")\n  \
+         graphics::lines(pb, -bound, col = \"gray50\")\n  \
+         {PERCENT_X}\n}})"
     ))
 }
 
@@ -258,9 +292,9 @@ fn table_build(labels: &[(&str, &str)]) -> Option<String> {
          sprintf(\"%.*f\", as.integer(ifelse(x >= 1, 2, pmin(12, 1 - floor(log10(x))))), x), \"NA\")\n  \
          ptext <- function(p) ifelse(p < 0.001, \"< .001\", sub(\"^0\", \"\", sprintf(\"%.3f\", p)))\n  \
          out <- data.frame(Predictor = unname(labels[rownames(cf)]), OR = ortext(exp(cf[, 1])),\n    \
-         CI = paste0(\"[\", ortext(exp(cf[, 1] - z * cf[, 2])), \", \", ortext(exp(cf[, 1] + z * cf[, 2])), \"]\"),\n    \
-         z = sub(\"-\", \"\\u2212\", sprintf(\"%.2f\", cf[, 3])), p = ptext(cf[, 4]))\n  \
-         names(out)[3] <- \"95% CI\"\n  \
+         z = sub(\"-\", \"\\u2212\", sprintf(\"%.2f\", cf[, 3])), p = ptext(cf[, 4]),\n    \
+         CI = paste0(\"[\", ortext(exp(cf[, 1] - z * cf[, 2])), \", \", ortext(exp(cf[, 1] + z * cf[, 2])), \"]\"))\n  \
+         names(out)[5] <- \"95% CI\"\n  \
          lr <- s$null.deviance - s$deviance\n  \
          lrdf <- s$df.null - s$df.residual\n  \
          lrp <- stats::pchisq(lr, lrdf, lower.tail = FALSE)\n  \
@@ -414,7 +448,7 @@ mod tests {
     fn the_table_and_the_chance_are_written_out() {
         let t = odds_table(FIT, &LABELS).unwrap_or_default();
         assert!(t.contains("labels <- c(\"wt\" = \"Weight (1,000 lb)\", \"hp\" = \"Horsepower\")"));
-        assert!(t.contains("names(out)[3] <- \"95% CI\""));
+        assert!(t.contains("names(out)[5] <- \"95% CI\""));
         assert!(t.contains("McFadden R\\u00b2"));
         let (before, after) = odds_file_parts(FIT, &LABELS, "csv").unwrap_or_default();
         assert!(before.ends_with("path <- ") && after.contains("write.csv"));
