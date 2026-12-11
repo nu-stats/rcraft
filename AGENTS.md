@@ -204,10 +204,12 @@ where it gets cleaned up:
 
 Every file under `assets/` needs a row in `ATTRIBUTION.md`
 (`cargo xtask assets`). Prefer icons and art drawn in code. No fonts in the
-repo besides two exceptions: `assets/fonts/noto/` (Noto Sans and Noto Sans
+repo besides three exceptions: `assets/fonts/noto/` (Noto Sans and Noto Sans
 Mono, OFL 1.1), which the PDF writer embeds so a PDF looks the same
-everywhere (P2A.10, the owner's yes of 2026-12-01), and `assets/fonts/inter/`
+everywhere (P2A.10, the owner's yes of 2026-12-01), `assets/fonts/inter/`
 (Inter Regular and SemiBold, OFL 1.1), the window's interface font, compiled
-into `ui-egui` (the owner's yes of 2026-12-05). Code and numbers use the
-system's monospace font. Example datasets must be public domain, CC0 or
+into `ui-egui` (the owner's yes of 2026-12-05), and `assets/fonts/cascadia/`
+(Cascadia Mono Regular, OFL 1.1), the font for code and R's output, compiled
+into `ui-egui` so the desktop and the browser edition look the same (the
+owner's yes of 2026-12-11). Example datasets must be public domain, CC0 or
 openly licensed for redistribution, with the source and licence recorded.

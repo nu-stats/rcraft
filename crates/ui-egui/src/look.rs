@@ -15,8 +15,10 @@
 //!
 //! The interface font is Inter (SIL Open Font License, `assets/fonts/inter/`),
 //! compiled in so the window looks the same everywhere; the computer's own
-//! interface font stands behind it for characters Inter lacks. Code uses the
-//! computer's fixed-width font.
+//! interface font stands behind it for characters Inter lacks. Code and R's
+//! output use Cascadia Mono (SIL Open Font License, `assets/fonts/cascadia/`),
+//! also compiled in, so the desktop and the browser edition show the same
+//! fixed-width font; the computer's own stands behind it.
 
 use eframe::egui::{self, Color32, FontFamily, FontId, Rounding, Stroke, TextStyle};
 
@@ -648,9 +650,14 @@ fn visuals(accent: Accent, dark: bool) -> egui::Visuals {
 const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/inter/Inter-SemiBold.ttf");
 
+/// Cascadia Mono, compiled in (`assets/fonts/cascadia/`, SIL Open Font
+/// License 1.1): the font for code and R's output.
+const CASCADIA_MONO: &[u8] =
+    include_bytes!("../../../assets/fonts/cascadia/CascadiaMono-Regular.ttf");
+
 /// Inter for the interface, in front of the computer's own interface font
-/// (for characters Inter lacks) and egui's; the computer's fixed-width font
-/// for code.
+/// (for characters Inter lacks) and egui's; Cascadia Mono for code, in front
+/// of the computer's own fixed-width font and egui's.
 fn fonts(ctx: &egui::Context) {
     ctx.set_fonts(font_definitions());
 }
@@ -665,7 +672,6 @@ fn font_definitions() -> egui::FontDefinitions {
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     ];
     const MONOSPACE: &[&str] = &[
-        "C:/Windows/Fonts/CascadiaMono.ttf",
         "C:/Windows/Fonts/consola.ttf",
         "/System/Library/Fonts/Menlo.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
@@ -712,14 +718,23 @@ fn font_definitions() -> egui::FontDefinitions {
     fonts
         .families
         .insert(FontFamily::Name(BOLD.into()), heavier);
+    fonts.font_data.insert(
+        "cascadia-mono".to_string(),
+        egui::FontData::from_static(CASCADIA_MONO),
+    );
+    let mut monospace = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
     if let Some(bytes) = first_found(MONOSPACE) {
         fonts
             .font_data
             .insert("system-mono".to_string(), egui::FontData::from_owned(bytes));
-        if let Some(names) = fonts.families.get_mut(&FontFamily::Monospace) {
-            names.insert(0, "system-mono".to_string());
-        }
+        monospace.insert(0, "system-mono".to_string());
     }
+    monospace.insert(0, "cascadia-mono".to_string());
+    fonts.families.insert(FontFamily::Monospace, monospace);
     fonts
 }
 
@@ -859,6 +874,21 @@ mod tests {
             .cloned()
             .unwrap_or_default();
         assert_eq!(heavier.get(1).map(String::as_str), Some("inter"));
+    }
+
+    #[test]
+    fn cascadia_mono_is_compiled_in_and_comes_first_for_code() {
+        assert!(CASCADIA_MONO.len() > 100_000);
+        assert_eq!(CASCADIA_MONO.get(..4), Some(&[0u8, 1, 0, 0][..]));
+        let defs = font_definitions();
+        let mono = defs
+            .families
+            .get(&FontFamily::Monospace)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(mono.first().map(String::as_str), Some("cascadia-mono"));
+        // egui's own fixed-width font still stands behind it
+        assert!(mono.len() >= 2);
     }
 
     #[test]

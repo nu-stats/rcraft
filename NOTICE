@@ -27,3 +27,8 @@ License, Version 1.1; the files and the licence text are in
 The window uses the Inter font (Copyright 2016 The Inter Project Authors),
 licensed under the SIL Open Font License, Version 1.1; the files and the
 licence text are in `assets/fonts/inter/` and listed in `ATTRIBUTION.md`.
+
+Code and R's output use the Cascadia Mono font (Copyright 2019 - Present,
+Microsoft Corporation, with Reserved Font Name Cascadia Code), licensed under
+the SIL Open Font License, Version 1.1; the file and the licence text are in
+`assets/fonts/cascadia/` and listed in `ATTRIBUTION.md`.
