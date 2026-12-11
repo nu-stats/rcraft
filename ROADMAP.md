@@ -1049,6 +1049,11 @@ Each family is its own set of dialogs over a named CRAN package.
 
   Plan my analysis reopens on the kept plan, and Save project and Open project carry `plan.md`. A `plan.md` that RCraft did not write is never written over. The file is `crates/catalog/src/plan_file.rs`
 - P8.6d Free text read into the questions (on hold since 2026-12-05, the owner's call: "hold off on the free form text for now"). Still to build later, on this computer only
+- P8.6e Practice data and the full list of sources (done 2026-12-08, the owner: "there must be examples for every type of analysis...and a link to the full enumeration of sites by category"):
+  - **Practice data.** 25 examples, one for each kind of question Plan my analysis answers (describe, compare, relate or predict, explain a cause, repeated, grouped, over time, one series, a survey). The data comes with R (datasets, MASS, survival, nlme), and the survey example with the survey package. Each is in plain words, for example "Tooth growth in guinea pigs given vitamin C two ways (60 rows)"; R's names show only in the R.
+  - **Where it shows.** Each example asks a plain question, such as "Do teeth grow longer with orange juice than with vitamin tablets?" (60 guinea pigs). The plan page has "Practice first" with that question and **Try it**: File > Practice data opens with it chosen, and once its data frame is shown the plan is made again on it. Find data starts with "Practice on a real question": six questions with **Try it**, the other 19 folded under "19 more questions", and a link to Plan my analysis for your own question (the owner chose this from five mockups: "build this one"). File > Practice data is on the menu too.
+  - **The full list.** The manual page "Data sources by subject" lists 184 sources under 17 subjects, each marked open download, free sign-up, application or fee; Find data links to it, and Find data's 34 stay as the list to start from. Manual links to https addresses now open in the browser on a click.
+  - **The files.** `crates/catalog/src/practice.rs` and `docs/manual/data-sources.md`.
 
 ## Phase 9: Extensibility
 
