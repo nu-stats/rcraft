@@ -54,7 +54,7 @@ A p above 0.05, with an odds ratio interval that includes 1, means these rows do
 
 ## Pseudo R²
 
-**McFadden's R²** is 1 minus the residual deviance over the null deviance. It is not a share of variance explained and runs much lower than a linear model's R²; McFadden described 0.2 to 0.4 as an excellent fit. Other pseudo R²s (Cox and Snell, Nagelkerke, Tjur) give other numbers for the same model. It is given when RCraft can see the model's outcome as rows of 0 and 1: the model named in `summary(fit)`, or a `glm()` call of plain names that can be run again.
+**McFadden's R²** says how much the predictors cut the misfit, compared with a model with none. It is not the R² from OLS: it is not the % of variance explained, and it runs much lower. 0.2 to 0.4 is already an excellent fit (McFadden, 1979); the card says "An excellent fit" from 0.2 and "A modest fit" below it. Other pseudo R²s (Cox and Snell, Nagelkerke, Tjur) give other numbers for the same model, so a paper names the one it reports. It is given when RCraft can see the model's outcome as rows of 0 and 1: the model named in `summary(fit)`, or a `glm()` call of plain names that can be run again.
 
 ## The likelihood-ratio test
 

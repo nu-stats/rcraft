@@ -474,20 +474,20 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 value: shown,
                 caption: "McFadden R²".into(),
                 text: format!(
-                    "1 minus the residual deviance over the null deviance: adding {all} removes {} of the intercept-alone model's misfit.",
+                    "{} Adding {all} cuts the misfit by {}, compared with a model with no predictors.",
+                    if value >= 0.2 {
+                        "An excellent fit."
+                    } else {
+                        "A modest fit."
+                    },
                     percent(value)
                 ),
             }],
             vec![
                 Note {
                     tone: Tone::Warn,
-                    lead: "Not a share of variance explained,".into(),
-                    text: "and not on a linear model's R² scale: McFadden's values run much lower. McFadden (1979) described values of 0.2 to 0.4 as an excellent fit.".into(),
-                },
-                Note {
-                    tone: Tone::Plain,
-                    lead: "Other pseudo R²s".into(),
-                    text: "(Cox and Snell, Nagelkerke, Tjur) give other numbers for the same model, so a paper names the one it reports.".into(),
+                    lead: "Not the R² from OLS.".into(),
+                    text: "It is not the % of variance explained, and it runs much lower: 0.2 to 0.4 is already excellent (McFadden, 1979).".into(),
                 },
             ],
             "Pseudo R²",
@@ -830,10 +830,14 @@ mod tests {
         assert!(t.contains("p-value: < .00001"), "{t}");
         let t = text(&card_of(&f, Topic::Measure(Measure::PseudoR2)));
         assert!(
-            t.contains("adding weight and hp removes 77% of the intercept-alone model's misfit"),
+            t.contains("An excellent fit. Adding weight and hp cuts the misfit by 77%, compared with a model with no predictors."),
             "{t}"
         );
-        assert!(t.contains("not on a linear model's R² scale"), "{t}");
+        assert!(
+            t.contains("Not the R² from OLS. It is not the % of variance explained"),
+            "{t}"
+        );
+        assert!(!t.contains("Nagelkerke"), "{t}");
         let t = text(&card_of(&f, Topic::Measure(Measure::Aic)));
         assert!(
             t.contains("plus 2 for each number the model estimated (here three)"),
