@@ -18,6 +18,8 @@ use rcraft_rcodegen::dialog::{Context, Style};
 pub struct PlanData<'a> {
     pub ctx: &'a Context,
     pub rows: usize,
+    /// The columns' labels in the data (column, label), for their plain words.
+    pub labels: Vec<(String, String)>,
 }
 
 /// What the window asks the app to do.
@@ -189,6 +191,7 @@ impl PlanWindow {
         if !fields.contains(&Field::Others) {
             a.others.clear();
         }
+        a.words_from(data.map_or(&[][..], |d| d.labels.as_slice()));
         self.plan = Some(plan::plan(&a, data.map(|d| d.ctx)));
         self.made = Some(a);
     }
@@ -277,7 +280,7 @@ impl PlanWindow {
                     d.rows,
                     d.ctx.columns.len()
                 ));
-                self.columns(ui, d.ctx);
+                self.columns(ui, d.ctx, &d.labels);
             }
             None => {
                 ui.label(
@@ -321,7 +324,7 @@ impl PlanWindow {
     }
 
     /// One picker for each column the answers ask for.
-    fn columns(&mut self, ui: &mut egui::Ui, ctx: &Context) {
+    fn columns(&mut self, ui: &mut egui::Ui, ctx: &Context, labels: &[(String, String)]) {
         let names: Vec<&str> = ctx.columns.iter().map(|c| c.name.as_str()).collect();
         egui::Grid::new("plan-columns")
             .num_columns(2)
@@ -342,6 +345,43 @@ impl PlanWindow {
                             Field::Weights | Field::Others => &mut self.answers.weights,
                         };
                         pick(ui, f, &names, slot);
+                    }
+                    ui.end_row();
+                }
+            });
+        // each chosen column in plain words, for the plan and the report
+        self.answers.words_from(labels);
+        let used = self.answers.used();
+        if used.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(
+                "In the plan and the report, call them (taken from the column's label when \
+                 it has one):",
+            )
+            .weak(),
+        );
+        egui::Grid::new("plan-words")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                for n in used {
+                    ui.label(RichText::new(&n).monospace());
+                    let i = match self.answers.words.iter().position(|(c, _)| *c == n) {
+                        Some(i) => i,
+                        None => {
+                            self.answers.words.push((n.clone(), String::new()));
+                            self.answers.words.len() - 1
+                        }
+                    };
+                    if let Some((_, w)) = self.answers.words.get_mut(i) {
+                        ui.add(
+                            egui::TextEdit::singleline(w)
+                                .hint_text("plain words, e.g. tooth length")
+                                .desired_width(240.0),
+                        );
                     }
                     ui.end_row();
                 }
@@ -520,9 +560,9 @@ impl PlanWindow {
                     if ui
                         .button("Export as a pre-registration…")
                         .on_hover_text(
-                            "A Markdown file under eight headings: the question, the data, the \
-                             variables, the analysis, the checks, how many, the limits, and \
-                             the changes",
+                            "A Markdown file in plain sentences: what you expect, the data, the \
+                             variables, the analysis step by step, the limits and the \
+                             changes, with the R at the end",
                         )
                         .clicked()
                     {

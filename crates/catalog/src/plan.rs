@@ -168,6 +168,9 @@ pub struct Answers {
     pub size: Option<u64>,
     /// About how many groups or people (repeated or grouped).
     pub clusters: Option<u64>,
+    /// Plain words for columns, for the question and the report: ("len",
+    /// "tooth length"). A column without words is said by its name.
+    pub words: Vec<(String, String)>,
 }
 
 /// A column the questions ask for.
@@ -254,7 +257,32 @@ impl Answers {
     }
 
     /// Every column the plan uses, each once.
-    fn used(&self) -> Vec<String> {
+    /// A column in plain words: its words when it has them, else its name.
+    pub fn say<'a>(&'a self, name: &'a str) -> &'a str {
+        self.words
+            .iter()
+            .find(|(n, w)| n == name && !w.trim().is_empty())
+            .map_or(name, |(_, w)| w.trim())
+    }
+
+    /// Gives each chosen column that has no words yet the words in
+    /// `labels` (a column's label in the data), and drops words for columns
+    /// no longer chosen.
+    pub fn words_from(&mut self, labels: &[(String, String)]) {
+        let used = self.used();
+        self.words.retain(|(n, _)| used.contains(n));
+        for n in &used {
+            if self.words.iter().any(|(c, _)| c == n) {
+                continue;
+            }
+            if let Some((_, l)) = labels.iter().find(|(c, l)| c == n && !l.trim().is_empty()) {
+                self.words.push((n.clone(), l.trim().to_string()));
+            }
+        }
+    }
+
+    /// The columns chosen, each once, in the order the questions ask them.
+    pub fn used(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let named = [
             &self.y,
@@ -438,7 +466,7 @@ pub fn plan(a: &Answers, ctx: Option<&Context>) -> Plan {
         }
     }
     let mut first = vec![Check::open(
-        "Look for missing values first: how many, and in which columns",
+        "Look for missing values, and how many there are in each column",
         Step::new(&stats::MISSING, "").list("vars", a.used()),
     )];
     let numbers: Vec<String> = a
@@ -452,7 +480,7 @@ pub fn plan(a: &Answers, ctx: Option<&Context>) -> Plan {
         .collect();
     if !numbers.is_empty() && p.main.spec.entry != stats::SUMMARY.entry {
         first.push(Check::open(
-            "Summary statistics: do the numbers look sensible (ranges, typos, outliers)?",
+            "Read the summary statistics for anything odd, such as impossible values or typos",
             Step::new(&stats::SUMMARY, "").list("vars", numbers),
         ));
     }
@@ -470,37 +498,51 @@ fn name_or<'a>(name: &'a str, instead: &'a str) -> &'a str {
     }
 }
 
-/// The question, in words.
+/// Words as a list read aloud: "a", "a and b", "a, b and c".
+pub fn and_list<S: AsRef<str>>(items: &[S]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [rest @ .., last] => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            format!("{} and {}", rest.join(", "), last.as_ref())
+        }
+    }
+}
+
+/// The question, in words: each column in its plain words when it has them
+/// ("Does tooth length differ by supplement type?").
 pub fn question(a: &Answers) -> String {
-    let y = name_or(&a.y, "the outcome");
-    let g = name_or(&a.group, "the groups");
+    let y = name_or(a.say(&a.y), "the outcome");
+    let g = a.say(&a.group);
     let others = if a.others.is_empty() {
         String::new()
     } else {
-        format!(", taking {} into account", a.others.join(", "))
+        let o: Vec<&str> = a.others.iter().map(|n| a.say(n)).collect();
+        format!(", taking {} into account", and_list(&o))
     };
     match a.aim {
         Aim::Describe if a.group.is_empty() => format!("What does {y} look like?"),
-        Aim::Describe => format!("What does {y} look like in each group of {g}?"),
+        Aim::Describe => format!("What does {y} look like for each {g}?"),
         Aim::Compare if a.paired() => {
             format!(
                 "Do {y} and {} differ on the same people?",
-                name_or(&a.second, "the second measure")
+                name_or(a.say(&a.second), "the second measure")
             )
         }
         Aim::Compare if a.group.is_empty() => format!("Does {y} differ between the groups?"),
-        Aim::Compare => format!("Does {y} differ between the groups of {g}?"),
+        Aim::Compare => format!("Does {y} differ by {g}?"),
         Aim::Relate => format!(
             "How is {y} related to {}{others}?",
-            name_or(&a.group, "the predictors")
+            name_or(g, "the predictors")
         ),
         Aim::Cause => format!(
             "What is the effect of {} on {y}{others}?",
-            name_or(&a.group, "the treatment")
+            name_or(g, "the treatment")
         ),
         Aim::Time => format!(
             "How does {y} change over {}{others}?",
-            name_or(&a.time, "time")
+            name_or(a.say(&a.time), "time")
         ),
     }
 }
@@ -543,12 +585,12 @@ fn describe(a: &Answers, ctx: Option<&Context>) -> Plan {
             .stata(stata_summary(a));
             let mut p = plan_of(main);
             p.checks.push(Check::open(
-                "Draw it: a histogram shows the shape (skewed, two humps, outliers)",
+                "Draw a histogram to see the shape of the outcome",
                 Step::new(&graphs::HISTOGRAM, "").text("x", &a.y),
             ));
             if !a.group.is_empty() {
                 p.checks.push(Check::open(
-                    "A box plot by group shows the groups side by side",
+                    "Draw a box plot to see the groups side by side",
                     Step::new(&graphs::BOX_PLOT, "")
                         .text("x", &a.y)
                         .text("g", &a.group),
@@ -671,7 +713,7 @@ fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
                 p.simpler = Some(
                     Step::new(
                         &inference::SIGNED_RANK,
-                        "Uses ranks only: safer with skewed differences or a small sample.",
+                        "It uses only the ranks, so it is safer with skewed differences or a small sample.",
                     )
                     .text("x", &a.y)
                     .text("y", &a.second)
@@ -701,7 +743,7 @@ fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
                 p.simpler = Some(
                     Step::new(
                         &inference::MANN_WHITNEY,
-                        "Uses ranks only: safer with skewed data, outliers or a small sample.",
+                        "It uses only the ranks, so it is safer with skewed data, outliers or a small sample.",
                     )
                     .text("y", &a.y)
                     .text("g", &a.group)
@@ -733,7 +775,7 @@ fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
                 p.simpler = Some(
                     Step::new(
                         &inference::KRUSKAL,
-                        "Uses ranks only: safer with skewed data or outliers.",
+                        "It uses only the ranks, so it is safer with skewed data or outliers.",
                     )
                     .text("y", &a.y)
                     .text("g", &a.group)
@@ -743,7 +785,7 @@ fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
                 );
                 p.checks.push(box_plot(a));
                 p.checks.push(Check::open(
-                    "Are the groups' spreads alike? (Levene's test)",
+                    "Check that the groups spread out about the same (Levene's test)",
                     Step::new(&inference::VARIANCE, "")
                         .text("y", &a.y)
                         .text("g", &a.group),
@@ -855,7 +897,7 @@ fn relate(a: &Answers, ctx: Option<&Context>) -> Plan {
         p.main = Step::new(
             &iv::TREATMENT_EFFECTS,
             "Treatment effects: the average effect of the treatment, with the outcome and the \
-             treatment each modelled on the other columns (doubly robust).",
+             treatment each modeled on the other columns (doubly robust).",
         )
         .text("method", method)
         .text("y", &a.y)
@@ -875,7 +917,7 @@ fn relate(a: &Answers, ctx: Option<&Context>) -> Plan {
             ..simpler
         });
         p.checks.push(Check::note(
-            "Do treated and untreated rows overlap on the other columns? (compare their summary statistics by the treatment)",
+            "Check that treated and untreated rows are alike on the other columns, by comparing their summary statistics",
         ));
     }
     if let Some(n) = a.size {
@@ -950,19 +992,19 @@ fn series(a: &Answers, why: &str, ctx: Option<&Context>) -> Plan {
             })),
     );
     p.checks.push(Check::open(
-        "Plot the series: a trend, a season, a break?",
+        "Plot the series to look for a trend, a season or a break",
         Step::new(&timeseries::TS_PLOT, "")
             .list("ys", one(&a.y))
             .text("time", &a.time),
     ));
     p.checks.push(Check::open(
-        "Unit-root test: does the series wander (then model its changes, d = 1)?",
+        "Run a unit-root test to see whether the series wanders (if it does, model its changes, d = 1)",
         Step::new(&timeseries::UNIT_ROOT, "")
             .text("y", &a.y)
             .text("time", &a.time),
     ));
     p.checks.push(Check::open(
-        "Autocorrelations: how far back the past still matters (to choose p and q)",
+        "Look at the autocorrelations to see how far back the past still matters (to choose p and q)",
         Step::new(&timeseries::AUTOCORRELATIONS, "")
             .text("y", &a.y)
             .text("time", &a.time),
@@ -1024,7 +1066,7 @@ fn clustered(a: &Answers) -> Plan {
                 );
             }
             p.checks.push(Check::note(
-                "After the model: Objects > Model > Intraclass correlation, how alike rows of one group are",
+                "After the model, check how alike the rows of one group are (Objects > Model > Intraclass correlation)",
             ));
             p.checks.push(diagnostics());
             p
@@ -1324,7 +1366,7 @@ fn cox(a: &Answers, why: impl Into<String>) -> Step {
 
 fn box_plot(a: &Answers) -> Check {
     Check::open(
-        "Draw a box plot by group: skew, outliers, very different spreads?",
+        "Draw a box plot for each group to look for skew, outliers or very different spreads",
         Step::new(&graphs::BOX_PLOT, "")
             .text("x", &a.y)
             .text("g", &a.group),
@@ -1333,7 +1375,7 @@ fn box_plot(a: &Answers) -> Check {
 
 fn diagnostics() -> Check {
     Check::note(
-        "After the model: Objects > Model > Diagnostic plots, residuals against fitted values and a normal Q-Q plot",
+        "After the model, look at the diagnostic plots (Objects > Model > Diagnostic plots)",
     )
 }
 
@@ -1346,8 +1388,8 @@ fn event_note() -> String {
 
 fn events_note() -> String {
     format!(
-        "Count the rarer outcome: a common rule of thumb is at least about {PER_PREDICTOR} of \
-         them for each predictor."
+        "The rarer outcome needs enough rows. A common rule of thumb asks for at least about \
+         {PER_PREDICTOR} of them for each predictor."
     )
 }
 
