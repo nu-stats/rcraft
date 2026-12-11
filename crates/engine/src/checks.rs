@@ -546,6 +546,8 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
         sources,
         actions: if look { remedies(f, kind) } else { Vec::new() },
         picture: picture(f, kind),
+        raw: String::new(),
+        rocky: String::new(),
     })
 }
 
