@@ -10,9 +10,24 @@
 # the END frame. RCraft interrupts a run only after it has seen the run's
 # BEGIN, so an interrupt still pending when the next run is about to begin was
 # meant for an earlier one (sent just as it ended) and is dropped there.
+#
+# Console mode (the browser edition, P8.5.1): where R has no standard input to
+# read (webR), RCraft first sets .rcraft_console_token at the prompt and then
+# evaluates this script. It then reads nothing itself: it leaves two functions
+# on the search path, .rcraft_put(piece) and .rcraft_run(id), which RCraft
+# types at R's console, and each run goes through the same run_code() handler
+# and sends the same frames.
 local({
-  token <- commandArgs(trailingOnly = TRUE)[[1L]]
-  con <- file("stdin", "rb")
+  console_token <- get0(".rcraft_console_token", envir = globalenv(), inherits = FALSE)
+  console <- is.character(console_token) && length(console_token) == 1L
+  if (console) {
+    rm(".rcraft_console_token", envir = globalenv())
+    token <- console_token
+    con <- NULL
+  } else {
+    token <- commandArgs(trailingOnly = TRUE)[[1L]]
+    con <- file("stdin", "rb")
+  }
 
   # Plots: when RCraft names a folder, the graphics the user's code draws go to
   # one device that stays open between commands (so a plot can be added to by
@@ -975,8 +990,8 @@ local({
       identical(get0("summary", envir = globalenv()), base::summary)
   }
 
-  run_one <- function(id, n) {
-    code <- readChar(con, n, useBytes = TRUE)
+  # one request, from either route: runs `code` as run `id` and sends its frames
+  run_code <- function(id, code) {
     Encoding(code) <- "UTF-8"
     # Sys.sleep() looks for interrupts, so a stale one is taken here
     tryCatch(allowInterrupts(Sys.sleep(0)), interrupt = function(i) NULL)
@@ -1040,7 +1055,33 @@ local({
     cat(token, "\tSYNC\t", id, "\n", sep = "", file = stderr())
     flush(stderr())
     emit("END", id, status)
+  }
+
+  run_one <- function(id, n) {
+    code <- readChar(con, n, useBytes = TRUE)
+    run_code(id, code)
     if (!con_ok()) con <<- file("stdin", "rb")
+  }
+
+  if (console) {
+    # pieces of the next request's code, as RCraft typed them
+    pending <- character()
+    put <- function(piece) {
+      pending <<- c(pending, piece)
+      invisible()
+    }
+    run <- function(id) {
+      code <- paste(pending, collapse = "")
+      pending <<- character()
+      suspendInterrupts(run_code(as.character(id), code))
+      invisible()
+    }
+    # on the search path, not in the workspace, so rm(list = ls()) keeps them
+    where <- attach(NULL, name = "rcraft:session")
+    assign(".rcraft_put", put, envir = where)
+    assign(".rcraft_run", run, envir = where)
+    emit("READY", R.version.string, Sys.getpid())
+    return(invisible())
   }
 
   emit("READY", R.version.string, Sys.getpid())

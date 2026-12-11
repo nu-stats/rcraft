@@ -630,7 +630,7 @@ impl ImportDialog {
             .chain(COMPRESSED_EXTENSIONS)
             .copied()
             .collect();
-        let mut chooser = rfd::FileDialog::new()
+        let mut chooser = crate::files::FileDialog::new()
             .set_title("Choose a data file")
             .add_filter("Data files", &data_or_packed)
             .add_filter("Compressed files", COMPRESSED_EXTENSIONS)
@@ -1004,7 +1004,7 @@ fn haven_options(ui: &mut egui::Ui, spec: &mut HavenImport) {
                  RCraft fills this in when one is next to the data file.",
             );
             if ui.button("Browse…").clicked() {
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Choose the format catalogue")
                     .add_filter("SAS format catalogues", &["sas7bcat"])
                     .add_filter("All files", &["*"]);
@@ -1332,7 +1332,7 @@ mod tests {
         e: &mut Engine,
         done: impl Fn(&ImportDialog) -> bool,
     ) -> bool {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         while started.elapsed() < std::time::Duration::from_secs(60) {
             e.poll(std::time::Duration::from_millis(30));
             d.service(e);
@@ -1369,7 +1369,7 @@ mod tests {
             dta.to_string_lossy().replace('\\', "/")
         );
         let id = e.query(&code);
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         while e.query_result(id).is_none() && started.elapsed().as_secs() < 60 {
             e.poll(std::time::Duration::from_millis(30));
         }
@@ -1443,7 +1443,7 @@ mod tests {
             data.to_string_lossy().replace('\\', "/")
         );
         let id = e.query(&code);
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         while e.query_result(id).is_none() && started.elapsed().as_secs() < 60 {
             e.poll(std::time::Duration::from_millis(30));
         }

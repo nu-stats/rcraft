@@ -253,6 +253,13 @@ fn cut_line(line: &str, places: usize) -> Cow<'_, str> {
     }
 }
 
+/// The browser edition cannot copy a formatted table yet (P8.5.1).
+#[cfg(target_arch = "wasm32")]
+fn copy_html(_table: &ResultTable) -> Result<(), String> {
+    Err("copying a formatted table does not work in the browser edition yet".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn copy_html(table: &ResultTable) -> Result<(), String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     clipboard
@@ -282,7 +289,7 @@ fn save_csv(table: &ResultTable) -> String {
     } else {
         format!("{}.csv", file_stem(&table.title))
     };
-    let Some(path) = rfd::FileDialog::new()
+    let Some(path) = crate::files::FileDialog::new()
         .set_file_name(name)
         .add_filter("CSV (comma-separated)", &["csv"])
         .save_file()

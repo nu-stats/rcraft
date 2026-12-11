@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+// std's clock on desktop; std's own panics in a browser (P8.5.1)
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use rcraft_rhost::library::app_data_dir;
 use rcraft_rhost::Env;
@@ -327,7 +328,9 @@ impl PackageIndexService {
             cancel,
         });
         self.status = Status::Loading;
-        thread::spawn(move || {
+        // a thread that cannot start (a browser has none) drops `tx`, and the
+        // job then ends as failed when it is polled, instead of a crash
+        let _ = thread::Builder::new().spawn(move || {
             let _ = tx.send(Msg::Views(
                 cache.load_views().ok().flatten().map(|(v, _)| v),
             ));
@@ -362,11 +365,14 @@ impl PackageIndexService {
         let mirror = self.mirror().to_string();
         let now = (self.clock)();
         // with no folder to keep it in, the cache is a throwaway one
-        let cache = self.cache.clone().unwrap_or_else(|| {
-            Cache::new(std::env::temp_dir().join(format!("rcraft-index-{}", std::process::id())))
-        });
+        let cache = self
+            .cache
+            .clone()
+            .unwrap_or_else(|| Cache::new(crate::scratch_path("index")));
         let keep_on_disk = self.cache.is_some();
-        thread::spawn(move || {
+        // a thread that cannot start (a browser has none) drops `tx`, and the
+        // job then ends as failed when it is polled, instead of a crash
+        let _ = thread::Builder::new().spawn(move || {
             let tx_progress = tx.clone();
             let result = refresh::refresh(&*fetcher, &mirror, &cache, now, &mut |p| {
                 if cancel.load(Ordering::Relaxed) || tx_progress.send(Msg::Progress(p)).is_err() {
@@ -479,7 +485,8 @@ mod tests {
     use rcraft_rpkg::refresh::{url, DATABASE_PATH, PACKAGES_PATH};
     use rcraft_rpkg::{Error, Result};
     use std::collections::HashMap;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     const PACKAGES_GZ: &[u8] = include_bytes!("../../rpkg/tests/fixtures/PACKAGES.gz");
     const DB_V3: &[u8] = include_bytes!("../../rpkg/tests/fixtures/db_matrix_v3.rds");

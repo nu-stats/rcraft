@@ -117,8 +117,9 @@ impl fmt::Display for ProtoError {
 pub fn new_token() -> String {
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u64(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        // web_time is std's clock on desktop; std's panics in a browser
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or_default(),
     );
@@ -134,6 +135,98 @@ pub fn encode_run(id: RunId, code: &str) -> Result<Vec<u8>, ProtoError> {
     out.extend_from_slice(code.as_bytes());
     out.push(b'\n');
     Ok(out)
+}
+
+/// Longest piece of code put in one console line (bytes before escaping).
+/// R's console reads at most 4096 bytes a line; escaping can double a piece.
+const CONSOLE_PIECE_BYTES: usize = 1000;
+
+/// The console route (P8.5.1, the browser edition): R reads no standard
+/// input there, only its console, so a request is typed at R's prompt as
+/// lines. `code` goes in pieces short enough for one console line each, as R
+/// string literals, then the run starts:
+///
+/// ```text
+/// .rcraft_put("<piece>")
+/// .rcraft_run(<id>)
+/// ```
+///
+/// Both functions come from `bootstrap.R` started in console mode (see
+/// [`console_start_lines`]); the run is the same handler and the same frames
+/// as on standard input.
+pub fn console_run_lines(id: RunId, code: &str) -> Result<Vec<String>, ProtoError> {
+    if code.len() > MAX_REQUEST_BYTES {
+        return Err(ProtoError::TooLarge(code.len()));
+    }
+    let mut lines: Vec<String> = pieces(code)
+        .map(|p| format!(".rcraft_put({})", r_string(p)))
+        .collect();
+    lines.push(format!(".rcraft_run({id})"));
+    Ok(lines)
+}
+
+/// The console lines that start `bootstrap.R` in console mode with `token`:
+/// the token, then the script in pieces, then one `eval`. R then sends its
+/// `READY` frame on standard output.
+pub fn console_start_lines(token: &str) -> Vec<String> {
+    let mut lines = vec![
+        format!(".rcraft_console_token <- {}", r_string(token)),
+        ".rcraft_src <- character()".to_string(),
+    ];
+    lines.extend(
+        pieces(BOOTSTRAP_R).map(|p| format!(".rcraft_src <- c(.rcraft_src, {})", r_string(p))),
+    );
+    lines.push(
+        "local({ src <- paste(.rcraft_src, collapse = \"\"); rm(.rcraft_src, envir = globalenv()); \
+         eval(parse(text = src, keep.source = FALSE), envir = globalenv()) })"
+            .to_string(),
+    );
+    lines
+}
+
+/// `text` cut into pieces of at most [`CONSOLE_PIECE_BYTES`], never inside a
+/// character.
+fn pieces(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let mut cut = rest.len().min(CONSOLE_PIECE_BYTES);
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        // a first character longer than the piece: take it whole
+        if cut == 0 {
+            cut = rest.chars().next().map_or(rest.len(), char::len_utf8);
+        }
+        let (piece, tail) = rest.split_at(cut);
+        rest = tail;
+        Some(piece)
+    })
+}
+
+/// `text` as an R string literal on one line. A NUL (which no R string can
+/// hold) is dropped.
+fn r_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0' => {}
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Escapes free text for a frame field: backslash, newline, carriage return
@@ -388,5 +481,47 @@ mod tests {
     fn tokens_differ_between_sessions() {
         assert_ne!(new_token(), new_token());
         assert!(new_token().starts_with("rcraft"));
+    }
+
+    #[test]
+    fn console_lines_quote_code_as_r_strings() {
+        let lines = console_run_lines(7, "x <- \"a\\b\"\nprint(x)\t# é").unwrap_or_default();
+        assert_eq!(
+            lines,
+            [
+                ".rcraft_put(\"x <- \\\"a\\\\b\\\"\\nprint(x)\\t# é\")",
+                ".rcraft_run(7)"
+            ]
+        );
+        assert_eq!(
+            console_run_lines(1, "a\u{1}\0b").unwrap_or_default(),
+            [".rcraft_put(\"a\\x01b\")", ".rcraft_run(1)"]
+        );
+    }
+
+    #[test]
+    fn console_lines_stay_short_and_keep_characters_whole() {
+        let code = "é".repeat(3000) + &"x".repeat(2500);
+        let lines = console_run_lines(2, &code).unwrap_or_default();
+        assert!(lines.len() > 5);
+        assert!(lines.iter().all(|l| l.len() < 4096));
+        let joined: String = pieces(&code).collect();
+        assert_eq!(joined, code);
+        assert!(pieces(&code).all(|p| p.len() <= CONSOLE_PIECE_BYTES));
+    }
+
+    #[test]
+    fn console_start_sends_the_whole_bootstrap() {
+        let lines = console_start_lines(T);
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some(".rcraft_console_token <- \"rcrafttoken\"")
+        );
+        assert!(lines.iter().all(|l| l.len() < 4096));
+        let pieces_sent = lines
+            .iter()
+            .filter(|l| l.starts_with(".rcraft_src <- c("))
+            .count();
+        assert_eq!(pieces_sent, pieces(BOOTSTRAP_R).count());
     }
 }

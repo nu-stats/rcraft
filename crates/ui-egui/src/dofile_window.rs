@@ -12,7 +12,8 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use eframe::egui::{self, RichText};
 use rcraft_engine::{CommandId, Engine, Item, Outcome, QueryId, Source};
@@ -411,7 +412,7 @@ impl DoFileWindow {
             Save::Log => format!("{}-rcraft.log", self.stem()),
             _ => format!("{}.{ext}", self.stem()),
         };
-        let mut chooser = rfd::FileDialog::new()
+        let mut chooser = crate::files::FileDialog::new()
             .set_title(title)
             .set_file_name(&suggested)
             .add_filter(ext, &[ext]);
@@ -488,7 +489,7 @@ impl DoFileWindow {
                 .add_enabled(!running, egui::Button::new("Change…"))
                 .clicked()
             {
-                if let Some(dir) = rfd::FileDialog::new()
+                if let Some(dir) = crate::files::FileDialog::new()
                     .set_title("The folder the do-file runs in")
                     .set_directory(&self.folder)
                     .pick_folder()
@@ -573,7 +574,7 @@ impl DoFileWindow {
                         .clicked()
                 {
                     let from = parent(&f.path);
-                    if let Some(dir) = rfd::FileDialog::new()
+                    if let Some(dir) = crate::files::FileDialog::new()
                         .set_title(format!("Where is {from}?"))
                         .pick_folder()
                     {

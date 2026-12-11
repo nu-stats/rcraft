@@ -304,7 +304,9 @@ impl SourceLookups {
         let fetcher = self.fetcher.clone();
         let flag = cancel.clone();
         let l = lookup.clone();
-        thread::spawn(move || {
+        // a thread that cannot start (a browser has none) drops `tx`, and the
+        // job then ends as failed when it is polled, instead of a crash
+        let _ = thread::Builder::new().spawn(move || {
             let _ = tx.send(work(&*fetcher, &l, &flag));
         });
         self.job = Some((rx, cancel));
@@ -353,7 +355,8 @@ impl SourceLookups {
 mod tests {
     use super::*;
     use rcraft_rpkg::{Error, Result};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     const PACKAGES_GZ: &[u8] = include_bytes!("../../rpkg/tests/fixtures/PACKAGES.gz");
 

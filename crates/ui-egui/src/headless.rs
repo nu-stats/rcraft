@@ -7,7 +7,8 @@
 //! run as a typed command first, one at a time.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use eframe::egui::{self, Color32, Pos2, Rect};
 

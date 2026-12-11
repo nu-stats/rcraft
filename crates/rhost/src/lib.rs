@@ -10,6 +10,8 @@ pub mod portable;
 pub mod procinfo;
 pub mod recent;
 pub mod session;
+#[cfg(target_arch = "wasm32")]
+mod webr;
 
 pub use session::{
     Event, InterruptOutcome, Limit, RError, RunOutput, RunStatus, Session, SessionConfig,

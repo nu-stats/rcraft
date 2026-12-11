@@ -25,6 +25,9 @@ pub mod dcf;
 pub mod describe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod http;
+#[cfg(target_arch = "wasm32")]
+#[path = "http_web.rs"]
+pub mod http;
 pub mod index;
 pub mod lockfile;
 pub mod plan;

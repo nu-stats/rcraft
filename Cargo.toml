@@ -15,6 +15,7 @@ members = [
     "crates/ui-egui",
     "apps/rcraft-cli",
     "apps/rcraft-desktop",
+    "apps/web",
     "xtask",
 ]
 
