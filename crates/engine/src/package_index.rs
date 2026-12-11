@@ -8,13 +8,13 @@
 //! starts only from [`PackageIndexService::refresh`] (AGENTS.md: no background
 //! calls), and the index is offered as stale, never refreshed on its own.
 
+use rcraft_core::platform;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::thread;
 // std's clock on desktop; std's own panics in a browser (P8.5.1)
-use web_time::{SystemTime, UNIX_EPOCH};
+use rcraft_core::platform::{SystemTime, UNIX_EPOCH};
 
 use rcraft_rhost::library::app_data_dir;
 use rcraft_rhost::Env;
@@ -330,7 +330,7 @@ impl PackageIndexService {
         self.status = Status::Loading;
         // a thread that cannot start (a browser has none) drops `tx`, and the
         // job then ends as failed when it is polled, instead of a crash
-        let _ = thread::Builder::new().spawn(move || {
+        let _ = platform::spawn("rcraft-package-index", move || {
             let _ = tx.send(Msg::Views(
                 cache.load_views().ok().flatten().map(|(v, _)| v),
             ));
@@ -372,7 +372,7 @@ impl PackageIndexService {
         let keep_on_disk = self.cache.is_some();
         // a thread that cannot start (a browser has none) drops `tx`, and the
         // job then ends as failed when it is polled, instead of a crash
-        let _ = thread::Builder::new().spawn(move || {
+        let _ = platform::spawn("rcraft-package-refresh", move || {
             let tx_progress = tx.clone();
             let result = refresh::refresh(&*fetcher, &mirror, &cache, now, &mut |p| {
                 if cancel.load(Ordering::Relaxed) || tx_progress.send(Msg::Progress(p)).is_err() {
@@ -481,12 +481,13 @@ fn cache_dir_of(cache: &Cache) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcraft_core::platform::Instant;
     use rcraft_rpkg::index::Detail;
     use rcraft_rpkg::refresh::{url, DATABASE_PATH, PACKAGES_PATH};
     use rcraft_rpkg::{Error, Result};
     use std::collections::HashMap;
+    use std::thread;
     use std::time::Duration;
-    use web_time::Instant;
 
     const PACKAGES_GZ: &[u8] = include_bytes!("../../rpkg/tests/fixtures/PACKAGES.gz");
     const DB_V3: &[u8] = include_bytes!("../../rpkg/tests/fixtures/db_matrix_v3.rds");

@@ -609,7 +609,7 @@ pub fn write_beside(archive: &Path, inner: &Inner) -> Result<PathBuf, UnpackErro
     match write_into(&folder, inner) {
         Ok(path) => Ok(path),
         Err(_) => {
-            let temp = std::env::temp_dir().join("rcraft-unpacked");
+            let temp = rcraft_core::platform::scratch_dir().join("rcraft-unpacked");
             std::fs::create_dir_all(&temp).map_err(|e| UnpackError::Io(e.to_string()))?;
             write_into(&temp, inner)
         }

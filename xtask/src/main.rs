@@ -5,6 +5,7 @@ mod corpus;
 mod coverage;
 mod layers;
 mod matrix;
+mod platform;
 mod progress;
 mod status;
 mod sync;
@@ -19,6 +20,8 @@ usage: cargo xtask <task>
   ci                   fmt, clippy, tests, layers, assets and coverage (run before every commit;
                        uses cargo-nextest when installed, so the test programs run side by side)
   layers               check that crates only depend on lower layers
+  platform             check that shared code calls nothing a browser cannot do (threads, std's
+                       clock, temp folder, process id, target branches) outside the platform seam
   assets               check that every file in assets/ is listed in ATTRIBUTION.md
   coverage [--check]   regenerate docs/coverage.md from the catalog
   sync-statcraft-lang [--check|--diff]
@@ -30,7 +33,9 @@ usage: cargo xtask <task>
   progress [--check] [--today YYYY-MM-DD]
                        the roadmap's % complete from plan/progress.txt and the code, the pace
                        against the planned days, and the tasks left (ci runs --check)
-  web [--debug]        build the browser edition into target/web/site (fetches the pinned webR once)
+  web [--debug] [--program-only]
+                       build the browser edition into target/web/site (fetches the pinned webR once;
+                       --program-only leaves webR out) and check the program's size (at most 8 MB brotli)
   serve [port]         serve target/web/site on 127.0.0.1 (default 8080) with the cross-origin headers
   stata-record       run the Stata corpus on a licensed Stata and keep its results (P2B.10)
   stata-matrix         write the RCraft and StatCraft command table (C:/pinokio/api/stata-matrix.csv; not committed)";
@@ -44,6 +49,7 @@ fn main() -> ExitCode {
     let result = match task {
         Some("ci") => ci(),
         Some("layers") => layers::check(),
+        Some("platform") => platform::check(),
         Some("assets") => assets::check(),
         Some("coverage") => coverage::run(rest.iter().any(|a| a == "--check")),
         Some("status-fold") => status::run(rest),
@@ -81,6 +87,7 @@ fn ci() -> Result {
     ])?;
     tests()?;
     layers::check()?;
+    platform::check()?;
     assets::check()?;
     coverage::run(true)?;
     progress::run(&["--check".to_string()])?;

@@ -1,6 +1,6 @@
 //! RCraft's browser edition (P8.5): starts the same window as the desktop
 //! app on the page's canvas. R is webR, in a Web Worker, reached by messages
-//! only (see `rcraft-rhost`'s `webr` module); nothing of R is linked here.
+//! only (see the `rcraft-rweb` crate); nothing of R is linked here.
 //!
 //! Build and try it with `cargo xtask web` and `cargo xtask serve`.
 

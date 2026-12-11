@@ -2461,7 +2461,7 @@ impl PackagesWindow {
 
     fn save_list(&mut self, index: &PackageIndexService, r_version: &str) {
         let lock = self.make_lock(index, r_version);
-        let Some(path) = crate::files::FileDialog::new()
+        let Some(path) = crate::platform::FileDialog::new()
             .set_file_name("rcraft-packages.txt")
             .add_filter("Package list", &["txt"])
             .save_file()
@@ -2479,7 +2479,7 @@ impl PackagesWindow {
     }
 
     fn open_list(&mut self) {
-        let Some(path) = crate::files::FileDialog::new()
+        let Some(path) = crate::platform::FileDialog::new()
             .add_filter("Package list", &["txt"])
             .pick_file()
         else {
@@ -3612,7 +3612,7 @@ impl PackagesWindow {
                         .hint_text("a .tar.gz, .zip or .tgz file, or a package folder"),
                 );
                 if ui.button("File…").clicked() {
-                    if let Some(p) = crate::files::FileDialog::new()
+                    if let Some(p) = crate::platform::FileDialog::new()
                         .add_filter("R package", &["gz", "zip", "tgz"])
                         .pick_file()
                     {
@@ -3620,7 +3620,7 @@ impl PackagesWindow {
                     }
                 }
                 if ui.button("Folder…").clicked() {
-                    if let Some(p) = crate::files::FileDialog::new().pick_folder() {
+                    if let Some(p) = crate::platform::FileDialog::new().pick_folder() {
                         self.source_text = p.to_string_lossy().into_owned();
                     }
                 }
@@ -4567,7 +4567,7 @@ mod source_tests {
         w.set_lookups(SourceLookups::new(std::sync::Arc::new(OneDescription)));
         w.start_source(RcSource::GitHub, "me/madeup".into());
         assert_eq!(w.tab, Tab::Sources);
-        let started = web_time::Instant::now();
+        let started = rcraft_core::platform::Instant::now();
         while w.lookups.is_busy() {
             w.lookups.poll();
             assert!(started.elapsed() < std::time::Duration::from_secs(10));
@@ -5054,7 +5054,7 @@ mod older_version_tests {
         h.click_text("Older versions");
         assert!(h.has("needs a compiler"));
         h.click_text("List older versions");
-        let started = web_time::Instant::now();
+        let started = rcraft_core::platform::Instant::now();
         while h.w.archive.is_busy() {
             h.w.archive.poll();
             assert!(started.elapsed() < std::time::Duration::from_secs(10));

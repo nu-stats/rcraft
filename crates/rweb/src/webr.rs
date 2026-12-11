@@ -1,4 +1,4 @@
-//! P8.5.1: R in a browser, through webR.
+//! P8.5.1: webR's loader, declared for Rust.
 //!
 //! webR runs R (compiled to WebAssembly, GPL like R) in a Web Worker: a
 //! separate process of the browser with its own memory. RCraft never links
@@ -11,11 +11,11 @@
 //! R's console is the only input. `bootstrap.R` is typed at it in console
 //! mode ([`rcraft_rproto::console_start_lines`]) and each request after it
 //! ([`rcraft_rproto::console_run_lines`]); what R prints comes back as
-//! `stdout` and `stderr` messages, a line each, read by [`Link::pump`] in the
+//! `stdout` and `stderr` messages, a line each, read by `link.rs` in the
 //! background and handed to the session as the same `Raw` items the desktop's
 //! reader threads send.
 
-use std::sync::mpsc::Sender;
+use crate::Message;
 
 use js_sys::{Object, Promise, Reflect};
 use wasm_bindgen::prelude::*;
@@ -46,27 +46,10 @@ extern "C" {
     fn close(this: &WebR) -> Result<(), JsValue>;
 }
 
-/// One message from R's worker, as far as RCraft reads them.
-pub(crate) enum Message {
-    /// A line R printed on standard output, without its line break.
-    Stdout(String),
-    /// A line on standard error.
-    Stderr(String),
-    /// R waits at its prompt (nothing to do with it).
-    Prompt,
-    /// R's worker has ended.
-    Closed,
-    /// Something RCraft does not use yet (plots on webR's canvas, pagers).
-    Other,
-}
-
-/// A running webR.
-pub(crate) struct Link {
+/// A started webR: a handle to R's worker. Copies share the one worker.
+#[derive(Clone)]
+pub(crate) struct Handle {
     webr: WebR,
-    /// Whether Stop can interrupt R: only with webR's fast channel, which
-    /// needs the page to be cross-origin isolated (the site's two headers).
-    can_interrupt: bool,
-    closed: bool,
 }
 
 fn js_text(e: &JsValue) -> String {
@@ -94,16 +77,18 @@ fn base_url() -> String {
     format!("{folder}webr/")
 }
 
-fn cross_origin_isolated() -> bool {
+/// Whether Stop can interrupt R: only with webR's fast channel, which needs
+/// the page to be cross-origin isolated (the site's two headers).
+pub(crate) fn cross_origin_isolated() -> bool {
     Reflect::get(&js_sys::global(), &JsValue::from_str("crossOriginIsolated"))
         .ok()
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
 }
 
-impl Link {
+impl Handle {
     /// Starts webR and waits until R is up.
-    pub(crate) async fn start() -> Result<Link, String> {
+    pub(crate) async fn start() -> Result<Handle, String> {
         let options = Object::new();
         Reflect::set(
             &options,
@@ -117,18 +102,11 @@ impl Link {
         JsFuture::from(started)
             .await
             .map_err(|e| format!("R did not start in the browser: {}", js_text(&e)))?;
-        Ok(Link {
-            webr,
-            can_interrupt: cross_origin_isolated(),
-            closed: false,
-        })
+        Ok(Handle { webr })
     }
 
     /// Types `line` at R's console (webR adds the line break).
     pub(crate) fn type_line(&self, line: &str) -> Result<(), String> {
-        if self.closed {
-            return Err("R has stopped".into());
-        }
         self.webr.write_console(line).map_err(|e| js_text(&e))
     }
 
@@ -137,46 +115,14 @@ impl Link {
         next_message(&self.webr).await
     }
 
-    /// Whether Stop can interrupt R on this page.
-    pub(crate) fn can_interrupt(&self) -> bool {
-        self.can_interrupt && !self.closed
-    }
-
-    /// Asks R to stop what it is doing. False when this page cannot.
+    /// Asks R to stop what it is doing.
     pub(crate) fn interrupt(&self) -> bool {
-        self.can_interrupt && !self.closed && self.webr.interrupt().is_ok()
+        self.webr.interrupt().is_ok()
     }
 
     /// Ends R's worker.
-    pub(crate) fn close(&mut self) {
-        if !self.closed {
-            self.closed = true;
-            let _ = self.webr.close();
-        }
-    }
-
-    /// Reads R's messages until the worker ends, sending each line on as
-    /// `forward` makes it. Runs in the background (the browser's event loop).
-    pub(crate) fn pump<T: 'static>(
-        &self,
-        tx: Sender<T>,
-        forward: impl Fn(Message) -> Vec<T> + 'static,
-    ) {
-        let webr = self.webr.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            loop {
-                let message = next_message(&webr).await;
-                let last = matches!(message, Message::Closed);
-                for item in forward(message) {
-                    if tx.send(item).is_err() {
-                        return;
-                    }
-                }
-                if last {
-                    return;
-                }
-            }
-        });
+    pub(crate) fn close(&self) {
+        let _ = self.webr.close();
     }
 }
 

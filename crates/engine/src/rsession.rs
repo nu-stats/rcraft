@@ -1,0 +1,63 @@
+//! P8.5.2: the `RSession` seam, the R session the engine drives.
+//!
+//! On desktop it is R as a child process; in the browser edition it is webR
+//! (the `rcraft-rweb` crate). Both are an [`rcraft_rhost::Session`] over a
+//! different link, so the engine sees one kind of session, and a test can
+//! give it a stand-in.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rcraft_core::platform::MaybeSend;
+use rcraft_rhost::{Event, InterruptOutcome, Session, SessionError};
+use rcraft_rproto::RunId;
+
+/// What the engine needs from an R session.
+pub trait RSession: MaybeSend {
+    /// The version string R reported.
+    fn r_version(&self) -> &str;
+    /// RCraft's own package library for this session, if there is one.
+    fn library(&self) -> Option<&Path>;
+    fn is_running(&self) -> bool;
+    /// Whether R's answers can be waited for (not in a browser).
+    fn can_wait(&self) -> bool;
+    /// Sends code to R and returns at once.
+    fn run(&mut self, code: &str) -> Result<RunId, SessionError>;
+    /// The next event, waiting up to `wait` where waiting is possible.
+    fn next_event(&mut self, wait: Duration) -> Option<Event>;
+    /// The folder a restarted R starts in.
+    fn set_working_dir(&mut self, dir: Option<PathBuf>);
+    fn interrupt(&mut self) -> InterruptOutcome;
+    /// A fresh R with the same settings.
+    fn restart(&mut self) -> Result<(), SessionError>;
+}
+
+impl RSession for Session {
+    fn r_version(&self) -> &str {
+        Session::r_version(self)
+    }
+    fn library(&self) -> Option<&Path> {
+        Session::library(self)
+    }
+    fn is_running(&self) -> bool {
+        Session::is_running(self)
+    }
+    fn can_wait(&self) -> bool {
+        Session::can_wait(self)
+    }
+    fn run(&mut self, code: &str) -> Result<RunId, SessionError> {
+        Session::run(self, code)
+    }
+    fn next_event(&mut self, wait: Duration) -> Option<Event> {
+        Session::next_event(self, wait)
+    }
+    fn set_working_dir(&mut self, dir: Option<PathBuf>) {
+        Session::set_working_dir(self, dir);
+    }
+    fn interrupt(&mut self) -> InterruptOutcome {
+        Session::interrupt(self)
+    }
+    fn restart(&mut self) -> Result<(), SessionError> {
+        Session::restart(self)
+    }
+}

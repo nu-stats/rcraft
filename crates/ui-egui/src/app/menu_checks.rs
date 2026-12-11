@@ -20,10 +20,10 @@
 //! is not the one `ENVIRONMENT` pins. Without R, or without the packages the
 //! corpus needs, a test is skipped with a note.
 
+use rcraft_core::platform::Instant;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use web_time::Instant;
 
 use rcraft_rcodegen::help_docs::{kind_of, FileKind};
 use rcraft_statatr::differences;

@@ -6,9 +6,9 @@
 //! for pictures in the documentation. With a demo file, each line in it is
 //! run as a typed command first, one at a time.
 
+use rcraft_core::platform::Instant;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use web_time::Instant;
 
 use eframe::egui::{self, Color32, Pos2, Rect};
 
@@ -289,7 +289,7 @@ pub fn run_headless(options: &HeadlessOptions) -> Result<(), String> {
         if started.elapsed() > GIVE_UP {
             return Err("the window did not settle within 90 seconds".into());
         }
-        std::thread::sleep(Duration::from_millis(30));
+        rcraft_core::platform::sleep(Duration::from_millis(30));
     }
 
     let background = if options.dark {

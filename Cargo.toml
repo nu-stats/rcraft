@@ -6,6 +6,7 @@ members = [
     "crates/rhost",
     "crates/rdata",
     "crates/rpkg",
+    "crates/rweb",
     "crates/statatr",
     "crates/rcodegen",
     "crates/rgraph",
@@ -33,6 +34,7 @@ rcraft-rproto = { path = "crates/rproto" }
 rcraft-rhost = { path = "crates/rhost" }
 rcraft-rdata = { path = "crates/rdata" }
 rcraft-rpkg = { path = "crates/rpkg" }
+rcraft-rweb = { path = "crates/rweb" }
 rcraft-statatr = { path = "crates/statatr" }
 rcraft-rcodegen = { path = "crates/rcodegen" }
 rcraft-rgraph = { path = "crates/rgraph" }
@@ -78,3 +80,11 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.ttf-parser]
 opt-level = 3
+
+# P8.5.2: the browser edition's program (`cargo xtask web`), which every
+# visitor downloads: built for size. Desktop builds keep `release`.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+strip = true

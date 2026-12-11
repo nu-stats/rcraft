@@ -302,9 +302,9 @@ mod tests {
 
     /// Asks a real R about `needed` until it answers (skipped without R).
     fn ask_r(needed: &[&'static str]) -> Option<PackageCheck> {
+        use rcraft_core::platform::Instant;
         use rcraft_rhost::{find_installs, Env, SessionConfig};
         use std::time::Duration;
-        use web_time::Instant;
         let install = find_installs(&Env::from_process())
             .into_iter()
             .find(|i| i.is_supported())?;
@@ -392,8 +392,8 @@ mod tests {
         needed: &[&'static str],
         done: impl Fn(&PackageCheck, &Engine) -> bool,
     ) {
+        use rcraft_core::platform::Instant;
         use std::time::Duration;
-        use web_time::Instant;
         let limit = Instant::now() + Duration::from_secs(90);
         loop {
             engine.poll(Duration::from_millis(50));

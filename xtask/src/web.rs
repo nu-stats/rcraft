@@ -157,21 +157,40 @@ fn copy_dir(from: &Path, to: &Path) -> Result {
     Ok(())
 }
 
-/// `cargo xtask web`: builds the site into `target/web/site/`.
+/// The most RCraft's program may weigh compressed (`plan/web-edition.md`,
+/// section 2): 8 MB, measured as brotli at its best setting, which is how
+/// the hosts the plan names send it.
+const PROGRAM_LIMIT_BYTES: u64 = 8_000_000;
+
+/// `cargo xtask web [--debug] [--program-only]`: builds the site into
+/// `target/web/site/`, then checks the program's compressed size against
+/// [`PROGRAM_LIMIT_BYTES`] (not for `--debug`). `--program-only` leaves
+/// webR out (no download), for the CI job: the program and its size only.
 pub fn build(args: &[String]) -> Result {
     let debug = args.iter().any(|a| a == "--debug");
-    let pin = pin()?;
-    let archive = webr_archive(&pin)?;
+    let program_only = args.iter().any(|a| a == "--program-only");
+    let archive = if program_only {
+        None
+    } else {
+        Some(webr_archive(&pin()?)?)
+    };
 
-    let mut build = vec!["build", "-p", "rcraft-web", "--target", TARGET];
-    if !debug {
-        build.push("--release");
-    }
-    cargo(&build)?;
-    let profile = if debug { "debug" } else { "release" };
+    // the program every visitor downloads is built for size (Cargo.toml's
+    // `web` profile, P8.5.2)
+    let profile = if debug { "dev" } else { "web" };
+    cargo(&[
+        "build",
+        "-p",
+        "rcraft-web",
+        "--target",
+        TARGET,
+        "--profile",
+        profile,
+    ])?;
+    let out_dir = if debug { "debug" } else { "web" };
     let wasm = target_dir()
         .join(TARGET)
-        .join(profile)
+        .join(out_dir)
         .join("rcraft_web.wasm");
 
     let site = target_dir().join("web").join("site");
@@ -193,34 +212,74 @@ pub fn build(args: &[String]) -> Result {
         ],
     )?;
 
-    // webR, unpacked as released into its own folder, then copied whole
-    let unpacked = target_dir().join("webr").join("unpacked");
-    if unpacked.exists() {
-        std::fs::remove_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
+    if let Some(archive) = archive {
+        // webR, unpacked as released into its own folder, then copied whole
+        let unpacked = target_dir().join("webr").join("unpacked");
+        if unpacked.exists() {
+            std::fs::remove_dir_all(&unpacked)
+                .map_err(|e| format!("{}: {e}", unpacked.display()))?;
+        }
+        std::fs::create_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
+        let archive_text = archive.to_string_lossy().into_owned();
+        let unpacked_text = unpacked.to_string_lossy().into_owned();
+        run("tar", &["-xzf", &archive_text, "-C", &unpacked_text])?;
+        let top = std::fs::read_dir(&unpacked)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .ok_or("the webR archive has no folder in it")?;
+        copy_dir(&top, &site.join("webr"))?;
     }
-    std::fs::create_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
-    let archive_text = archive.to_string_lossy().into_owned();
-    let unpacked_text = unpacked.to_string_lossy().into_owned();
-    run("tar", &["-xzf", &archive_text, "-C", &unpacked_text])?;
-    let top = std::fs::read_dir(&unpacked)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .find(|p| p.is_dir())
-        .ok_or("the webR archive has no folder in it")?;
-    copy_dir(&top, &site.join("webr"))?;
 
     let index = site.join("index.html");
     std::fs::write(&index, INDEX_HTML).map_err(|e| format!("{}: {e}", index.display()))?;
     let program = site.join("rcraft_web_bg.wasm");
     let size = std::fs::metadata(&program).map(|m| m.len()).unwrap_or(0);
     println!(
-        "web: the site is in {} (RCraft's program {:.1} MB before compression); \
-         try it with cargo xtask serve",
+        "web: the site is in {}{}; try it with cargo xtask serve",
         site.display(),
-        size as f64 / 1e6
+        if program_only { " (without webR)" } else { "" }
     );
+    println!("web: RCraft's program is {} raw", mb(size));
+    if debug {
+        return Ok(());
+    }
+    let packed = brotli_size(&program)?;
+    println!(
+        "web: {} compressed (brotli); the limit is {}",
+        mb(packed),
+        mb(PROGRAM_LIMIT_BYTES)
+    );
+    if packed > PROGRAM_LIMIT_BYTES {
+        return Err(format!(
+            "RCraft's program is {} compressed, over the {} limit (plan/web-edition.md, section 2)",
+            mb(packed),
+            mb(PROGRAM_LIMIT_BYTES)
+        ));
+    }
     Ok(())
+}
+
+fn mb(bytes: u64) -> String {
+    format!("{:.2} MB", bytes as f64 / 1e6)
+}
+
+/// The size of `file` compressed by the `brotli` program at its best
+/// setting (on CI's Ubuntu runner it comes with the image).
+fn brotli_size(file: &Path) -> Result<u64> {
+    let out = Command::new("brotli")
+        .args(["-q", "11", "-c"])
+        .arg(file)
+        .output()
+        .map_err(|e| format!("could not run brotli, needed for the size check: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "brotli failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout.len() as u64)
 }
 
 /// `cargo xtask serve [port]`: serves `target/web/site/` on 127.0.0.1.

@@ -245,7 +245,7 @@ impl HelpWindow {
             SavePdf::Volume(code) => manual_pdf::volume_file_name(code),
             SavePdf::Package(p) => manual_pdf::file_name(Some(p)),
         };
-        let Some(path) = crate::files::FileDialog::new()
+        let Some(path) = crate::platform::FileDialog::new()
             .set_title("Save as PDF")
             .set_file_name(name)
             .add_filter("PDF", &["pdf"])

@@ -9,7 +9,9 @@
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use rcraft_core::platform::Instant;
 
 use eframe::egui::{self, Color32};
 use winit::application::ApplicationHandler;
@@ -117,7 +119,7 @@ impl ApplicationHandler for SoftApp {
 impl SoftApp {
     fn open(&self, event_loop: &ActiveEventLoop) -> Result<Live, String> {
         let attributes = Window::default_attributes()
-            .with_title(crate::WINDOW_TITLE)
+            .with_title(super::desktop::WINDOW_TITLE)
             .with_inner_size(LogicalSize::new(1240.0, 780.0))
             .with_min_inner_size(LogicalSize::new(760.0, 480.0));
         let window = Arc::new(

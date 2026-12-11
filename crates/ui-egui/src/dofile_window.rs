@@ -10,10 +10,10 @@
 //! The window only drives the translator (`statatr::dofile`) and the engine;
 //! what each line means is decided there.
 
+use rcraft_core::platform::Instant;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use web_time::Instant;
 
 use eframe::egui::{self, RichText};
 use rcraft_engine::{CommandId, Engine, Item, Outcome, QueryId, Source};
@@ -164,7 +164,7 @@ impl DoFileWindow {
             name: self.name.clone(),
             folder: self.folder.clone(),
             map: self.map.clone(),
-            temp_folder: slashes(&std::env::temp_dir().join("RCraft-Stata")),
+            temp_folder: slashes(&rcraft_core::platform::scratch_dir().join("RCraft-Stata")),
         }
     }
 
@@ -412,7 +412,7 @@ impl DoFileWindow {
             Save::Log => format!("{}-rcraft.log", self.stem()),
             _ => format!("{}.{ext}", self.stem()),
         };
-        let mut chooser = crate::files::FileDialog::new()
+        let mut chooser = crate::platform::FileDialog::new()
             .set_title(title)
             .set_file_name(&suggested)
             .add_filter(ext, &[ext]);
@@ -489,7 +489,7 @@ impl DoFileWindow {
                 .add_enabled(!running, egui::Button::new("Change…"))
                 .clicked()
             {
-                if let Some(dir) = crate::files::FileDialog::new()
+                if let Some(dir) = crate::platform::FileDialog::new()
                     .set_title("The folder the do-file runs in")
                     .set_directory(&self.folder)
                     .pick_folder()
@@ -574,7 +574,7 @@ impl DoFileWindow {
                         .clicked()
                 {
                     let from = parent(&f.path);
-                    if let Some(dir) = crate::files::FileDialog::new()
+                    if let Some(dir) = crate::platform::FileDialog::new()
                         .set_title(format!("Where is {from}?"))
                         .pick_folder()
                     {

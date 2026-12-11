@@ -122,3 +122,25 @@ jobs:
             exit 1
           }
       - run: cargo run -p rcraft-cli -- --version
+
+  # P8.5.2: the browser edition. Builds RCraft's program for the browser
+  # (without webR, so nothing is downloaded from webR's releases) and fails
+  # when it is over the size limit (plan/web-edition.md, section 2). The
+  # platform guard (cargo xtask platform) runs in the job above, in xtask ci.
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # the same wasm-bindgen as Cargo.lock's, or its output does not load
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.129
+      - name: brotli, for the size check
+        run: command -v brotli || { sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli; }
+      - name: Build the browser edition and check its size
+        run: cargo xtask web --program-only

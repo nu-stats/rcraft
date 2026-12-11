@@ -1,5 +1,7 @@
 //! Shared types, limits and error values.
 
+pub mod platform;
+
 /// The product name shown in titles and `--version`.
 pub const PRODUCT: &str = "RCraft";
 
