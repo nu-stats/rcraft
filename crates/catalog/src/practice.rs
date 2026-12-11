@@ -67,9 +67,76 @@ impl Practice {
     pub fn plan_answers(&self) -> Answers {
         let mut a = (self.answers)();
         a.size = u64::try_from(self.rows).ok();
+        a.words = WORDS
+            .iter()
+            .filter(|(f, ..)| *f == self.frame)
+            .map(|(_, c, w)| ((*c).to_string(), (*w).to_string()))
+            .collect();
+        let used = a.used();
+        a.words.retain(|(c, _)| used.contains(c));
         a
     }
 }
+
+/// Plain words for the columns the plans use, by data frame, so the
+/// question and the report say "tooth length", not `len`.
+const WORDS: &[(&str, &str, &str)] = &[
+    ("airquality", "Ozone", "ozone level"),
+    ("airquality", "Month", "month"),
+    ("students", "Exer", "how often they exercise"),
+    ("students", "Smoke", "how much they smoke"),
+    ("students", "Sex", "sex"),
+    ("ToothGrowth", "len", "tooth length"),
+    ("ToothGrowth", "supp", "supplement type"),
+    ("PlantGrowth", "weight", "plant weight"),
+    ("PlantGrowth", "group", "treatment"),
+    ("sleep_wide", "drug1", "extra sleep on the first drug"),
+    ("sleep_wide", "drug2", "extra sleep on the second drug"),
+    ("sleep_wide", "ID", "person"),
+    ("birthwt", "low", "a low birth weight"),
+    ("birthwt", "bwt", "birth weight"),
+    ("birthwt", "smoker", "smoking"),
+    ("birthwt", "smoke", "smoking"),
+    ("birthwt", "age", "the mother's age"),
+    ("birthwt", "lwt", "the mother's weight"),
+    ("birthwt", "race", "race"),
+    ("InsectSprays", "count", "the number of insects"),
+    ("InsectSprays", "spray", "spray"),
+    ("lung", "time", "survival time"),
+    ("lung", "died", "death"),
+    ("lung", "sex", "sex"),
+    ("lung", "age", "age"),
+    ("mtcars", "mpg", "fuel economy (miles per gallon)"),
+    ("mtcars", "wt", "weight"),
+    ("mtcars", "hp", "horsepower"),
+    ("iris", "Species", "species"),
+    ("iris", "Petal.Length", "petal length"),
+    ("iris", "Sepal.Length", "sepal length"),
+    ("quine", "Days", "days absent"),
+    ("quine", "Eth", "ethnic background"),
+    ("quine", "Sex", "sex"),
+    ("quine", "Age", "age group"),
+    ("jaw", "distance", "jaw size"),
+    ("jaw", "age", "age"),
+    ("jaw", "sex", "sex"),
+    ("jaw", "child", "child"),
+    ("bacteria", "infected", "infection"),
+    ("bacteria", "trt", "treatment"),
+    ("bacteria", "ID", "child"),
+    ("seizures", "count", "the number of seizures"),
+    ("seizures", "trt", "treatment"),
+    ("seizures", "age", "age"),
+    ("seizures", "subject", "person"),
+    ("maths", "MathAch", "math score"),
+    ("maths", "SES", "family background"),
+    ("maths", "School", "school"),
+    ("passengers", "passengers", "the number of passengers"),
+    ("passengers", "month", "month"),
+    ("apistrat", "api00", "test score"),
+    ("apistrat", "meals", "the share of pupils on free meals"),
+    ("apistrat", "ell", "the share of pupils learning English"),
+    ("apistrat", "pw", "sampling weight"),
+];
 
 /// 7185 as "7,185".
 fn thousands(n: usize) -> String {

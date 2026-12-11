@@ -2575,12 +2575,25 @@ impl App {
                 .dataset
                 .as_deref()
                 .and_then(|name| self.dialog_context(name));
-            let rows = self
+            let table = self
                 .dataset
                 .as_deref()
-                .and_then(|name| self.engine().and_then(|e| e.table(name)))
-                .map_or(0, |t| t.nrow);
-            let data = dialog_ctx.as_ref().map(|c| PlanData { ctx: c, rows });
+                .and_then(|name| self.engine().and_then(|e| e.table(name)));
+            let rows = table.map_or(0, |t| t.nrow);
+            // the columns' labels give their plain words in the plan
+            let labels: Vec<(String, String)> = table
+                .map(|t| {
+                    t.columns
+                        .iter()
+                        .filter_map(|c| c.label().map(|l| (c.name.clone(), l.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let data = dialog_ctx.as_ref().map(|c| PlanData {
+                ctx: c,
+                rows,
+                labels,
+            });
             let today = rcraft_engine::package_index::today();
             self.plan_window
                 .show(ctx, data, self.prefs.style, self.stata.on, &today);
@@ -5126,10 +5139,10 @@ mod tests {
         app.perform(&ctx, Action::ExportPlanTo(pre.clone()));
         let text = read(&pre);
         assert!(
-            text.starts_with("# Pre-registration: Does score differ"),
+            text.starts_with("# Pre-registration\n\n## Does score differ"),
             "{text}"
         );
-        assert!(text.contains("## 8. Changes from the plan"));
+        assert!(text.contains("### Changes from the plan"));
         assert!(text.contains("Used ranks"));
 
         // Add to report opens Add text to report with the plan in it
@@ -5145,7 +5158,7 @@ mod tests {
             .and_then(Result::ok)
             .unwrap_or_default();
         assert!(
-            code.contains("Analysis plan") && code.contains("Planned analysis"),
+            code.contains("Analysis plan") && code.contains("We plan to use"),
             "{code}"
         );
 
@@ -5215,7 +5228,11 @@ mod tests {
         a.group = "gpa".into();
         a.cluster = "school".into();
         let dialog_ctx = app.dialog_context("d");
-        let data = dialog_ctx.as_ref().map(|c| PlanData { ctx: c, rows: 4 });
+        let data = dialog_ctx.as_ref().map(|c| PlanData {
+            ctx: c,
+            rows: 4,
+            labels: Vec::new(),
+        });
         app.plan_window.make(data.as_ref());
         let step = app.plan_window.plan().map(|p| p.main.clone());
         let step = step.expect("a plan");

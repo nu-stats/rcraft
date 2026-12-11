@@ -882,15 +882,17 @@ pub const ADD_PLOT: Spec = Spec {
 pub const ADD_TEXT: Spec = Spec {
     entry: "Add text to report",
     menu: "Reports > Add text to report",
-    about: "Add a paragraph of text, under an optional heading, to the session's report.",
+    about:
+        "Add text, under an optional heading, to the session's report. A blank line starts a new \
+            paragraph.",
     widgets: &[
         PART_TITLE,
         Widget::Text {
             id: "text",
             label: "Text",
             default: TextDefault::Empty,
-            rule: TextRule::Any,
-            hint: "",
+            rule: TextRule::Lines,
+            hint: "A blank line starts a new paragraph.",
         },
     ],
     needs: &[],
@@ -991,7 +993,7 @@ fn save_report_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
             "  doc <- officer::read_docx()\n{head}{draw}  \
              for (p in rep) {{\n    \
              if (nzchar(p$title)) doc <- officer::body_add_par(doc, p$title, style = \"heading 2\")\n    \
-             if (p$kind == \"text\" && nzchar(p$value)) doc <- officer::body_add_par(doc, p$value, style = \"Normal\")\n    \
+             if (p$kind == \"text\") for (t in trimws(strsplit(p$value, \"\\n[ \\t]*\\n\")[[1]])) if (nzchar(t)) doc <- officer::body_add_par(doc, t, style = \"Normal\")\n    \
              if (p$kind == \"table\") {{\n      ft <- flextable::autofit(flextable::flextable(p$value))\n      \
              if (!is.null(attr(p$value, \"note\"))) ft <- flextable::add_footer_lines(ft, attr(p$value, \"note\"))\n      \
              doc <- flextable::body_add_flextable(doc, ft)\n    }}\n    \
@@ -1017,7 +1019,7 @@ fn save_report_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
              n <- 0\n  \
              for (p in rep) {{\n    \
              if (nzchar(p$title)) out <- c(out, paste0(\"<h2>\", esc(p$title), \"</h2>\"))\n    \
-             if (p$kind == \"text\" && nzchar(p$value)) out <- c(out, paste0(\"<p>\", esc(p$value), \"</p>\"))\n    \
+             if (p$kind == \"text\") for (t in trimws(strsplit(p$value, \"\\n[ \\t]*\\n\")[[1]])) if (nzchar(t)) out <- c(out, paste0(\"<p>\", esc(t), \"</p>\"))\n    \
              if (p$kind == \"table\") {{\n      g <- gt::gt(p$value)\n      \
              if (!is.null(attr(p$value, \"note\"))) g <- gt::tab_source_note(g, attr(p$value, \"note\"))\n      \
              out <- c(out, as.character(gt::as_raw_html(g)))\n    }}\n    \

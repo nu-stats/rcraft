@@ -9,7 +9,7 @@
 //! block is read, strictly and bounded; the Markdown above it is written
 //! fresh each time. Dates come from the caller (the UI knows the clock).
 
-use crate::plan::{plan, Aim, Answers, Design, Groups, Outcome, Plan, Step, Val};
+use crate::plan::{and_list, plan, Aim, Answers, Design, Groups, Outcome, Plan, Step, Val};
 
 /// The file's name in the project folder.
 pub const FILE: &str = "plan.md";
@@ -236,6 +236,9 @@ impl Kept {
         put("made", &self.made);
         let others: Vec<String> = a.others.iter().map(|o| clean(o)).collect();
         s += &format!("others\t{}\n", others.join("\t"));
+        for (col, words) in &a.words {
+            s += &format!("word\t{}\t{}\n", clean(col), clean(words));
+        }
         for it in &self.items {
             s += &format!(
                 "item\t{}\t{}\t{}\t{}\t{}\n",
@@ -322,6 +325,13 @@ impl Kept {
                         done,
                     });
                 }
+                "word" if a.words.len() < MAX_ITEMS => {
+                    let col = f.next().map(clean).unwrap_or_default();
+                    let words = f.next().map(clean).unwrap_or_default();
+                    if !col.is_empty() && !words.is_empty() {
+                        a.words.push((col, words));
+                    }
+                }
                 "change" if kept.changes.len() < MAX_CHANGES => {
                     let date = f.next().map(clean).unwrap_or_default();
                     let text = f.next().map(clean).unwrap_or_default();
@@ -340,44 +350,92 @@ impl Kept {
         Ok(kept)
     }
 
-    /// The paragraph Add to report puts in the session's report.
+    /// The text Add to report puts in the session's report: short paragraphs
+    /// in the order the work goes, in plain sentences and the columns' plain
+    /// words (the question and the data; the analysis; the checks and the
+    /// fallback; what to keep in mind; the date).
     pub fn report_text(&self) -> String {
         let p = self.plan();
-        let mut s = format!("Question: {}", p.question);
+        let a = &self.answers;
+        let mut paras: Vec<String> = Vec::new();
+
+        // the question first, then how much data answers it
+        let mut first = p.question.clone();
+        if let Some(n) = a.size {
+            first += &format!(" We will answer it with about {n} rows of data.");
+        }
+        paras.push(first);
+
+        // the method in one plain line; the fine print is in the pre-registration
         let step = |r: Role| self.items.iter().find(|i| i.role == r);
         if let Some(m) = step(Role::Main) {
-            s += &format!(" Planned analysis: {}", m.text);
-            if !m.why.is_empty() {
-                s += &format!(" ({})", lower_first(m.why.trim_end_matches('.')));
-            }
-            s += ".";
+            let short = m.why.split(';').next().unwrap_or_default();
+            paras.push(analysis_sentence(&m.text, short));
+        }
+
+        let (before, after) = self.check_words();
+        let mut checks: Vec<String> = Vec::new();
+        if !before.is_empty() {
+            checks.push(format!("First, we will look at {}.", and_list(&before)));
         }
         if let Some(m) = step(Role::Simpler) {
-            s += &format!(" If its checks fail: {}.", m.text);
+            checks.push(format!(
+                "If anything looks off, we will use {} instead.",
+                a_name(&m.text)
+            ));
         }
-        let checks: Vec<&str> = self
-            .items
-            .iter()
-            .filter(|i| i.role == Role::Check)
-            .map(|i| i.text.trim_end_matches(['.', '?']))
-            .collect();
+        if !after.is_empty() {
+            checks.push(format!(
+                "After the analysis, we will look at {}.",
+                and_list(&after)
+            ));
+        }
         if !checks.is_empty() {
-            s += &format!(" Checked first: {}.", checks.join("; "));
+            paras.push(checks.join(" "));
         }
-        s += &format!(" The plan was made on {}", self.made);
+
+        if !p.cautions.is_empty() {
+            let c: Vec<String> = p.cautions.iter().map(|c| full_stop(c)).collect();
+            paras.push(c.join(" "));
+        }
+
+        let made = long_date(&self.made);
         if self.changes.is_empty() {
-            s += ", and the analysis has not changed from it.";
+            paras.push(format!(
+                "We wrote this plan on {made}, before the analysis, and have kept to it."
+            ));
         } else {
-            s += &format!(
-                "; changes since: {}.",
-                self.changes
-                    .iter()
-                    .map(|c| c.text.trim_end_matches('.'))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            );
+            let changes: Vec<String> = self
+                .changes
+                .iter()
+                .map(|c| lower_first(c.text.trim_end_matches('.')))
+                .collect();
+            paras.push(format!(
+                "We wrote this plan on {made}, before the analysis. Since then, we {}.",
+                changes.join("; ")
+            ));
         }
-        clean(&s)
+        paras
+            .iter()
+            .map(|s| clean(s))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// The checks in the report's words: those before the analysis, and
+    /// those after it.
+    fn check_words(&self) -> (Vec<String>, Vec<String>) {
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for it in self.items.iter().filter(|i| i.role == Role::Check) {
+            let (is_after, words) = check_words(&it.text);
+            if is_after {
+                after.push(words);
+            } else {
+                before.push(words);
+            }
+        }
+        (before, after)
     }
 
     /// Add text to report, opened with the plan in it.
@@ -393,98 +451,159 @@ impl Kept {
         }
     }
 
-    /// The plan as a pre-registration, in Markdown, under RCraft's own
-    /// headings; `code` is the main step's R, when there is data to write it.
+    /// The plan as a pre-registration, in Markdown: short sections in the
+    /// order the work goes, written as plain sentences, the analysis as
+    /// numbered steps, the parts only the user can write in italics, and the
+    /// R at the end; `code` is the main step's R, when there is data to write
+    /// it.
     pub fn preregistration(&self, date: &str, code: Option<&str>) -> String {
         let p = self.plan();
         let a = &self.answers;
-        let mut s = format!("# Pre-registration: {}\n\n", p.question);
-        s += &format!(
-            "Written on {} with RCraft, from the plan made on {}, before the analysis. \
-             Leave the sections below as they are once the data is analysed; record any \
-             change under section 8.\n\n",
-            clean(date),
-            self.made
-        );
-        s += "## 1. The question and what you expect\n\n";
-        s += &format!("{}\n\n", p.question);
-        s += "Expected result: _write what you expect to find, and why._\n\n";
-        s += "## 2. The data\n\n";
-        s += &format!("How it was collected: {}.", lower_first(a.design.label()));
-        if !self.dataset.is_empty() {
-            s += &format!(" Data frame: `{}`.", self.dataset);
-        }
-        s += "\n\nWhere it comes from: _the source, and for data still to be collected, how and when._\n\n";
-        s += "## 3. The variables\n\n";
-        let roles = [
-            ("Outcome", a.y.as_str(), a.outcome.label()),
-            ("Event (1 when it happened)", a.event.as_str(), ""),
-            ("Second measure", a.second.as_str(), ""),
-            ("Group, treatment or main predictor", a.group.as_str(), ""),
-            (
-                "Person or group each row belongs to",
-                a.cluster.as_str(),
-                "",
-            ),
-            ("Time", a.time.as_str(), ""),
-            ("Sampling weights", a.weights.as_str(), ""),
-        ];
-        for (role, name, kind) in roles {
-            if !name.is_empty() {
-                let kind = if kind.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", lower_first(kind))
-                };
-                s += &format!("- {role}: `{}`{kind}\n", clean(name));
-            }
-        }
-        if !a.others.is_empty() {
-            let o: Vec<String> = a.others.iter().map(|n| format!("`{}`", clean(n))).collect();
-            s += &format!("- Also taken into account: {}\n", o.join(", "));
-        }
-        if a.y.is_empty() {
-            s += "- _Name the outcome and the other variables._\n";
-        }
-        s += "\n## 4. The planned analysis\n\n";
-        for it in self.items.iter().filter(|i| i.role == Role::Main) {
-            s += &format!("{} ({}). {}\n\n", it.text, it.menu, it.why);
-        }
-        if let Some(code) = code {
-            s += &format!("The R it runs:\n\n```r\n{}\n```\n\n", code.trim_end());
-        }
-        s += "## 5. Checks, and what happens if they fail\n\n";
-        for it in self.items.iter().filter(|i| i.role == Role::Check) {
-            s += &format!("- {}\n", it.text);
-        }
-        for it in self.items.iter().filter(|i| i.role == Role::Simpler) {
+        let mut s = format!("# Pre-registration\n\n## {}\n\n", p.question);
+        let written = long_date(&clean(date));
+        let made = long_date(&self.made);
+        if written == made {
+            s += &format!("Written with RCraft on {written}, before the analysis.");
+        } else {
             s += &format!(
-                "\nIf the checks fail: {} ({}). {}\n",
-                it.text, it.menu, it.why
+                "Written with RCraft on {written}, from the plan made on {made}, before the \
+                 analysis."
             );
         }
-        s += "\n## 6. How many\n\n";
-        match a.size {
-            Some(n) => s += &format!("About {n} rows"),
-            None => s += "_About how many rows_",
+        s += " The parts in italics are yours to write. Once the analysis starts, leave the \
+              plan as it is and note any change at the end.\n\n";
+
+        s += "### What we expect\n\n";
+        s += "_What you expect to find, and why._\n\n";
+
+        s += "### The data\n\n";
+        let mut data = String::from("We will use ");
+        if !self.dataset.is_empty() {
+            data += &format!("the data frame `{}`, ", self.dataset);
         }
+        data += &match a.size {
+            Some(n) => format!("about {n} rows"),
+            None => "_about how many_ rows".to_string(),
+        };
         if let Some(c) = a.clusters {
-            s += &format!(", in about {c} groups or people");
+            data += &format!(" from about {c} groups or people");
         }
-        s += ". _Say why this is enough, or how the number was chosen._\n\n";
-        s += "## 7. Limits to keep in mind\n\n";
+        data += &format!(
+            ", with each {}.",
+            match a.design {
+                Design::Once => "person or case measured once",
+                Design::Repeated => "person measured more than once",
+                Design::Grouped => "row belonging to a group, such as pupils in schools",
+                Design::Survey => "row from a weighted survey sample",
+                Design::Series => "row one point in time of a single series",
+            }
+        );
+        s += &format!("{data} _Where the data comes from, and why this many rows is enough._\n\n");
+
+        s += "### The variables\n\n";
+        let mut vars: Vec<String> = Vec::new();
+        if a.y.is_empty() {
+            vars.push("_Name the outcome and the other variables._".into());
+        } else {
+            vars.push(format!(
+                "The outcome is {}, {}.",
+                said(a, &a.y),
+                lower_first(a.outcome.label())
+            ));
+        }
+        let mut put = |name: &str, what: &str| {
+            if !name.is_empty() {
+                vars.push(format!("{what} {}.", said(a, name)));
+            }
+        };
+        put(&a.event, "Whether the event happened is in");
+        put(&a.second, "The second measure is");
+        put(
+            &a.group,
+            match a.aim {
+                Aim::Compare | Aim::Describe => "The groups are set by",
+                Aim::Cause => "The treatment is",
+                _ => "The main predictor is",
+            },
+        );
+        put(&a.cluster, "Each row belongs to a group or person given by");
+        put(&a.time, "Time is measured by");
+        put(&a.weights, "The sampling weights are in");
+        if !a.others.is_empty() {
+            let o: Vec<String> = a.others.iter().map(|n| said(a, n)).collect();
+            vars.push(format!("We also take {} into account.", and_list(&o)));
+        }
+        s += &format!("{}\n\n", vars.join(" "));
+
+        s += "### The analysis, step by step\n\n";
+        let checks: Vec<&Item> = self
+            .items
+            .iter()
+            .filter(|i| i.role == Role::Check)
+            .collect();
+        let (after, before): (Vec<&&Item>, Vec<&&Item>) =
+            checks.iter().partition(|i| check_words(&i.text).0);
+        let mut steps: Vec<String> = Vec::new();
+        for it in &before {
+            steps.push(full_stop(&it.text));
+        }
+        let checked = steps.len();
+        for it in self.items.iter().filter(|i| i.role == Role::Main) {
+            let mut t = format!(
+                "Run {} ({}). {}",
+                a_name(&it.text),
+                it.menu,
+                why_sentence(&it.text, &it.why)
+            );
+            if code.is_some() {
+                t += " Its R is at the end.";
+            }
+            steps.push(t.trim().to_string());
+        }
+        for it in self.items.iter().filter(|i| i.role == Role::Simpler) {
+            let which = match checked {
+                0 => "the data looks wrong".to_string(),
+                1 => "step 1 shows a problem".to_string(),
+                n => format!("steps 1 to {n} show a problem"),
+            };
+            steps.push(
+                format!(
+                    "If {which}, run {} instead ({}). {}",
+                    a_name(&it.text),
+                    it.menu,
+                    why_sentence(&it.text, &it.why)
+                )
+                .trim()
+                .to_string(),
+            );
+        }
+        for it in &after {
+            steps.push(full_stop(&it.text));
+        }
+        for (n, t) in steps.iter().enumerate() {
+            s += &format!("{}. {t}\n", n + 1);
+        }
+
+        s += "\n### Limits\n\n";
         if p.cautions.is_empty() {
-            s += "_None from the plan; add your own._\n";
+            s += "_Anything that could weaken the answer._\n";
+        } else {
+            let c: Vec<String> = p.cautions.iter().map(|c| full_stop(c)).collect();
+            s += &format!("{}\n", c.join(" "));
         }
-        for c in &p.cautions {
-            s += &format!("- {c}\n");
-        }
-        s += "\n## 8. Changes from the plan\n\n";
+
+        s += "\n### Changes from the plan\n\n";
         if self.changes.is_empty() {
             s += "None so far.\n";
         }
         for c in &self.changes {
-            s += &format!("- {}: {}\n", c.date, c.text);
+            s += &format!("- {}: {}\n", long_date(&c.date), full_stop(&c.text));
+        }
+
+        if let Some(code) = code {
+            s += "\n### The R code\n\n";
+            s += "The main analysis, as RCraft runs it:\n\n";
+            s += &format!("```r\n{}\n```\n", code.trim_end());
         }
         s
     }
@@ -527,6 +646,246 @@ fn lower_first(s: &str) -> String {
         Some(f) => f.to_lowercase().chain(c).collect(),
         None => String::new(),
     }
+}
+
+fn upper_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// `s` ending in a full stop (or the question mark it has).
+fn full_stop(s: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() || t.ends_with(['.', '?', '!']) {
+        t.to_string()
+    } else {
+        format!("{t}.")
+    }
+}
+
+/// "2026-12-11" as "December 11, 2026"; anything else as it is.
+fn long_date(d: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let parts: Vec<&str> = d.trim().split('-').collect();
+    if let [y, m, day] = parts.as_slice() {
+        let month = m
+            .parse::<usize>()
+            .ok()
+            .and_then(|m| MONTHS.get(m.wrapping_sub(1)));
+        if let (Some(month), Ok(day), true) = (month, day.parse::<u32>(), y.len() == 4) {
+            return format!("{month} {day}, {y}");
+        }
+    }
+    d.trim().to_string()
+}
+
+/// Names that keep their capital in the middle of a sentence.
+const PROPER: &[&str] = &[
+    "Mann",
+    "Kruskal",
+    "Wilcoxon",
+    "Fisher",
+    "Fisher's",
+    "Poisson",
+    "Cox",
+    "Kaplan",
+    "Welch",
+    "Welch's",
+    "Levene's",
+    "McNemar's",
+    "Friedman",
+    "Spearman",
+    "Pearson",
+    "Heckman",
+    "Cronbach's",
+    "Bayesian",
+    "ARIMA",
+    "ANOVA",
+    "OLS",
+];
+
+/// A method's name inside a sentence: "a two-sample t-test", "an ordinal
+/// model", "a Mann-Whitney test", "treatment effects".
+fn a_name(entry: &str) -> String {
+    let entry = entry.trim();
+    let first = entry.split([' ', '-']).next().unwrap_or("");
+    let keep = PROPER.contains(&first) || first.chars().skip(1).any(char::is_uppercase);
+    let words = if keep {
+        entry.to_string()
+    } else {
+        lower_first(entry)
+    };
+    let last = words.rsplit(' ').next().unwrap_or("");
+    if last.ends_with('s') && !last.ends_with("ss") && !last.ends_with("sis") {
+        return words; // a plural: no article
+    }
+    let low = words.to_lowercase();
+    let vowel = low.starts_with(['a', 'e', 'i', 'o', 'u']);
+    let an = vowel && !low.starts_with("one") && !low.starts_with("uni");
+    format!("{} {words}", if an { "an" } else { "a" })
+}
+
+/// Why a method, without its name said again at the start ("A logistic
+/// model: how each ..." gives "how each ..."); `None` when it does not start
+/// with the name.
+fn why_after_name<'a>(entry: &str, why: &'a str) -> Option<&'a str> {
+    let (head, rest) = why.split_once(": ")?;
+    let head = head.trim().to_lowercase();
+    let head = head
+        .strip_prefix("a ")
+        .or_else(|| head.strip_prefix("an "))
+        .or_else(|| head.strip_prefix("the "))
+        .unwrap_or(&head);
+    (head == entry.trim().to_lowercase()).then_some(rest)
+}
+
+/// "We plan to use a two-sample t-test. The t-test compares two means ..."
+fn analysis_sentence(entry: &str, why: &str) -> String {
+    let name = a_name(entry);
+    let why = why.trim();
+    match why_after_name(entry, why) {
+        Some(rest) => {
+            let rest = rest.trim();
+            let lead = ["how ", "what ", "whether ", "which "];
+            if lead.iter().any(|w| rest.starts_with(w)) {
+                full_stop(&format!("We plan to use {name}, which shows {rest}"))
+            } else {
+                format!("We plan to use {name}. {}", upper_first(&full_stop(rest)))
+            }
+        }
+        None if why.is_empty() => format!("We plan to use {name}."),
+        None => format!("We plan to use {name}. {}", full_stop(why)),
+    }
+}
+
+/// A column for the variables list: its plain words with the column after
+/// them ("tooth length (`len`)"), or the column alone.
+fn said(a: &Answers, name: &str) -> String {
+    let words = a.say(name);
+    if words == name {
+        format!("`{}`", clean(name))
+    } else {
+        format!("{} (`{}`)", clean(words), clean(name))
+    }
+}
+
+/// Why a method, as a sentence of its own: "It shows how each predictor
+/// changes the odds of a yes." when the why starts with the method's name.
+fn why_sentence(entry: &str, why: &str) -> String {
+    let why = why.trim();
+    match why_after_name(entry, why) {
+        Some(rest) => {
+            let rest = rest.trim();
+            let lead = ["how ", "what ", "whether ", "which "];
+            if lead.iter().any(|w| rest.starts_with(w)) {
+                full_stop(&format!("It shows {rest}"))
+            } else {
+                upper_first(&full_stop(rest))
+            }
+        }
+        None => upper_first(&full_stop(why)),
+    }
+}
+
+/// How a check reads in the report: whether it comes after the analysis,
+/// and its words ("missing values", "a box plot for each group").
+fn check_words(text: &str) -> (bool, String) {
+    const WORDS: &[(&str, bool, &str)] = &[
+        ("Look for missing values", false, "missing values"),
+        ("Summary statistics", false, "the summary statistics"),
+        (
+            "Read the summary statistics",
+            false,
+            "the summary statistics",
+        ),
+        ("Draw a histogram", false, "a histogram of the outcome"),
+        ("Draw a box plot", false, "a box plot for each group"),
+        (
+            "Check that the groups spread",
+            false,
+            "whether the groups spread out about the same",
+        ),
+        (
+            "Check that treated and untreated",
+            false,
+            "whether treated and untreated rows are alike on the other columns",
+        ),
+        ("Run a unit-root test", false, "a unit-root test"),
+        (
+            "Look at the autocorrelations",
+            false,
+            "the autocorrelations",
+        ),
+        (
+            "After the model, check how alike",
+            true,
+            "how alike the rows of one group are",
+        ),
+        (
+            "After the model, look at the diagnostic",
+            true,
+            "the diagnostic plots",
+        ),
+        ("Draw it: a histogram", false, "a histogram of the outcome"),
+        ("A box plot by group", false, "a box plot for each group"),
+        (
+            "Draw a box plot by group",
+            false,
+            "a box plot for each group",
+        ),
+        ("Draw the survival curves", false, "the survival curves"),
+        (
+            "Are the groups' spreads alike",
+            false,
+            "whether the groups spread alike (Levene's test)",
+        ),
+        (
+            "Do treated and untreated rows overlap",
+            false,
+            "whether treated and untreated rows overlap on the other columns",
+        ),
+        ("Plot the series", false, "a plot of the series"),
+        ("Unit-root test", false, "a unit-root test"),
+        ("Autocorrelations", false, "the autocorrelations"),
+        (
+            "After the model: Objects > Model > Intraclass correlation",
+            true,
+            "how alike the rows of one group are",
+        ),
+        (
+            "After the model: Objects > Model > Diagnostic plots",
+            true,
+            "the diagnostic plots",
+        ),
+    ];
+    let t = text.trim();
+    if let Some((_, after, words)) = WORDS.iter().find(|(start, ..)| t.starts_with(start)) {
+        return (*after, (*words).to_string());
+    }
+    let after = t.starts_with("After the model");
+    let t = t.trim_start_matches("After the model:").trim();
+    let head = t
+        .split(':')
+        .next()
+        .unwrap_or(t)
+        .trim_end_matches(['.', '?']);
+    (after, lower_first(head.trim()))
 }
 
 fn aim_key(a: Aim) -> &'static str {
@@ -599,6 +958,10 @@ mod tests {
             group: "tutoring".into(),
             others: vec!["gpa".into(), "age group".into()],
             size: Some(180),
+            words: vec![
+                ("score".into(), "test score".into()),
+                ("gpa".into(), "grade point average".into()),
+            ],
             ..Answers::default()
         }
     }
@@ -672,14 +1035,37 @@ mod tests {
     fn the_report_text_and_the_preregistration_say_the_plan() {
         let mut k = kept();
         let r = k.report_text();
-        assert!(r.starts_with("Question: Does score differ"), "{r}");
-        assert!(r.contains("Planned analysis: "));
-        assert!(r.contains("has not changed"));
-        assert!(!r.contains('\n'));
+        let paras: Vec<&str> = r.split("\n\n").collect();
+        // the question and the data; the method; the checks; the date
+        assert_eq!(paras.len(), 4, "{r}");
+        assert_eq!(
+            paras[0],
+            "Does test score differ by tutoring? We will answer it with about 180 rows of data."
+        );
+        assert_eq!(
+            paras[1],
+            "We plan to use a two-sample t-test. The t-test compares two means."
+        );
+        assert!(
+            paras[2].starts_with("First, we will look at missing values"),
+            "{r}"
+        );
+        assert!(
+            paras[2].contains("we will use a Mann-Whitney test instead"),
+            "{r}"
+        );
+        assert!(
+            paras[3].contains("on December 6, 2026, before the analysis"),
+            "{r}"
+        );
+        // no labels, menu paths or R names in the report
+        for bad in [" > ", "Question:", "students", "score`"] {
+            assert!(!r.contains(bad), "{bad}: {r}");
+        }
         k.add_change("Used the log of score", "2026-12-07");
         assert!(k
             .report_text()
-            .contains("changes since: Used the log of score"));
+            .contains("Since then, we used the log of score."));
         let step = k.report_step();
         assert_eq!(step.spec.entry, "Add text to report");
         assert!(step
@@ -687,23 +1073,117 @@ mod tests {
             .iter()
             .any(|(id, v)| *id == "text" && *v == Val::Text(k.report_text())));
         let pre = k.preregistration("2026-12-08", Some("t.test(score ~ tutoring, data = d)"));
-        for h in [
-            "# Pre-registration: ",
-            "## 1. The question and what you expect",
-            "## 2. The data",
-            "## 3. The variables",
-            "## 4. The planned analysis",
-            "## 5. Checks, and what happens if they fail",
-            "## 6. How many",
-            "## 7. Limits to keep in mind",
-            "## 8. Changes from the plan",
-        ] {
-            assert!(pre.contains(h), "{h}");
+        let heads = [
+            "# Pre-registration\n\n## Does test score differ by tutoring?",
+            "### What we expect",
+            "### The data",
+            "### The variables",
+            "### The analysis, step by step",
+            "### Limits",
+            "### Changes from the plan",
+            "### The R code",
+        ];
+        // in this order, the R last
+        let mut at = 0;
+        for h in heads {
+            let i = pre[at..].find(h).map(|i| i + at);
+            assert!(i.is_some(), "{h}\n{pre}");
+            at = i.unwrap_or(at);
         }
-        assert!(pre.contains("```r\nt.test(score ~ tutoring, data = d)\n```"));
-        assert!(pre.contains("`age group`"));
-        assert!(pre.contains("About 180 rows"));
-        assert!(pre.contains("Used the log of score"));
+        assert!(pre.ends_with("```r\nt.test(score ~ tutoring, data = d)\n```\n"));
+        // the steps in the order the work goes: checks, main, fallback
+        let check = pre.find("1. Look for missing values");
+        let main = pre.find(". Run a two-sample t-test (Statistics > ");
+        let fallback =
+            pre.find(". If steps 1 to 3 show a problem, run a Mann-Whitney test instead (");
+        assert!(
+            check.is_some() && main.is_some() && fallback.is_some(),
+            "{pre}"
+        );
+        assert!(check < main && main < fallback);
+        assert!(
+            pre.contains("The outcome is test score (`score`), a number."),
+            "{pre}"
+        );
+        assert!(pre.contains("The groups are set by `tutoring`."), "{pre}");
+        assert!(
+            pre.contains("We also take grade point average (`gpa`) and `age group` into account.")
+        );
+        assert!(pre.contains("We will use the data frame `students`, about 180 rows"));
+        assert!(pre.contains("- December 7, 2026: Used the log of score."));
+        assert!(pre.contains("from the plan made on December 6, 2026"));
+        // no "Label:" lines in bold, and American spelling
+        assert!(!pre.contains("**"), "{pre}");
+        assert!(!pre.contains("analysed") && !pre.contains("modelled"));
+        // no R when there is no data to write it
+        assert!(!k
+            .preregistration("2026-12-08", None)
+            .contains("### The R code"));
+    }
+
+    #[test]
+    fn words_come_from_labels_and_leave_with_their_column() {
+        let mut a = answers();
+        a.words.clear();
+        let labels = vec![
+            ("score".to_string(), "Test score".to_string()),
+            ("unused".to_string(), "Not chosen".to_string()),
+        ];
+        a.words_from(&labels);
+        assert_eq!(
+            a.words,
+            vec![("score".to_string(), "Test score".to_string())]
+        );
+        assert_eq!(a.say("score"), "Test score");
+        assert_eq!(a.say("tutoring"), "tutoring");
+        // typed words win over the label, and an empty box says the name
+        a.words = vec![("score".into(), "  ".into())];
+        a.words_from(&labels);
+        assert_eq!(a.say("score"), "score");
+        a.y = "other".into();
+        a.words_from(&[]);
+        assert!(a.words.is_empty());
+    }
+
+    #[test]
+    fn method_names_read_well_in_a_sentence() {
+        assert_eq!(a_name("Two-sample t-test"), "a two-sample t-test");
+        assert_eq!(a_name("Mann-Whitney test"), "a Mann-Whitney test");
+        assert_eq!(a_name("Ordinal model"), "an ordinal model");
+        assert_eq!(a_name("One-way ANOVA"), "a one-way ANOVA");
+        assert_eq!(a_name("Treatment effects"), "treatment effects");
+        assert_eq!(a_name("Kruskal-Wallis test"), "a Kruskal-Wallis test");
+        assert_eq!(
+            analysis_sentence(
+                "Logistic model",
+                "A logistic model: how each predictor changes the odds of a yes."
+            ),
+            "We plan to use a logistic model, which shows how each predictor changes the odds \
+             of a yes."
+        );
+        assert_eq!(
+            why_sentence(
+                "Logistic model",
+                "A logistic model: how each predictor changes the odds of a yes."
+            ),
+            "It shows how each predictor changes the odds of a yes."
+        );
+        assert_eq!(long_date("2026-12-11"), "December 11, 2026");
+        assert_eq!(long_date("someday"), "someday");
+        assert_eq!(long_date("2026-13-01"), "2026-13-01");
+        assert_eq!(
+            check_words("After the model, look at the diagnostic plots (Objects > Model)"),
+            (true, "the diagnostic plots".to_string())
+        );
+        // a plan kept before the checks were reworded still reads
+        assert_eq!(
+            check_words("After the model: Objects > Model > Diagnostic plots, residuals"),
+            (true, "the diagnostic plots".to_string())
+        );
+        assert_eq!(
+            check_words("Something new: more"),
+            (false, "something new".to_string())
+        );
     }
 
     #[test]

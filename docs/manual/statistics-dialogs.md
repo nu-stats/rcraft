@@ -31,8 +31,10 @@ Not sure which test or model fits your question? **Statistics > Plan my analysis
 
 - **A checklist.** Each step and check gets a **Done** box. A box ticks itself, with the date, when you run that dialog without an error. Tick one by hand for work done another way.
 - **Changes from the plan.** A Statistics dialog you run that is not in the plan is listed here, with the date. Add a line on why with **Add note**, for example "used the log of income: it was very skewed".
-- **Add to report** opens **Add text to report** with the plan in a paragraph: the question, the planned analysis, the fallback, the checks and any changes. Nothing goes in until you press **Run**.
-- **Export as a pre-registration** writes a Markdown file under eight headings: the question and what you expect, the data, the variables, the planned analysis (with its R), the checks and what happens if they fail, how many, the limits, and the changes from the plan. Parts only you can write, such as the expected result and where the data comes from, are left for you to fill in. File it with a registry such as OSF before you analyze.
+- **Add to report** opens **Add text to report** with the plan written as a few short paragraphs, the way a person would write it up: "Does tooth length differ by supplement type? We will answer it with about 60 rows of data." Then the method in one line, the checks and what you will do if anything looks off, any limit, and the date. A blank line in the text starts a new paragraph in the report. Nothing goes in until you press **Run**.
+- **Export as a pre-registration** writes a Markdown file in plain sentences: what you expect, the data, the variables, the analysis as numbered steps in the order you will do them (the checks, the main analysis, the fallback, anything after), the limits and the changes from the plan. The R for the main analysis comes last. The parts only you can write, such as what you expect and where the data comes from, are in italics. File it with a registry such as OSF before you analyze.
+- **Plain words.** Under the column choices, each chosen column gets plain words for the plan and the report, such as "tooth length" for `len`. They come from the column's label when it has one, and you can type your own. The practice data comes with them filled in.
+
 
 Plan my analysis opens on the kept plan the next time, and **File > Save project** takes `plan.md` with the project. An existing `plan.md` that RCraft did not write is never written over.
 
