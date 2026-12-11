@@ -12,6 +12,8 @@ authors.workspace = true
 layer = 5
 
 [dependencies]
+# A clock that also works in a browser; on desktop it is std's own.
+web-time = "1.1"
 rcraft-core.workspace = true
 rcraft-rproto.workspace = true
 rcraft-rhost.workspace = true

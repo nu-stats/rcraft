@@ -22,7 +22,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use rcraft_rcodegen::help_docs::{kind_of, FileKind};
 use rcraft_statatr::differences;

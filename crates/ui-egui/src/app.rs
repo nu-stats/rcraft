@@ -18,7 +18,7 @@ use rcraft_rcodegen::rc::{self, Rc};
 use rcraft_rcodegen::tab;
 use rcraft_rdata::display::LabelView;
 use rcraft_rhost::recent::Recent;
-use rcraft_rhost::{find_installs, Env, InterruptOutcome, SessionConfig, Stream, MIN_VERSION};
+use rcraft_rhost::{Env, InterruptOutcome, SessionConfig, Stream, MIN_VERSION};
 use rcraft_rpkg::describe::{describe, summary_line};
 use rcraft_rpkg::search::Filters;
 
@@ -826,6 +826,8 @@ impl App {
         if let EngineState::Starting(rx) = &self.engine {
             match rx.try_recv() {
                 Ok(Ok(engine)) => {
+                    #[cfg(target_arch = "wasm32")]
+                    crate::web_notes::note(&format!("R ready: {}", engine.r_version()));
                     self.packages_window.offer_other_r(&engine);
                     self.engine = EngineState::Ready(Box::new(engine));
                 }
@@ -841,6 +843,14 @@ impl App {
             if polled.changed {
                 ctx.request_repaint();
             }
+            #[cfg(target_arch = "wasm32")]
+            crate::web_notes::watch(
+                engine
+                    .history()
+                    .entries()
+                    .last()
+                    .map(|e| (e.id, e.outcome.is_some(), e.code.as_str())),
+            );
             if engine.is_working() || engine.refresh_waiting() {
                 ctx.request_repaint_after(Duration::from_millis(33));
             }
@@ -1105,7 +1115,7 @@ impl App {
                 }
             }
             Action::OpenDoFile => {
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Run do-file")
                     .add_filter("Stata do-file", &["do", "doh", "ado"]);
                 if let Some(dir) = self.engine().and_then(|e| e.working_dir()) {
@@ -1300,7 +1310,8 @@ impl App {
                     .and_then(|e| e.working_dir())
                     .map(std::path::PathBuf::from)
                     .filter(|d| d.is_dir());
-                let mut chooser = rfd::FileDialog::new().set_title("Choose the working folder");
+                let mut chooser =
+                    crate::files::FileDialog::new().set_title("Choose the working folder");
                 if let Some(dir) = here {
                     chooser = chooser.set_directory(dir);
                 }
@@ -1370,7 +1381,7 @@ impl App {
                         || format!("script.{ext}"),
                         |n| n.to_string_lossy().into_owned(),
                     );
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Save script")
                     .set_file_name(&name)
                     .add_filter(kind, &[ext]);
@@ -1479,7 +1490,7 @@ impl App {
             }
             Action::SaveSessionAs => {
                 let stem = file_stem_of(&self.session_name);
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Save session as")
                     .set_file_name(format!("{stem}.R"))
                     .add_filter("R script", &["R"])
@@ -1512,7 +1523,8 @@ impl App {
                     .map(|e| format!("{}: {e}", path.display()));
             }
             Action::SaveSessionProjectAs => {
-                let mut chooser = rfd::FileDialog::new().set_title("Folder for the Quarto project");
+                let mut chooser =
+                    crate::files::FileDialog::new().set_title("Folder for the Quarto project");
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
@@ -1543,7 +1555,8 @@ impl App {
                 self.message = written.err().map(|e| format!("{}: {e}", dir.display()));
             }
             Action::SaveProjectAs => {
-                let mut chooser = rfd::FileDialog::new().set_title("Folder for the project");
+                let mut chooser =
+                    crate::files::FileDialog::new().set_title("Folder for the project");
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
@@ -1595,7 +1608,7 @@ impl App {
                 );
             }
             Action::OpenProject => {
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Open project")
                     .add_filter("RCraft project", &[project::ENDING]);
                 if let Some(dir) = self.script_folder() {
@@ -1776,7 +1789,7 @@ impl App {
             PlanOut::Keep(kept) => self.keep_plan(*kept),
             PlanOut::Changed => self.write_plan(),
             PlanOut::Export => {
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Export the plan as a pre-registration")
                     .set_file_name("preregistration.md")
                     .add_filter("Markdown", &["md"]);
@@ -1914,7 +1927,7 @@ impl App {
 
     /// File > Open script...: an R script or a Stata do-file.
     fn choose_script(&self) -> Option<std::path::PathBuf> {
-        let mut chooser = rfd::FileDialog::new()
+        let mut chooser = crate::files::FileDialog::new()
             .set_title("Open script")
             .add_filter("R script or Stata do-file", &["R", "r", "do", "doh"])
             .add_filter("All files", &["*"]);
@@ -3594,7 +3607,7 @@ Click to choose another folder"
             }
             // a picture from the Visualizations shelf, saved to a file (P8.7.3)
             Some(rcraft_engine::explain::Step::SaveAs { what, body, ext }) => {
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Save the picture")
                     .set_file_name(format!("model.{ext}"))
                     .add_filter(ext.to_uppercase(), &[ext]);
@@ -3616,7 +3629,7 @@ Click to choose another folder"
                 after,
                 ext,
             }) => {
-                let mut chooser = rfd::FileDialog::new()
+                let mut chooser = crate::files::FileDialog::new()
                     .set_title("Save the table")
                     .set_file_name(format!("table.{ext}"))
                     .add_filter(
@@ -4529,13 +4542,29 @@ struct TabAsk {
 /// How a failed start says that no R was found, so the window offers one.
 const NO_R_FOUND: &str = "No R found.";
 
+/// The browser edition (P8.5.1): starts webR on the browser's event loop
+/// (a page has no threads), so the window opens at once and shows
+/// "Starting R…" meanwhile. There is no folder to start in.
+#[cfg(target_arch = "wasm32")]
+fn start_engine(_folder: Option<std::path::PathBuf>) -> Receiver<Result<Engine, String>> {
+    let (tx, rx) = channel();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = Engine::start_web(SessionConfig::web())
+            .await
+            .map_err(|e| e.to_string());
+        let _ = tx.send(result);
+    });
+    rx
+}
+
 /// Finds R and starts the engine on another thread, so the window opens at
 /// once and shows "Starting R…" meanwhile.
+#[cfg(not(target_arch = "wasm32"))]
 fn start_engine(folder: Option<std::path::PathBuf>) -> Receiver<Result<Engine, String>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let result = (|| {
-            let install = find_installs(&Env::from_process())
+            let install = rcraft_rhost::find_installs(&Env::from_process())
                 .into_iter()
                 .find(|i| i.is_supported())
                 .ok_or_else(|| format!("{NO_R_FOUND} RCraft needs R {MIN_VERSION} or later."))?;
@@ -5645,7 +5674,7 @@ display sw7b * 10";
     /// Runs frames until `done` or a minute has passed.
     fn frames_until(app: &mut App, ctx: &egui::Context, done: impl Fn(&App) -> bool) -> bool {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         while started.elapsed() < Duration::from_secs(60) {
             let raw = egui::RawInput {
                 screen_rect: Some(screen),

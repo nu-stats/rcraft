@@ -8,6 +8,7 @@ mod matrix;
 mod progress;
 mod status;
 mod sync;
+mod web;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -29,6 +30,8 @@ usage: cargo xtask <task>
   progress [--check] [--today YYYY-MM-DD]
                        the roadmap's % complete from plan/progress.txt and the code, the pace
                        against the planned days, and the tasks left (ci runs --check)
+  web [--debug]        build the browser edition into target/web/site (fetches the pinned webR once)
+  serve [port]         serve target/web/site on 127.0.0.1 (default 8080) with the cross-origin headers
   stata-record       run the Stata corpus on a licensed Stata and keep its results (P2B.10)
   stata-matrix         write the RCraft and StatCraft command table (C:/pinokio/api/stata-matrix.csv; not committed)";
 
@@ -48,6 +51,8 @@ fn main() -> ExitCode {
         Some("stata-record") => corpus::record(),
         Some("stata-matrix") => matrix::run(rest),
         Some("sync-statcraft-lang") => sync::run(rest),
+        Some("web") => web::build(rest),
+        Some("serve") => web::serve(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

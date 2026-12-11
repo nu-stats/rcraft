@@ -93,7 +93,7 @@ impl PluginsWindow {
                 .on_hover_text("Copy a plugin file in, after checking it")
                 .clicked()
             {
-                if let Some(from) = rfd::FileDialog::new()
+                if let Some(from) = crate::files::FileDialog::new()
                     .set_title("Import a plugin")
                     .add_filter("Plugin file", &["toml"])
                     .pick_file()
@@ -213,7 +213,7 @@ impl PluginsWindow {
     }
 
     fn export(&mut self, dir: &Path, file: &str) {
-        let Some(to) = rfd::FileDialog::new()
+        let Some(to) = crate::files::FileDialog::new()
             .set_title("Export a plugin")
             .add_filter("Plugin file", &["toml"])
             .set_file_name(file)

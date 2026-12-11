@@ -1,3 +1,4 @@
+#![cfg_attr(target_arch = "wasm32", allow(unused_imports))]
 //! P1.2: a portable R, downloaded on first run when no R is found.
 //!
 //! The R version and, for each system, the file to fetch with its SHA-256
@@ -442,6 +443,21 @@ fn download_with(
     Ok(file)
 }
 
+/// A browser does not download R: webR brings its own (P8.5.1).
+#[cfg(target_arch = "wasm32")]
+fn fetch_to(
+    pin: &Pin,
+    _part: &Path,
+    _https_only: bool,
+    _progress: &mut dyn FnMut(u64, u64) -> Control,
+) -> Result<(), PortableError> {
+    Err(PortableError::Fetch(format!(
+        "{}: R is not downloaded in a browser",
+        pin.url
+    )))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch_to(
     pin: &Pin,
     part: &Path,

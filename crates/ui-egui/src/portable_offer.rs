@@ -198,7 +198,9 @@ impl PortableOffer {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancel);
         let pin = offer.pin.clone();
-        std::thread::spawn(move || {
+        // a thread that cannot start (a browser has none) drops `tx`; the job
+        // then ends as failed when it is polled, instead of a crash
+        let _ = std::thread::Builder::new().spawn(move || {
             let env = Env::from_process();
             let result = (|| {
                 let dir = rcraft_rhost::library::app_data_dir(&env)

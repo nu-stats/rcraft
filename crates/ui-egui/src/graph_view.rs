@@ -113,6 +113,7 @@ fn load(path: &Path) -> Result<egui::ColorImage, String> {
 }
 
 /// The PNG at `path` as a picture for the clipboard.
+#[cfg(not(target_arch = "wasm32"))]
 fn clipboard_image(path: &Path) -> Result<arboard::ImageData<'static>, String> {
     let img = rgba(path)?;
     Ok(arboard::ImageData {
@@ -122,7 +123,14 @@ fn clipboard_image(path: &Path) -> Result<arboard::ImageData<'static>, String> {
     })
 }
 
+/// The browser edition cannot put a picture on the clipboard yet (P8.5.1).
+#[cfg(target_arch = "wasm32")]
+fn copy_picture(_path: &Path) -> Result<(), String> {
+    Err("copying a picture does not work in the browser edition yet".into())
+}
+
 /// Puts the plot at `path` on the system clipboard as a picture.
+#[cfg(not(target_arch = "wasm32"))]
 fn copy_picture(path: &Path) -> Result<(), String> {
     let image = clipboard_image(path)?;
     let mut clipboard =
@@ -332,7 +340,7 @@ impl GraphView {
     /// Copies the plot file where the user chooses.
     fn save(&mut self, from: &Path) {
         self.problem = None;
-        let Some(to) = rfd::FileDialog::new()
+        let Some(to) = crate::files::FileDialog::new()
             .set_file_name("plot.png")
             .add_filter("PNG picture", &["png"])
             .save_file()

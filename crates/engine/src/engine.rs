@@ -5,7 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// std's clock on desktop; std's own panics in a browser (P8.5.1)
+use web_time::Instant;
 
 use rcraft_rdata::Table;
 use rcraft_rhost::{
@@ -129,8 +132,18 @@ enum InternalKind {
 
 impl Engine {
     pub fn start(config: SessionConfig) -> Result<Engine, SessionError> {
-        Ok(Engine {
-            session: Session::start(config)?,
+        Ok(Engine::with(Session::start(config)?))
+    }
+
+    /// In a browser: starts R (webR) without blocking the page (P8.5.1).
+    #[cfg(target_arch = "wasm32")]
+    pub async fn start_web(config: SessionConfig) -> Result<Engine, SessionError> {
+        Ok(Engine::with(Session::start_web(config).await?))
+    }
+
+    fn with(session: Session) -> Engine {
+        Engine {
+            session,
             history: History::new(),
             results: Results::new(),
             transcript: Transcript::new(),
@@ -149,7 +162,7 @@ impl Engine {
             next_query: 1,
             refreshed: None,
             deferred: false,
-        })
+        }
     }
 
     pub fn history(&self) -> &History {
@@ -211,10 +224,15 @@ impl Engine {
         if code.trim().is_empty() {
             return Err(EngineError::Empty);
         }
-        // a hidden query is short; let it end rather than refuse the command
+        // a hidden query is short; let it end rather than refuse the command.
+        // A browser cannot wait (R's answer arrives only after this returns):
+        // there it takes what has come, and a query still going refuses it.
         let limit = Instant::now() + INTERNAL_WAIT;
         while self.internal.is_some() && Instant::now() < limit {
             self.drain(Duration::from_millis(50));
+            if cfg!(target_arch = "wasm32") {
+                break;
+            }
         }
         // ask R first, so a refused command (busy, not running) leaves no trace
         let run = self.session.run(code)?;
@@ -419,11 +437,7 @@ impl Engine {
         let (kind, code) = if let Some((id, code)) = self.query_queue.pop_front() {
             (InternalKind::Query(id), code)
         } else if let Some(name) = self.fetch_queue.pop_front() {
-            let path = std::env::temp_dir().join(format!(
-                "rcraft-{}-table-{}.rcb",
-                std::process::id(),
-                next_table_number()
-            ));
+            let path = crate::scratch_path(&format!("table-{}.rcb", next_table_number()));
             let variable = format!(
                 "get({}, envir = globalenv())",
                 rcraft_rdata::r_string(&name)

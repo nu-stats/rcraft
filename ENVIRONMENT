@@ -24,3 +24,8 @@ PORTABLE_R_LINUX_UBUNTU_2604=https://cdn.posit.co/r/ubuntu-2604/R-4.4.3-ubuntu-2
 PORTABLE_R_LINUX_DEBIAN_12=https://cdn.posit.co/r/debian-12/R-4.4.3-debian-12.tar.gz sha256:71b934f30ff028a5c48f73960857d2138d4ea39f971098fbb624da913abb0fc6 64320624
 PORTABLE_R_LINUX_DEBIAN_13=https://cdn.posit.co/r/debian-13/R-4.4.3-debian-13.tar.gz sha256:e2192a38670484c3333e18a540ab1645a4d0f0a5f5ba470d9d007ef7255040d4 64523536
 PORTABLE_R_LINUX_RHEL_9=https://cdn.posit.co/r/rhel-9/R-4.4.3-rhel-9.tar.gz sha256:82d5fbbfdf717b5f1667b76a1c5ae4098371a70f428ed847dec95f6e8347108f 67192019
+#
+# webR (P8.5, the browser edition): the release `cargo xtask web` serves with
+# the site, unmodified, kept out of the repository. webR 0.6.1 carries R 4.6.0.
+# Its URL, SHA-256 and size in bytes; checksum from a download on 2026-12-11.
+WEBR=https://github.com/r-wasm/webr/releases/download/v0.6.1/webr-0.6.1.tar.gz sha256:4835b6fe8b7955774a20b97313bb2e64bec28bc2c15ef15a63502be25b9def70 39868123

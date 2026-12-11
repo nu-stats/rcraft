@@ -15,8 +15,19 @@ layer = 2
 rcraft-core.workspace = true
 rcraft-rproto.workspace = true
 # P1.2: the portable R download (HTTPS through rustls) and its SHA-256 check.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
+# A clock that also works in a browser; on desktop it is std's own Instant.
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+# P8.5.1: in a browser, R is webR in a Web Worker, reached through webR's own
+# loader (MIT) by messages only; see src/webr.rs.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
 
 [lints]
 workspace = true

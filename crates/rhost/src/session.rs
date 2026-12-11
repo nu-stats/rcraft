@@ -1,3 +1,4 @@
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 //! P1.3: one supervised R process.
 //!
 //! A [`Session`] starts `Rscript` running the protocol loop from `rproto`,
@@ -28,7 +29,10 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// std's clock on desktop; std's own panics in a browser (P8.5.1)
+use web_time::Instant;
 
 use rcraft_rproto::{
     encode_run, frame_marker, new_token, parse_frame, parse_frame_after_text, Frame, ProtoError,
@@ -203,6 +207,29 @@ impl SessionConfig {
             library,
         }
     }
+
+    /// The browser edition's settings (P8.5.1): R is webR's, which carries
+    /// R 4.6.0 (webR 0.6.1), with no program to start and no library folder
+    /// of RCraft's own (webR keeps packages in its own file system).
+    pub fn web() -> SessionConfig {
+        SessionConfig {
+            install: RInstall {
+                rscript: PathBuf::from("webR"),
+                version: crate::find::RVersion {
+                    major: 4,
+                    minor: 6,
+                    patch: 0,
+                },
+                path_prepend: Vec::new(),
+            },
+            working_dir: None,
+            startup_timeout: Duration::from_secs(60),
+            max_output_bytes: 16 * 1024 * 1024,
+            max_run_time: None,
+            max_memory_bytes: None,
+            library: None,
+        }
+    }
 }
 
 /// How often the limits are looked at while a caller waits for events.
@@ -246,8 +273,15 @@ struct RunState {
 
 pub struct Session {
     config: SessionConfig,
+    #[cfg(not(target_arch = "wasm32"))]
     child: Child,
+    #[cfg(not(target_arch = "wasm32"))]
     stdin: Option<ChildStdin>,
+    /// In a browser: R is webR, typed to at its console (P8.5.1).
+    #[cfg(target_arch = "wasm32")]
+    web: crate::webr::Link,
+    #[cfg(target_arch = "wasm32")]
+    token: String,
     raw: Receiver<Raw>,
     pending: VecDeque<Event>,
     next_id: RunId,
@@ -267,7 +301,83 @@ pub struct Session {
 }
 
 impl Session {
+    /// In a browser R cannot be waited for: it starts with
+    /// [`Session::start_web`]. (Restarting it there comes with P8.5's seam.)
+    #[cfg(target_arch = "wasm32")]
+    pub fn start(_config: SessionConfig) -> Result<Session, SessionError> {
+        Err(SessionError::Spawn(
+            "R cannot be restarted in the browser yet; reload the page".into(),
+        ))
+    }
+
+    /// Starts webR and `bootstrap.R` in console mode, and waits (without
+    /// blocking the page) until R reports ready (P8.5.1).
+    #[cfg(target_arch = "wasm32")]
+    pub async fn start_web(config: SessionConfig) -> Result<Session, SessionError> {
+        use crate::webr::{Link, Message};
+        let token = new_token();
+        let web = Link::start().await.map_err(SessionError::Spawn)?;
+        for line in rcraft_rproto::console_start_lines(&token) {
+            web.type_line(&line).map_err(SessionError::Io)?;
+        }
+        let (tx, raw) = std::sync::mpsc::sync_channel(0);
+        drop(tx);
+        let mut session = Session {
+            config,
+            web,
+            token,
+            raw,
+            pending: VecDeque::new(),
+            next_id: 1,
+            current: None,
+            stopped_by_us: false,
+            exited: false,
+            stdout_closed: None,
+            stderr_closed: false,
+            stderr_tail: String::new(),
+            r_version: String::new(),
+            r_pid: 0,
+            script_dir: PathBuf::new(),
+            plot_dir: PathBuf::new(),
+        };
+        // read R's messages here until READY, then hand reading to the pump
+        loop {
+            match session.web.next().await {
+                Message::Stdout(line) => {
+                    let mut ready = None;
+                    for item in web_items(&session.token, Stream::Stdout, line) {
+                        match item {
+                            Raw::Frame(Frame::Ready { r_version, pid }) => {
+                                ready = Some((r_version, pid));
+                            }
+                            other => session.note_stderr(&other),
+                        }
+                    }
+                    if let Some((r_version, pid)) = ready {
+                        session.r_version = r_version;
+                        session.r_pid = pid;
+                        break;
+                    }
+                }
+                Message::Stderr(line) => {
+                    session.note_stderr(&Raw::Text(Stream::Stderr, format!("{line}\n")));
+                }
+                Message::Closed => {
+                    session.exited = true;
+                    return Err(SessionError::StartFailed(session.stderr_tail.clone()));
+                }
+                Message::Prompt | Message::Other => {}
+            }
+        }
+        let (tx, raw) = std::sync::mpsc::channel();
+        session.raw = raw;
+        let token = session.token.clone();
+        session.web.pump(tx, move |m| forward_web(&token, m));
+        Ok(session)
+    }
+
     /// Starts R and waits until it reports ready.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start(config: SessionConfig) -> Result<Session, SessionError> {
         let token = new_token();
         let script_dir = make_script_dir()?;
@@ -384,12 +494,7 @@ impl Session {
             return Err(SessionError::Busy);
         }
         let id = self.next_id;
-        let bytes = encode_run(id, code)?;
-        let stdin = self.stdin.as_mut().ok_or(SessionError::NotRunning)?;
-        stdin
-            .write_all(&bytes)
-            .and_then(|()| stdin.flush())
-            .map_err(|e| SessionError::Io(e.to_string()))?;
+        self.send_run(id, code)?;
         self.next_id += 1;
         let now = Instant::now();
         self.current = Some(RunState {
@@ -407,8 +512,42 @@ impl Session {
         Ok(id)
     }
 
+    /// Writes run `id`'s request to R's standard input.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_run(&mut self, id: RunId, code: &str) -> Result<(), SessionError> {
+        let bytes = encode_run(id, code)?;
+        let stdin = self.stdin.as_mut().ok_or(SessionError::NotRunning)?;
+        stdin
+            .write_all(&bytes)
+            .and_then(|()| stdin.flush())
+            .map_err(|e| SessionError::Io(e.to_string()))
+    }
+
+    /// Types run `id`'s request at webR's console.
+    #[cfg(target_arch = "wasm32")]
+    fn send_run(&mut self, id: RunId, code: &str) -> Result<(), SessionError> {
+        for line in rcraft_rproto::console_run_lines(id, code)? {
+            self.web.type_line(&line).map_err(SessionError::Io)?;
+        }
+        Ok(())
+    }
+
+    /// The next raw item from R, waiting up to `wait`. A browser cannot wait
+    /// (R's messages arrive only once this frame's work returns), so there it
+    /// takes only what has come.
+    fn next_raw(&self, wait: Duration) -> Result<Raw, RecvTimeoutError> {
+        if cfg!(target_arch = "wasm32") {
+            return self.raw.try_recv().map_err(|e| match e {
+                std::sync::mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                std::sync::mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+            });
+        }
+        self.raw.recv_timeout(wait)
+    }
+
     /// The next event, waiting up to `timeout`. `None` means nothing happened
     /// in that time (or the session has ended and everything was read).
+    /// In a browser it never waits.
     pub fn next_event(&mut self, timeout: Duration) -> Option<Event> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -428,10 +567,10 @@ impl Session {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             // wake regularly so the limits are looked at even when R is silent
-            match self.raw.recv_timeout(left.min(POLL_INTERVAL)) {
+            match self.next_raw(left.min(POLL_INTERVAL)) {
                 Ok(raw) => self.handle(raw),
                 Err(RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
+                    if cfg!(target_arch = "wasm32") || Instant::now() >= deadline {
                         return None;
                     }
                 }
@@ -500,7 +639,26 @@ impl Session {
     /// is reported as interrupted rather than crashed.
     fn stop_now(&mut self) {
         self.stopped_by_us = true;
+        #[cfg(not(target_arch = "wasm32"))]
         kill_tree(&mut self.child);
+        #[cfg(target_arch = "wasm32")]
+        self.web.close();
+    }
+
+    /// Whether R can be interrupted without stopping it.
+    fn can_signal(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return self.web.can_interrupt();
+        #[cfg(not(target_arch = "wasm32"))]
+        CAN_SIGNAL
+    }
+
+    /// Interrupts R's run. False when that did not work.
+    fn signal(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return self.web.interrupt();
+        #[cfg(not(target_arch = "wasm32"))]
+        send_interrupt(self.r_pid)
     }
 
     /// Stops the current run. See [`InterruptOutcome`]. A run that is still
@@ -510,14 +668,14 @@ impl Session {
             return InterruptOutcome::Idle;
         }
         self.mark_stopping();
-        if CAN_SIGNAL {
+        if self.can_signal() {
             match self.current.as_mut() {
                 Some(state) if !state.begun => {
                     state.interrupt_wanted = true;
                     return InterruptOutcome::Signalled;
                 }
                 _ => {
-                    if send_interrupt(self.r_pid) {
+                    if self.signal() {
                         return InterruptOutcome::Signalled;
                     }
                 }
@@ -553,6 +711,13 @@ impl Session {
     /// it does not answer), and `TimedOut` is returned; the session is then
     /// free for the next run, or no longer running.
     pub fn run_to_end(&mut self, code: &str, limit: Duration) -> Result<RunOutput, SessionError> {
+        // a browser page cannot wait for R: its answer arrives only after
+        // this call returns
+        if cfg!(target_arch = "wasm32") {
+            return Err(SessionError::Io(
+                "waiting for R is not possible in the browser".into(),
+            ));
+        }
         let id = self.run(code)?;
         let deadline = Instant::now() + limit;
         let mut out = RunOutput::default();
@@ -601,6 +766,7 @@ impl Session {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn wait_until_ready(&mut self) -> Result<(), SessionError> {
         let deadline = Instant::now() + self.config.startup_timeout;
         loop {
@@ -696,7 +862,7 @@ impl Session {
                     state.begun = true;
                     wanted = std::mem::take(&mut state.interrupt_wanted);
                 }
-                if wanted && !self.exited && !send_interrupt(self.r_pid) {
+                if wanted && !self.exited && !self.signal() {
                     self.stop_now();
                 }
                 self.pending.push_back(Event::Started { run });
@@ -781,8 +947,13 @@ impl Session {
             return;
         }
         self.exited = true;
-        self.stdin = None;
-        let code = wait_briefly(&mut self.child);
+        #[cfg(not(target_arch = "wasm32"))]
+        let code = {
+            self.stdin = None;
+            wait_briefly(&mut self.child)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let code = None;
         if let Some(state) = self.current.take() {
             // R may have reported the end before it went away
             let status = match state.end {
@@ -800,8 +971,16 @@ impl Session {
         self.pending.push_back(Event::Exited { code });
     }
 
+    /// In a browser: ends webR's worker.
+    #[cfg(target_arch = "wasm32")]
+    fn stop(&mut self) {
+        self.web.close();
+        self.exited = true;
+    }
+
     /// Asks R to quit (and, when it is idle, gives it a moment to), then
     /// makes sure it is gone and cleans up.
+    #[cfg(not(target_arch = "wasm32"))]
     fn stop(&mut self) {
         if let Some(mut stdin) = self.stdin.take() {
             let asked = stdin.write_all(QUIT).and_then(|()| stdin.flush()).is_ok();
@@ -887,62 +1066,75 @@ fn make_script_dir() -> Result<PathBuf, SessionError> {
     Ok(dir)
 }
 
-fn spawn_stdout_reader(stdout: impl Read + Send + 'static, token: String, tx: SyncSender<Raw>) {
+/// What one piece of R's output is: text, or a frame, possibly after text
+/// with no line break (`cat("hi")` leaves the cursor mid-line, so the next
+/// frame is glued to it). On standard error the only frame is `Sync`; a frame
+/// that cannot be read is kept as text rather than lost.
+fn classify(token: &str, stream: Stream, chunk: String) -> (Option<String>, Raw) {
+    let wanted = |frame: &Frame| stream == Stream::Stdout || matches!(frame, Frame::Sync { .. });
+    match parse_frame(token, &chunk) {
+        Some(Ok(frame)) if wanted(&frame) => (None, Raw::Frame(frame)),
+        Some(_) if stream == Stream::Stdout => (None, Raw::Text(stream, chunk)),
+        _ => match parse_frame_after_text(token, &chunk) {
+            Some((text, Ok(frame))) if wanted(&frame) => {
+                (Some(text.to_string()), Raw::Frame(frame))
+            }
+            _ => (None, Raw::Text(stream, chunk)),
+        },
+    }
+}
+
+/// Reads one of R's output streams on its own thread, sending what it finds.
+fn spawn_reader(
+    source: impl Read + Send + 'static,
+    stream: Stream,
+    token: String,
+    tx: SyncSender<Raw>,
+) {
     thread::spawn(move || {
         let marker = frame_marker(&token);
-        read_chunks(stdout, marker.as_bytes(), |chunk| {
-            let item = match parse_frame(&token, &chunk) {
-                Some(Ok(frame)) => Raw::Frame(frame),
-                // a frame we cannot read is shown as text rather than lost
-                Some(Err(_)) => Raw::Text(Stream::Stdout, chunk),
-                None => {
-                    // text with no line break (`cat("hi")`) comes first, then the frame
-                    if let Some((text, Ok(frame))) = parse_frame_after_text(&token, &chunk) {
-                        if tx
-                            .send(Raw::Text(Stream::Stdout, text.to_string()))
-                            .is_err()
-                        {
-                            return false;
-                        }
-                        Raw::Frame(frame)
-                    } else {
-                        Raw::Text(Stream::Stdout, chunk)
-                    }
+        read_chunks(source, marker.as_bytes(), |chunk| {
+            let (before, item) = classify(&token, stream, chunk);
+            if let Some(text) = before {
+                if tx.send(Raw::Text(stream, text)).is_err() {
+                    return false;
                 }
-            };
+            }
             tx.send(item).is_ok()
         });
-        let _ = tx.send(Raw::Closed(Stream::Stdout));
+        let _ = tx.send(Raw::Closed(stream));
     });
 }
 
+fn spawn_stdout_reader(stdout: impl Read + Send + 'static, token: String, tx: SyncSender<Raw>) {
+    spawn_reader(stdout, Stream::Stdout, token, tx);
+}
+
 fn spawn_stderr_reader(stderr: impl Read + Send + 'static, token: String, tx: SyncSender<Raw>) {
-    thread::spawn(move || {
-        let marker = frame_marker(&token);
-        read_chunks(stderr, marker.as_bytes(), |chunk| {
-            // the only frame on standard error is `Sync`; anything else is text
-            let item = match parse_frame(&token, &chunk) {
-                Some(Ok(frame @ Frame::Sync { .. })) => Raw::Frame(frame),
-                _ => {
-                    if let Some((text, Ok(frame @ Frame::Sync { .. }))) =
-                        parse_frame_after_text(&token, &chunk)
-                    {
-                        if tx
-                            .send(Raw::Text(Stream::Stderr, text.to_string()))
-                            .is_err()
-                        {
-                            return false;
-                        }
-                        Raw::Frame(frame)
-                    } else {
-                        Raw::Text(Stream::Stderr, chunk)
-                    }
-                }
-            };
-            tx.send(item).is_ok()
-        });
-        let _ = tx.send(Raw::Closed(Stream::Stderr));
-    });
+    spawn_reader(stderr, Stream::Stderr, token, tx);
+}
+
+/// A line webR sent (without its line break) as the items the readers send.
+#[cfg(target_arch = "wasm32")]
+fn web_items(token: &str, stream: Stream, line: String) -> Vec<Raw> {
+    let (before, item) = classify(token, stream, format!("{line}\n"));
+    before
+        .map(|text| Raw::Text(stream, text))
+        .into_iter()
+        .chain(std::iter::once(item))
+        .collect()
+}
+
+/// A webR message as the items the readers send.
+#[cfg(target_arch = "wasm32")]
+fn forward_web(token: &str, message: crate::webr::Message) -> Vec<Raw> {
+    use crate::webr::Message;
+    match message {
+        Message::Stdout(line) => web_items(token, Stream::Stdout, line),
+        Message::Stderr(line) => web_items(token, Stream::Stderr, line),
+        Message::Closed => vec![Raw::Closed(Stream::Stdout), Raw::Closed(Stream::Stderr)],
+        Message::Prompt | Message::Other => Vec::new(),
+    }
 }
 
 /// Reads lines, or pieces of at most [`MAX_CHUNK_BYTES`] when a line is
