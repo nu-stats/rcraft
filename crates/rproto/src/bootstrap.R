@@ -434,6 +434,9 @@ local({
         # P8.7o step 2: the checks, for an unweighted model of 0/1 rows
         out <- c(out, tryCatch(glm_checks(m, yes, no, num, word, line),
                                error = function(e) character()))
+        # P8.7o step 3: the calibration picture's groups
+        out <- c(out, tryCatch(glm_calibration(m, num, line),
+                               error = function(e) character()))
       }
       mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
     }
@@ -454,8 +457,54 @@ local({
       out <- c(out, line("term", word(name), num(b), num(se), num(cf[i, 3L]), num(cf[i, 4L]),
                          num(b - zcrit * se), num(b + zcrit * se), "NA", num(sdx),
                          num(meanx), label_of(name)))
+      # P8.7o step 3: the quartiles of a numeric predictor in the rows used,
+      # for the lines of "Chance at chosen levels"
+      if (numeric_var && is.matrix(mm) && name %in% colnames(mm) && nrow(mm) > 1L) {
+        q <- stats::quantile(mm[, name], c(0.25, 0.5, 0.75), names = FALSE)
+        out <- c(out, line("xq", word(name), num(q[[1L]]), num(q[[2L]]), num(q[[3L]])))
+      }
+    }
+    # P8.7o step 3: what the Visualizations shelf draws a chance from, as
+    # lm_facts() sends it: the coefficients' covariance and each numeric
+    # predictor's range in the data frame
+    vc <- v$cov.scaled
+    if (nrow(cf) <= 30L && is.matrix(vc) && identical(rownames(vc), rownames(cf)) &&
+        identical(colnames(vc), rownames(cf))) {
+      for (i in seq_len(nrow(vc))) {
+        out <- c(out, paste(c("vcov", word(rownames(vc)[i]), vapply(vc[i, ], num, "")), collapse = "\t"))
+      }
+    }
+    if (is.data.frame(d)) {
+      for (name in rownames(cf)) {
+        xv <- if (name %in% names(d)) d[[name]] else NULL
+        if (is.numeric(xv) && any(is.finite(xv))) {
+          r <- range(xv[is.finite(xv)])
+          out <- c(out, line("xrange", word(name), num(r[[1L]]), num(r[[2L]])))
+        }
+      }
     }
     paste(out, collapse = "\n")
+  }
+  # P8.7o step 3: the calibration picture of a logistic model of 0/1 rows:
+  # the rows put into groups by their fitted chance (at most 10, about 5 rows
+  # or more each, cut at the fitted chances' quantiles), each group's average
+  # fitted chance, the share of it that was yes, and its rows. `cal` lines;
+  # none when fewer than 2 groups come out. The shelf's R uses the same rule.
+  glm_calibration <- function(m, num, line) {
+    p <- stats::fitted(m)
+    y <- m$y
+    n <- length(p)
+    if (n < 10L || length(y) != n || !all(is.finite(p))) return(character())
+    k <- max(2L, min(10L, n %/% 5L))
+    br <- unique(stats::quantile(p, seq(0, 1, length.out = k + 1L), names = FALSE))
+    if (length(br) < 3L) return(character())
+    g <- cut(p, br, include.lowest = TRUE)
+    pred <- tapply(p, g, mean)
+    obs <- tapply(y, g, mean)
+    size <- tabulate(g, nbins = nlevels(g))
+    ok <- which(size > 0L & is.finite(pred) & is.finite(obs))
+    if (length(ok) < 2L) return(character())
+    vapply(ok, function(i) line("cal", num(pred[[i]]), num(obs[[i]]), num(size[[i]])), "")
   }
   # P8.7o step 2: the checks of a logistic model of 0/1 rows, by fixed rules
   # in base R, in lm_checks()'s lines with these kinds:

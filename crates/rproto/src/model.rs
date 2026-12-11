@@ -77,6 +77,8 @@ pub const MAX_CASES: usize = 20;
 pub const MAX_POINTS: usize = 2000;
 pub const MAX_QQ: usize = 500;
 pub const MAX_SMOOTH: usize = 100;
+/// Most calibration groups read.
+pub const MAX_CAL: usize = 10;
 
 /// Which kind of model the numbers are from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -174,6 +176,12 @@ pub struct LmFacts {
     /// A logistic model's rows whose fitted probability is 0 or 1, with
     /// their row number among the rows used (P8.7o step 2).
     pub edges: Vec<(String, Option<usize>)>,
+    /// Each numeric predictor's quartiles in the rows the model used (P8.7o
+    /// step 3).
+    pub quartiles: Vec<(String, [f64; 3])>,
+    /// A logistic model's calibration groups: each group's average fitted
+    /// chance, the share of it that was yes, and its rows (P8.7o step 3).
+    pub calibration: Vec<[f64; 3]>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -366,6 +374,14 @@ impl LmFacts {
         row.get(j).copied()
     }
 
+    /// The predictor `name`'s quartiles in the rows the model used.
+    pub fn quartiles(&self, name: &str) -> Option<[f64; 3]> {
+        self.quartiles
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, q)| *q)
+    }
+
     /// The predictor `name`'s smallest and largest value in the data frame.
     pub fn range(&self, name: &str) -> Option<(f64, f64)> {
         self.ranges
@@ -505,6 +521,23 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                 let (value, df) = (number(next()), number(next()));
                 if let (false, Some(value), Some(df)) = (term.is_empty(), value, df) {
                     facts.vifs.push(Vif { term, value, df });
+                }
+            }
+            "xq" if facts.quartiles.len() < MAX_TERMS => {
+                let name = words(next());
+                let (a, b, c) = (number(next()), number(next()), number(next()));
+                if let (false, Some(a), Some(b), Some(c)) = (name.is_empty(), a, b, c) {
+                    if a <= b && b <= c {
+                        facts.quartiles.push((name, [a, b, c]));
+                    }
+                }
+            }
+            "cal" if facts.calibration.len() < MAX_CAL => {
+                let (p, obs, n) = (number(next()), number(next()), number(next()));
+                if let (Some(p), Some(obs), Some(n)) = (p, obs, n) {
+                    if (0.0..=1.0).contains(&p) && (0.0..=1.0).contains(&obs) && n > 0.0 {
+                        facts.calibration.push([p, obs, n]);
+                    }
                 }
             }
             "edge" if facts.edges.len() < MAX_CASES => {

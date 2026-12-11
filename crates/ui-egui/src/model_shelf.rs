@@ -10,6 +10,7 @@
 
 use eframe::egui::{self, RichText};
 use rcraft_engine::explain::{self, LmFacts, Step};
+use rcraft_engine::logit_visuals;
 use rcraft_engine::visuals::{self, Viz};
 
 use crate::look::{self, Palette};
@@ -31,6 +32,8 @@ struct Open {
     predictor: String,
     /// What would it predict: each predictor's setting.
     values: Vec<f64>,
+    /// A logistic model's controls (P8.7o step 3).
+    logit: logit_visuals::Choices,
 }
 
 fn open_id() -> egui::Id {
@@ -58,6 +61,7 @@ fn open(ui: &egui::Ui, facts: &LmFacts, viz: Viz, anchor: egui::Rect) {
         standardized: visuals::standardized_ok(facts),
         predictor: visuals::default_predictor(facts).unwrap_or_default(),
         values: visuals::settings(facts).iter().map(|s| s.mean).collect(),
+        logit: logit_visuals::choices(facts),
     };
     ui.ctx().data_mut(|d| d.insert_temp(open_id(), Some(card)));
 }
@@ -75,6 +79,8 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id
         );
         let words = if tiles.is_empty() {
             visuals::why_none(facts)
+        } else if facts.is_logistic() {
+            "tables and figures usually shown with a logistic model · drawn from this model · click one to look, then add it"
         } else {
             "tables and figures usually shown with a linear model · drawn from this model · click one to look, then add it"
         };
@@ -84,16 +90,26 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id
         return;
     }
     ui.add_space(8.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-        for viz in tiles {
-            let r = tile(ui, pal, facts, viz, salt);
-            if r.clicked() {
-                open(ui, facts, viz, r.rect);
+    // as many tiles to a row as the pane holds (a framed tile does not wrap
+    // by itself in a wrapping row)
+    // the width that shows: Results scrolls sideways, so the room it offers
+    // can run past the pane
+    let shown = (ui.clip_rect().right() - ui.cursor().left()).min(ui.available_width());
+    let per_row = ((shown + 12.0) / (TILE_WIDTH + 20.0 + 12.0)).floor();
+    let per_row = (per_row as usize).max(1);
+    for row in tiles.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+            for &viz in row {
+                let r = tile(ui, pal, facts, viz, salt);
+                if r.clicked() {
+                    open(ui, facts, viz, r.rect);
+                }
             }
-        }
-    });
-    ui.add_space(6.0);
+        });
+        ui.add_space(12.0);
+    }
+    ui.add_space(-6.0);
 }
 
 /// Width of a tile's picture.
@@ -253,6 +269,7 @@ fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz, rect: egui
         }
         Viz::Table => {
             if let Some(t) = visuals::apa(facts) {
+                let cell = |row: &Vec<String>, j: usize| row.get(j).cloned().unwrap_or_default();
                 let mono = egui::FontId::monospace(9.5);
                 let line = |y: f32, text: String, color: egui::Color32| {
                     painter.text(
@@ -274,10 +291,10 @@ fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz, rect: egui
                         inner.top() + 19.0 + 14.0 * i as f32,
                         format!(
                             "{:<8} {:>8} {:>5} {:>5}",
-                            cut(&row[0], 8),
-                            row[1],
-                            row[2],
-                            row[3]
+                            cut(&cell(row, 0), 8),
+                            cell(row, 1),
+                            cell(row, 2),
+                            cell(row, 3)
                         ),
                         pal.text,
                     );
@@ -322,11 +339,13 @@ fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz, rect: egui
                 );
             }
         }
+        // a logistic model's tiles
+        _ => crate::logit_shelf::thumbnail(ui, pal, facts, viz, rect),
     }
 }
 
 /// `text` cut to `n` characters, with an ellipsis.
-fn cut(text: &str, n: usize) -> String {
+pub(crate) fn cut(text: &str, n: usize) -> String {
     if text.chars().count() <= n {
         text.to_string()
     } else {
@@ -426,7 +445,7 @@ pub fn window(ctx: &egui::Context, pal: &Palette) -> Option<&'static str> {
 }
 
 /// A toggle button: filled when it is the one chosen.
-fn choice(ui: &mut egui::Ui, pal: &Palette, text: &str, on: bool, hover: &str) -> bool {
+pub(crate) fn choice(ui: &mut egui::Ui, pal: &Palette, text: &str, on: bool, hover: &str) -> bool {
     let (fill, ink) = if on {
         (pal.accent, egui::Color32::WHITE)
     } else {
@@ -581,6 +600,10 @@ fn body(
         Viz::WhatIf => {
             copy = what_if(ui, pal, open, places);
         }
+        // a logistic model's tiles
+        _ => {
+            copy = crate::logit_shelf::body(ui, pal, &open.facts, &mut open.logit, viz, places);
+        }
     }
 
     // the R it adds
@@ -591,13 +614,17 @@ fn body(
             .strong()
             .color(pal.dim),
     );
-    let code = visuals::code(
-        &open.facts,
-        viz,
-        open.standardized,
-        &open.predictor,
-        &open.values,
-    );
+    let code = if viz.is_logit() {
+        logit_visuals::code(&open.facts, viz, &open.logit)
+    } else {
+        visuals::code(
+            &open.facts,
+            viz,
+            open.standardized,
+            &open.predictor,
+            &open.values,
+        )
+    };
     if let Some(c) = &code {
         code_block(ui, pal, &c.code);
     }
@@ -650,20 +677,25 @@ fn body(
                 }
             }
         }
-        if viz == Viz::Table {
+        if viz == Viz::Table || viz == Viz::OddsTable {
+            let p_hover = if viz == Viz::Table {
+                "Choose a file; the table is written to it as a CSV, with the exact p of each slope"
+            } else {
+                "Choose a file; the table is written to it as a CSV"
+            };
             for (text, ext, hover) in [
                 (
                     "Save as Word",
                     "docx",
                     "Choose a file; the table is written to it as a Word document (needs the R packages flextable and officer)",
                 ),
-                (
-                    "Save as CSV",
-                    "csv",
-                    "Choose a file; the table is written to it as a CSV, with the exact p of each slope",
-                ),
+                ("Save as CSV", "csv", p_hover),
             ] {
-                let parts = visuals::table_file(&open.facts, ext);
+                let parts = if viz == Viz::OddsTable {
+                    logit_visuals::table_file(&open.facts, ext)
+                } else {
+                    visuals::table_file(&open.facts, ext)
+                };
                 if ui
                     .add_enabled(parts.is_some(), egui::Button::new(text))
                     .on_hover_text(hover)
@@ -701,7 +733,12 @@ fn body(
     });
 
     ui.add_space(6.0);
-    let more = visuals::read_more();
+    let logistic = open.facts.is_logistic();
+    let more = if logistic {
+        logit_visuals::read_more()
+    } else {
+        visuals::read_more()
+    };
     ui.horizontal(|ui| {
         ui.label(RichText::new("Read more").color(pal.dim));
         if card_link(ui, pal, &format!("RCraft manual › {}", more.label)).clicked() {
@@ -711,7 +748,11 @@ fn body(
     });
     ui.horizontal(|ui| {
         ui.label(RichText::new("Elsewhere").color(pal.dim));
-        let e = visuals::ELSEWHERE;
+        let e = if logistic {
+            logit_visuals::ELSEWHERE
+        } else {
+            visuals::ELSEWHERE
+        };
         if card_link(ui, pal, e.label)
             .on_hover_text(format!(
                 "Opens {} in your browser. RCraft sends nothing.",
@@ -819,7 +860,8 @@ fn draw_coef(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, standardized: bo
 }
 
 /// The table in APA style: rules above and below the header and the body.
-fn apa_table(ui: &mut egui::Ui, pal: &Palette, t: &visuals::Apa) {
+pub(crate) fn apa_table(ui: &mut egui::Ui, pal: &Palette, t: &visuals::Apa) {
+    let columns = t.header.len().max(1);
     egui::Frame::none()
         .fill(pal.field)
         .rounding(egui::Rounding::same(8.0))
@@ -841,7 +883,7 @@ fn apa_table(ui: &mut egui::Ui, pal: &Palette, t: &visuals::Apa) {
             };
             rule(ui);
             egui::Grid::new("shelf-apa")
-                .num_columns(4)
+                .num_columns(columns)
                 .spacing([28.0, 4.0])
                 .show(ui, |ui| {
                     for (j, h) in t.header.iter().enumerate() {
@@ -859,7 +901,7 @@ fn apa_table(ui: &mut egui::Ui, pal: &Palette, t: &visuals::Apa) {
                 });
             rule(ui);
             egui::Grid::new("shelf-apa-body")
-                .num_columns(4)
+                .num_columns(columns)
                 .spacing([28.0, 4.0])
                 .show(ui, |ui| {
                     for row in &t.rows {

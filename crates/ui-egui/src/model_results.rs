@@ -733,10 +733,7 @@ pub fn show(
         }
     });
     checks_section(ui, pal, facts, id, &mut clicked);
-    // a logistic model's figures are P8.7o's next step
-    if !logistic {
-        crate::model_shelf::section(ui, pal, facts, id);
-    }
+    crate::model_shelf::section(ui, pal, facts, id);
     if printout {
         ui.add_space(10.0);
         egui::Frame::none()

@@ -9,6 +9,7 @@ pub mod feedback;
 pub mod history;
 pub mod logit;
 pub mod logit_checks;
+pub mod logit_visuals;
 pub mod manual;
 pub mod manual_index;
 pub mod manual_pdf;

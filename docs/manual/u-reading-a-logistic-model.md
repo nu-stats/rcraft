@@ -88,6 +88,21 @@ The assumptions table gives, for each check, its result, why it was flagged or n
 - **Refit without them**: the coefficients and odds ratios with and without the cases over 4/n, side by side.
 - **Clustered errors**: Objects > Model > Robust standard errors, where you name the variable whose groups hold related rows.
 
-## Coming next
+## Visualizations
 
-A Visualizations shelf (an odds-ratio plot, predicted probabilities, a "What would it predict?" slider) is the next step. Compare models works on linear models for now.
+Under the model checks a **Visualizations** shelf shows the figures and the table usually shown with a logistic model, each drawn from the model you fitted. It needs what Model checks needs, and the tiles of predicted chances also need every predictor to be a number. Click a tile to open its card: the figure, what it shows for your model in a sentence or two, then **How to read it**, the R it adds to your Script, and **Add to Results**, **Save as PNG**, **Save as PDF** and **Copy R code**. The R is base R, so it runs in plain R as it stands. Intervals are 95% Wald intervals, the same as `confint.default()`; a chance's interval is worked out on the log-odds scale and turned into a chance, as `predict(type = "link", se.fit = TRUE)` does.
+
+![A logistic model's Visualizations shelf](images/logit-shelf.png)
+
+- **Odds ratios**: a dot for each predictor with its 95% interval, on a scale marked "Multiplies the odds by". The line at 1 is no change; dots to its left lower the odds and dots to its right raise them. The scale is logarithmic, so 2 and 0.5 sit the same distance from 1. **Per** picks the step: 1 standard deviation (the default, so predictors measured in different units can be compared), 1 unit, or a step you type for each predictor.
+- **Predicted chance**: the chance of the outcome along one predictor, with its 95% band, the other predictors held at their means. **Along** picks the predictor.
+- **Chance at chosen levels**: the same curve drawn once for each level of a second predictor, as Stata's `margins` with `marginsplot` would show. **Lines at** picks the predictor, and the levels are low, mean and high (one standard deviation below and above the mean), the quartiles, or values you type. Under the figure a table gives the chance at low, mean and high values of the first predictor for each line, and a worked example shows one of its numbers worked out by hand: the log odds as the sum of the model's coefficients times the values, then the chance as 1 / (1 + e^(−log odds)).
+- **Calibration**: the rows split into up to 10 groups by their predicted chance (fewer when there are under 50 rows, so each group has at least 5); for each group, its average predicted chance against the share that was yes. Points near the diagonal mean the predicted chances match what happened in these data (Steyerberg, 2019; Van Calster and others, 2019).
+- **APA table**: odds ratios, their 95% intervals, z and p, with a note giving N, McFadden's R² and the likelihood-ratio test. It has **Save as Word** and **Save as CSV**.
+- **What would it predict?**: a slider for each predictor; the card shows the predicted chance and its 95% interval as you move them.
+
+![Chance at chosen levels: the chance along one predictor at low, mean and high levels of another](images/logit-levels.png)
+
+![The odds-ratio card, per 1 standard deviation](images/logit-odds.png)
+
+On hold: lines at each level of a factor, and factor predictors in the tiles of predicted chances. Compare models works on linear models for now.
