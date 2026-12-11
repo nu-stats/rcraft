@@ -207,7 +207,11 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
                     "{step} {} the chance of {what} by up to about {} percentage {}.",
                     if down { "lowers" } else { "raises" },
                     num(points, if points < 10.0 { 1 } else { 0 }),
-                    if (points - 1.0).abs() < 0.05 { "point" } else { "points" }
+                    if (points - 1.0).abs() < 0.05 {
+                        "point"
+                    } else {
+                        "points"
+                    }
                 ),
             });
         }
