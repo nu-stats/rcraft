@@ -565,7 +565,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
         Tone::Plain,
         "Read with care.",
         if logistic {
-            "Lower AIC and BIC are better; McFadden R² never falls when a term is added (nor does the deviance rise), so neither can choose. A better fit is not a correct model: look at each model's Model checks, and choose by what the model is for."
+            "Lower AIC and BIC are better. A better fit is not a correct model: look at each model's Model checks, and choose by what the model is for."
         } else {
             "Lower AIC and BIC are better; R² never falls when a term is added, so it cannot choose, and adjusted R² charges for each term. A better fit is not a correct model: look at each model's Model checks, and choose by what the model is for."
         },
