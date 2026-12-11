@@ -21,8 +21,11 @@ A term whose 95% interval reaches zero is drawn faded: a null finding at the 5% 
 Each card has the same parts:
 
 - its title, and beside it R's name and the model;
-- the numbers, each with what it says for this model;
-- a note after a dot: orange for a watch-out, green when all is well, grey for how a result is usually reported;
+- the answer, in one bold line, for example "More weight, fewer miles per gallon.";
+- a few numbers, each with one plain sentence;
+- the raw numbers behind them (the standardized β, SE and t), in one gray line;
+- a note after a dot: orange for a watch-out, green when all is well, gray for the line to report;
+- **Let's ask Rocky**: the same numbers in a made-up scene from the film *Rocky* (1976), for a second way in;
 - **Read more**: this page;
 - **Elsewhere**: a page of UCLA's statistics consulting site, opened in your browser only when you click it (see [What RCraft sends](u-privacy));
 - **Sources**, and **Copy citations**, which puts them on the clipboard.
@@ -33,7 +36,7 @@ An exact p is written as a plain decimal, for example "p-value: 0.00036", never 
 
 ## Coefficients
 
-A slope is the change in the outcome that goes with one unit more of the predictor, on average, with the other predictors held fixed. The card also gives:
+A slope is the change in the outcome that goes with one unit more of the predictor, on average, with the other predictors held fixed. The card gives it per unit with its 95% range and the p-value; its gray line gives the raw numbers:
 
 - **Standardized β**: the slope when both are measured in standard deviations, so predictors in different units can be compared. It is given for numeric predictors of a model with an intercept and no weights.
 - **SE**: the standard error, how far the estimate would move from sample to sample, and the 95% interval.
@@ -48,7 +51,7 @@ R's stars only sort p into bins: `***` below 0.001, `**` below 0.01, `*` below 0
 
 ## The intercept
 
-The intercept is the outcome the line gives when every predictor is 0 (and each factor is at its first level). When 0 lies outside the data, it is not read on its own: it sets where the line sits. Centring the predictors (taking their means away) makes it the outcome of an average row; the card gives that number.
+The intercept is the outcome the line gives when every predictor is 0 (and each factor is at its first level). When 0 lies outside the data, it is not read on its own: it sets where the line sits. Centering the predictors (taking their means away) makes it the outcome of an average row; the card gives that number.
 
 ## Results that are not significant
 

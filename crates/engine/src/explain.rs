@@ -1125,9 +1125,15 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
     let (lead, rocky) = match m {
         Measure::R2 => (
             format!(
-                "{} account for {} of the differences in {ys}.",
+                "{} explain {} of the differences in {ys}.",
                 capital(&all),
-                pct(value)
+                if value >= 0.5 {
+                    "most"
+                } else if value >= 0.2 {
+                    "some"
+                } else {
+                    "little"
+                }
             ),
             crate::rocky::share(&pct(value), &pct(1.0 - value)),
         ),

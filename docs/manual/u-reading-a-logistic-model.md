@@ -21,7 +21,7 @@ A term whose interval includes 1 (no change in the odds) is drawn faded: a null 
 
 ![The card for horsepower: each of its numbers, with this model's numbers filled in](images/logit-card.png)
 
-A card has the same parts as a linear model's: the numbers with what each one says, notes after a dot, **Read more** (this page), **Elsewhere** (a page of UCLA's statistics consulting site, opened in your browser only when you click it; see [What RCraft sends](u-privacy)), and **Sources** with **Copy citations**. An exact p is a plain decimal, "p-value: 0.04091", or "p-value: < .00001" below that.
+A card has the same parts as a linear model's: the answer in one bold line ("More horsepower, more likely manual."), a few numbers with one plain sentence each, the raw numbers (log odds, SE, z) in one gray line, notes after a dot, a **Let's ask Rocky** box, **Read more** (this page), **Elsewhere** (a page of UCLA's statistics consulting site, opened in your browser only when you click it; see [What RCraft sends](u-privacy)), and **Sources** with **Copy citations**. An exact p is a plain decimal, "p-value: 0.04091", or "p-value: < .00001" below that.
 
 ## Coefficients and odds ratios
 
