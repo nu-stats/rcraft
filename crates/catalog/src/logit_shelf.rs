@@ -292,9 +292,9 @@ fn table_build(labels: &[(&str, &str)]) -> Option<String> {
          sprintf(\"%.*f\", as.integer(ifelse(x >= 1, 2, pmin(12, 1 - floor(log10(x))))), x), \"NA\")\n  \
          ptext <- function(p) ifelse(p < 0.001, \"< .001\", sub(\"^0\", \"\", sprintf(\"%.3f\", p)))\n  \
          out <- data.frame(Predictor = unname(labels[rownames(cf)]), OR = ortext(exp(cf[, 1])),\n    \
-         CI = paste0(\"[\", ortext(exp(cf[, 1] - z * cf[, 2])), \", \", ortext(exp(cf[, 1] + z * cf[, 2])), \"]\"),\n    \
-         z = sub(\"-\", \"\\u2212\", sprintf(\"%.2f\", cf[, 3])), p = ptext(cf[, 4]))\n  \
-         names(out)[3] <- \"95% CI\"\n  \
+         z = sub(\"-\", \"\\u2212\", sprintf(\"%.2f\", cf[, 3])), p = ptext(cf[, 4]),\n    \
+         CI = paste0(\"[\", ortext(exp(cf[, 1] - z * cf[, 2])), \", \", ortext(exp(cf[, 1] + z * cf[, 2])), \"]\"))\n  \
+         names(out)[5] <- \"95% CI\"\n  \
          lr <- s$null.deviance - s$deviance\n  \
          lrdf <- s$df.null - s$df.residual\n  \
          lrp <- stats::pchisq(lr, lrdf, lower.tail = FALSE)\n  \
@@ -448,7 +448,7 @@ mod tests {
     fn the_table_and_the_chance_are_written_out() {
         let t = odds_table(FIT, &LABELS).unwrap_or_default();
         assert!(t.contains("labels <- c(\"wt\" = \"Weight (1,000 lb)\", \"hp\" = \"Horsepower\")"));
-        assert!(t.contains("names(out)[3] <- \"95% CI\""));
+        assert!(t.contains("names(out)[5] <- \"95% CI\""));
         assert!(t.contains("McFadden R\\u00b2"));
         let (before, after) = odds_file_parts(FIT, &LABELS, "csv").unwrap_or_default();
         assert!(before.ends_with("path <- ") && after.contains("write.csv"));

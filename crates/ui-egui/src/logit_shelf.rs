@@ -123,7 +123,7 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
                             "{:<8} {:>8} {:>5}",
                             cut(cell(0), 8),
                             cut(cell(1), 8),
-                            cell(4)
+                            cell(3)
                         ),
                         mono.clone(),
                         pal.text,

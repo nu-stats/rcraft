@@ -555,7 +555,7 @@ fn a_logistic_models_visualizations_are_rs_numbers_and_their_code_runs() {
     let rows = csv_rows(&written);
     assert_eq!(
         rows.first().map(|r| r.join("|")),
-        Some("Predictor|OR|95% CI|z|p".to_string()),
+        Some("Predictor|OR|z|p|95% CI".to_string()),
         "{written}"
     );
     assert_eq!(rows[1..], table.rows[..], "{written}");

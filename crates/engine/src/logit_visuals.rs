@@ -1171,13 +1171,14 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
             vec![
                 label_of(t),
                 or_text(t.estimate.exp()),
+                fixed(t.t, 2),
+                p_text(t.p),
+                // the interval last, as the owner asked (2026-12-10)
                 format!(
                     "[{}, {}]",
                     or_text((t.estimate - z * t.se).exp()),
                     or_text((t.estimate + z * t.se).exp())
                 ),
-                fixed(t.t, 2),
-                p_text(t.p),
             ]
         })
         .collect();
@@ -1198,7 +1199,7 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
     }
     note.push_str(" OR = odds ratio for one unit more of the predictor; CI = confidence interval.");
     Some(Apa {
-        header: vec!["Predictor", "OR", "95% CI", "z", "p"],
+        header: vec!["Predictor", "OR", "z", "p", "95% CI"],
         rows,
         note,
     })
@@ -1621,20 +1622,20 @@ mod tests {
     fn the_table_is_written_as_apa_writes_it() {
         let f = cars();
         let t = table(&f).unwrap_or_else(|| panic!("no table"));
-        assert_eq!(t.header, ["Predictor", "OR", "95% CI", "z", "p"]);
+        assert_eq!(t.header, ["Predictor", "OR", "z", "p", "95% CI"]);
         assert_eq!(
             t.rows.first().cloned().unwrap_or_default(),
             [
                 "Weight (1,000 lb)",
                 "0.00031",
-                "[0.00000075, 0.13]",
                 "−2.63",
-                ".008"
+                ".008",
+                "[0.00000075, 0.13]"
             ]
         );
         assert_eq!(
             t.rows.get(1).cloned().unwrap_or_default(),
-            ["Horsepower", "1.04", "[1.00, 1.07]", "2.04", ".041"]
+            ["Horsepower", "1.04", "2.04", ".041", "[1.00, 1.07]"]
         );
         assert_eq!(
             t.note,
