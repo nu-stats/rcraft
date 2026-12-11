@@ -125,6 +125,6 @@ P1.2 | done | 2026-12-01 | test: crates/rhost/src/portable.rs::a_wrong_checksum_
 P2A.10 | done | 2026-12-10 | test: crates/report/src/pdf.rs::fonts_are_embedded; test: crates/report/src/pdf.rs::a_package_manual_has_contents_and_index; test: crates/engine/tests/manual_pdf.rs::the_rcraft_manual_saves_as_pdf
 # P8.5 on hold since 2026-12-05 (the owner): no browser edition for now.
 P8.5 | open | | file: apps/web/Cargo.toml; owner: the browser edition opens and runs a command
-# P8.6 Plan my analysis (the owner, 2026-12-05): P8.6a, b and c are built; P8.6d,
+# P8.6 Plan my analysis (the owner, 2026-12-05): P8.6a, b, c and e are built; P8.6d,
 # free text, is on hold (the owner: "hold off on the free form text for now").
-P8.6 | part | | entry: Plan my analysis; entry: Find data; test: crates/ui-egui/src/app.rs::plan_my_analysis_writes_a_plan_and_opens_its_dialog_filled_in; test: crates/ui-egui/src/app.rs::a_kept_plan_is_written_read_back_reported_and_exported; owner: has tried Plan my analysis
+P8.6 | part | | entry: Plan my analysis; entry: Find data; test: crates/ui-egui/src/app.rs::plan_my_analysis_writes_a_plan_and_opens_its_dialog_filled_in; test: crates/ui-egui/src/app.rs::a_kept_plan_is_written_read_back_reported_and_exported; test: crates/ui-egui/src/app.rs::practice_data_opens_from_the_plan_and_the_plan_is_made_on_it; owner: has tried Plan my analysis

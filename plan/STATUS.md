@@ -6310,3 +6310,16 @@ On hold: contrast/pwcompare after `areg` with an omitted factor level (probe 443
     - In `plan_file.rs`: every answer's plan reads back as it was; runs tick the checklist and other dialogs are logged once; the report text and the pre-registration; damaged and hostile files are refused or bounded.
     - In `app.rs`, `a_kept_plan_is_written_read_back_reported_and_exported`: a plan is kept, a note is written, another session reads it back, the export is written, Add to report opens filled in, and someone else's `plan.md` is left alone.
     - `plan_my_analysis_writes_a_plan_and_opens_its_dialog_filled_in` now also keeps the plan, then runs a planned check and an unplanned Statistics dialog in R. The box ticks and the change is logged in `plan.md`.
+
+## P8.6e: practice data and the full list of sources, 2026-12-08
+
+- **Done**:
+  - **Files:** `crates/catalog/src/practice.rs`, `crates/ui-egui/src/plan_window.rs`, `crates/ui-egui/src/sources_window.rs`, `crates/ui-egui/src/app.rs`, `crates/engine/src/manual.rs` (a `Target::Web` link) and `docs/manual/data-sources.md`, with the manual's Statistics, menus and index pages.
+  - **The examples:** `practice::PRACTICE` gives each example's frame, kind, title, question, a short line on what the rows are, rows, R and the answers its plan is made from. `in_question_order` gives Find data's order, six first. `for_answers` picks the closest (design first, then aim, outcome and groups). Two dialogs make them: `PRACTICE_DATA` (File > Practice data) and `PRACTICE_SURVEY` (Help > Find data, which needs survey). Catalog entries: Practice data (File) and Practice survey data (Help).
+  - **The plan:** **Try it** under Practice first sends `PlanOut::Practice`. The window waits for that data frame to be shown, then fills the answers and makes the plan on its columns.
+  - **The sources page:** 184 sources, the 34 built in plus 150 more. The addresses were checked on 2026-12-08: 131 answered a script. 17 refused scripts with 403, and three timed out (ISSP, the Manifesto Project and NBS China); those are the sites' own addresses. The browser opened ISSP, the OECD's PISA page and GESIS. IRENA's firewall refuses the browser too.
+  - **Fixed in passing:** with no group column, the compare question no longer reads "between the groups of the groups".
+  - **Tests:**
+    - In `practice.rs`: every example is its dialog's choice and its code; only the survey example needs a package; the words are plain and American, each question once; Find data lists every question once, six first; every answer finds an example of the same design; each example's answers fill every column its plan asks for.
+    - `crates/engine/tests/practice.rs`, in R: each example makes a data frame with the rows it says and the columns its answers name, and its plan's suggested and simpler R run on it.
+    - In `app.rs`: `practice_data_opens_from_the_plan_and_the_plan_is_made_on_it` (in R, the plan is made again on ToothGrowth: len by supp). `find_data_opens_from_help_and_from_the_plan` now also opens a practice example, the full list, and Plan my analysis from "Your own question?".
