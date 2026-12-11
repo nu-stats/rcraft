@@ -109,4 +109,14 @@ Under the model checks a **Visualizations** shelf shows the figures and the tabl
 
 ![Misses by group: each group's average miss with its 95% bounds](images/logit-misses.png)
 
-On hold: lines at each level of a factor, and factor predictors in the tiles of predicted chances. Compare models works on linear models for now.
+On hold: lines at each level of a factor, and factor predictors in the tiles of predicted chances.
+
+## Compare models
+
+Logistic models are pinned and compared as linear ones are (see **Reading a linear model**): press **Pin** on the **Logistic model** line of each model's summary, then **Compare models (2) ›**. The two kinds are never mixed: while linear models are pinned, **Pin** on a logistic model is grayed out, and the other way round. The card puts the models side by side and works out which fits better with the tests that suit a 0/1 outcome:
+
+- **The table**: each term's estimate in log odds (e raised to it is the odds ratio) with R's stars and its standard error, then McFadden's R², the deviance, AIC, BIC and the rows used. The lowest AIC and BIC are in color; McFadden's R² and the deviance name no best, since adding a term always raises the one and lowers the other.
+- **The likelihood-ratio test**: when each model is nested in the next and they use the same rows, the larger model's drop in deviance is a chi-square with as many degrees of freedom as the terms it adds, as `anova(m1, m2, test = "Chisq")` gives it. A small p says the added terms lower the misfit by more than chance would. It takes the place of the F test of linear models.
+- **AIC and BIC**: lower is better, for any models fitted to the same rows and outcome, nested or not (Burnham and Anderson, 2002).
+
+The same checks as for linear models apply: models with different outcomes are not compared, and models that used different rows can be fitted again on the rows they share.

@@ -116,7 +116,7 @@ The numbers are R's, sent with the summary (the coefficients' covariance and eac
 
 ## Compare models
 
-To see which of several models fits better, **pin** each one and then compare them. Press **Pin** on the **Linear model** line of a model's summary (it keeps that model for the session; **Unpin** takes it out), then fit and pin another. Once something is pinned the line shows **Compare models (2) ›**. Click it and a card opens with the pinned models side by side. Pin needs what Model checks needs: the model saved as an object, as in `fit <- lm(...)` then `summary(fit)`, or an `lm()` call whose arguments are plain names. A pinned model is its call run again, so a name you later use for another model does not change a pin. Up to five models can be pinned.
+To see which of several models fits better, **pin** each one and then compare them. Press **Pin** on the **Linear model** line of a model's summary (it keeps that model for the session; **Unpin** takes it out), then fit and pin another. Once something is pinned the line shows **Compare models (2) ›**. Click it and a card opens with the pinned models side by side. Pin needs what Model checks needs: the model saved as an object, as in `fit <- lm(...)` then `summary(fit)`, or an `lm()` call whose arguments are plain names. A pinned model is its call run again, so a name you later use for another model does not change a pin. Up to five models can be pinned. Logistic models can be pinned and compared too, with the likelihood-ratio test in place of the F test (see **Reading a logistic model**), but never alongside linear models.
 
 The card shows, in a column for each model:
 

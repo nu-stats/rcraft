@@ -335,3 +335,117 @@ fn models_that_are_not_nested_and_models_of_other_outcomes() {
     let r = e.query_result(id).cloned().unwrap_or_else(none);
     assert!(!r.ok || parse_compare(&r.text).is_none());
 }
+
+const LOGIT_SMALL: &str = "glm(formula = am ~ wt, family = binomial, data = mtcars)";
+const LOGIT_BIG: &str = "glm(formula = am ~ wt + hp, family = binomial, data = mtcars)";
+const LOGIT_OTHER: &str = "glm(formula = am ~ hp, family = binomial, data = mtcars)";
+
+fn logit_pin(call: &str, formula: &str) -> Pin {
+    Pin {
+        logistic: true,
+        ..pin(call, "mtcars", formula)
+    }
+}
+
+/// P8.7o: logistic models get the likelihood-ratio test, checked by hand from
+/// the deviances (not from `anova()`), and McFadden's R² from the log
+/// likelihood of the model with the intercept alone.
+#[test]
+fn nested_logistic_models_give_the_likelihood_ratio_test_and_mcfadden() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    let pins = [
+        logit_pin(LOGIT_SMALL, "am ~ wt"),
+        logit_pin(LOGIT_BIG, "am ~ wt + hp"),
+    ];
+    let f = facts(&mut e, &pins, false);
+    assert!(f.is_logistic() && f.kind_same() && f.rows_same, "{f:?}");
+    assert_eq!(f.nested, [1, 2]);
+    run(
+        &mut e,
+        &format!("g1 <- {LOGIT_SMALL}; g2 <- {LOGIT_BIG}; g0 <- glm(am ~ 1, family = binomial, data = mtcars)"),
+    );
+    let step = the_step(&f);
+    near(step.f, number(&mut e, "deviance(g1) - deviance(g2)"));
+    near(
+        step.p,
+        number(
+            &mut e,
+            "pchisq(deviance(g1) - deviance(g2), df = 1, lower.tail = FALSE)",
+        ),
+    );
+    near(step.df, 1.0);
+    assert_eq!(step.sum_sq, None);
+    for (i, name) in [(1usize, "g1"), (2, "g2")] {
+        let m = f.model(i).cloned().unwrap_or_default();
+        let nan = f64::NAN;
+        near(
+            m.r2.unwrap_or(nan),
+            number(
+                &mut e,
+                &format!("1 - as.numeric(logLik({name})) / as.numeric(logLik(g0))"),
+            ),
+        );
+        near(
+            m.deviance.unwrap_or(nan),
+            number(&mut e, &format!("deviance({name})")),
+        );
+        near(
+            m.aic.unwrap_or(nan),
+            number(&mut e, &format!("AIC({name})")),
+        );
+        near(
+            m.bic.unwrap_or(nan),
+            number(&mut e, &format!("BIC({name})")),
+        );
+        assert_eq!(m.adj_r2, None);
+    }
+    let hp = f
+        .model(2)
+        .and_then(|m| m.coefs.iter().find(|c| c.name == "hp"))
+        .map_or(f64::NAN, |c| c.p);
+    near(hp, number(&mut e, "coef(summary(g2))['hp', 4]"));
+
+    let text = words(&f);
+    let p = rcraft_engine::explain::p_value(step.p);
+    assert!(
+        text.contains(&format!(
+            "Model 2 adds hp to Model 1. χ²(1) = 9.12, p-value: {p}."
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("The likelihood-ratio test prefers Model 2."),
+        "{text}"
+    );
+    let t = compare::table(&f, 2);
+    assert_eq!(t.fit.first().map(|r| r.name), Some("McFadden R²"));
+
+    // the printed version runs in plain R and shows R's analysis of deviance
+    let code = compare::code(&pins, false, true).unwrap_or_default();
+    let shown = run(&mut e, &code);
+    assert!(
+        shown.contains("Likelihood-ratio test of each model"),
+        "{shown}"
+    );
+    assert!(shown.contains("Analysis of Deviance Table"), "{shown}");
+    assert!(shown.contains("McFadden R-squared"), "{shown}");
+
+    // models that are not nested get AIC and BIC only
+    let other = [
+        logit_pin(LOGIT_SMALL, "am ~ wt"),
+        logit_pin(LOGIT_OTHER, "am ~ hp"),
+    ];
+    let f = facts(&mut e, &other, false);
+    assert!(f.nested.is_empty() && f.steps.is_empty());
+    let text = words(&f);
+    assert!(
+        text.contains("so the likelihood-ratio test does not apply"),
+        "{text}"
+    );
+    assert!(text.contains("AIC is lowest for Model 1"), "{text}");
+
+    // a linear and a logistic model are never put together
+    let mixed = [pin(SMALL, "mtcars", "mpg ~ wt + hp"), pins[1].clone()];
+    assert_eq!(compare::code(&mixed, false, false), None);
+}

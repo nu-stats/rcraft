@@ -61,7 +61,7 @@ const WORK: &str = "  rows <- lapply(models, function(x) rownames(stats::model.f
     nested <- same_rows && same_response && all(diff(size[ord]) > 0) &&\n    \
     length(unique(lapply(models, function(x) unname(stats::weights(x))))) == 1L &&\n    \
     all(vapply(seq_len(length(ord) - 1L), function(i) inside(models[[ord[i]]], models[[ord[i + 1L]]]), NA))\n  \
-    test <- if (nested) do.call(stats::anova, unname(models[ord])) else NULL\n";
+    test <- if (nested) do.call(stats::anova, @ANOVA@) else NULL\n";
 
 /// The printed version: tables and the test, as R prints them.
 const SHOW: &str = "  stars <- function(p) trimws(as.character(stats::symnum(p, corr = FALSE, na = FALSE,\n    \
@@ -73,20 +73,30 @@ const SHOW: &str = "  stars <- function(p) trimws(as.character(stats::symnum(p, 
     nrow = length(terms), dimnames = list(NULL, names(models))), check.names = FALSE)\n  \
     cat(\"Coefficients, with R's stars: *** p < .001, ** p < .01, * p < .05, . p < .1\\n\")\n  \
     print(coefs, row.names = FALSE, right = FALSE)\n  \
-    fit <- vapply(models, function(x) {\n    s <- summary(x)\n    \
-    c(sprintf(\"%.3f\", s$r.squared), sprintf(\"%.3f\", s$adj.r.squared), sprintf(\"%.2f\", stats::AIC(x)),\n      \
-    sprintf(\"%.2f\", stats::BIC(x)), sprintf(\"%d\", as.integer(stats::nobs(x))))\n  }, character(5L))\n  \
-    fit <- data.frame(Measure = c(\"R-squared\", \"Adjusted R-squared\", \"AIC\", \"BIC\", \"Rows used\"), fit, check.names = FALSE)\n  \
-    cat(\"\\nFit\\n\")\n  \
+    @FIT@cat(\"\\nFit\\n\")\n  \
     print(fit, row.names = FALSE, right = FALSE)\n  \
     if (!same_response) {\n    \
-    cat(\"\\nThe models have different outcomes, so R-squared, AIC, BIC and the F test do not compare them.\\n\")\n  } else if (!same_rows) {\n    \
-    cat(\"\\nThe models used different rows (\", paste(vapply(rows, length, 1), collapse = \", \"), \"), so AIC, BIC and the F test do not compare them. \",\n      \
+    cat(\"\\nThe models have different outcomes, so @R2@, AIC, BIC and the @TEST@ do not compare them.\\n\")\n  } else if (!same_rows) {\n    \
+    cat(\"\\nThe models used different rows (\", paste(vapply(rows, length, 1), collapse = \", \"), \"), so AIC, BIC and the @TEST@ do not compare them. \",\n      \
     length(every), \" rows are used by every model.\\n\", sep = \"\")\n  } else if (nested) {\n    \
-    cat(\"\\nF test of each model against the one before it (each is nested in the next)\\n\")\n    \
+    cat(\"\\n@Test@ of each model against the one before it (each is nested in the next)\\n\")\n    \
     print(test)\n  } else {\n    \
-    cat(\"\\nThe models are not nested, so no F test applies. Compare AIC and BIC: lower is better.\\n\")\n  }\n  \
+    cat(\"\\nThe models are not nested, so no @TEST@ applies. Compare AIC and BIC: lower is better.\\n\")\n  }\n  \
     invisible(NULL)\n";
+
+/// A linear model's fit measures, as printed.
+const FIT_LINEAR: &str = "fit <- vapply(models, function(x) {\n    s <- summary(x)\n    \
+    c(sprintf(\"%.3f\", s$r.squared), sprintf(\"%.3f\", s$adj.r.squared), sprintf(\"%.2f\", stats::AIC(x)),\n      \
+    sprintf(\"%.2f\", stats::BIC(x)), sprintf(\"%d\", as.integer(stats::nobs(x))))\n  }, character(5L))\n  \
+    fit <- data.frame(Measure = c(\"R-squared\", \"Adjusted R-squared\", \"AIC\", \"BIC\", \"Rows used\"), fit, check.names = FALSE)\n  ";
+
+/// A logistic model's fit measures, as printed: McFadden's R² (one minus
+/// the deviance over the deviance with the intercept alone) and the deviance
+/// in place of R² and adjusted R².
+const FIT_LOGISTIC: &str = "fit <- vapply(models, function(x) {\n    \
+    c(sprintf(\"%.3f\", 1 - stats::deviance(x) / x$null.deviance), sprintf(\"%.2f\", stats::deviance(x)),\n      \
+    sprintf(\"%.2f\", stats::AIC(x)), sprintf(\"%.2f\", stats::BIC(x)), sprintf(\"%d\", as.integer(stats::nobs(x))))\n  }, character(5L))\n  \
+    fit <- data.frame(Measure = c(\"McFadden R-squared\", \"Deviance\", \"AIC\", \"BIC\", \"Rows used\"), fit, check.names = FALSE)\n  ";
 
 /// The version run out of sight: the numbers, one line each.
 const FACTS: &str = "  num <- function(x) if (length(x) == 1L && is.numeric(x) && is.finite(x)) sprintf(\"%.15g\", x) else \"NA\"\n  \
@@ -95,11 +105,13 @@ const FACTS: &str = "  num <- function(x) if (length(x) == 1L && is.numeric(x) &
     line(\"compare\", length(models), @REFIT@)\n  \
     line(\"rows\", if (same_rows) \"same\" else \"differ\", num(length(every)))\n  \
     line(\"response\", if (same_response) \"same\" else \"differ\")\n  \
+    kind <- vapply(models, function(x) if (inherits(x, \"glm\")) paste(x$family$family, x$family$link) else class(x)[1L], \"\")\n  \
+    line(\"kind\", word(paste(unique(kind), collapse = \" + \")))\n  \
     for (i in seq_along(models)) {\n    \
     x <- models[[i]]\n    s <- summary(x)\n    \
     line(\"model\", i, word(names(models)[i]), word(paste(deparse(stats::formula(x), width.cutoff = 500L), collapse = \"\")),\n      \
     word(response[i]), num(stats::nobs(x)), num(x$rank), num(x$df.residual), num(stats::deviance(x)),\n      \
-    num(s$r.squared), num(s$adj.r.squared), num(s$sigma), num(as.numeric(stats::logLik(x))),\n      \
+    @R2_FACTS@, num(as.numeric(stats::logLik(x))),\n      \
     num(stats::AIC(x)), num(stats::BIC(x)))\n    \
     cf <- s$coefficients\n    \
     for (j in seq_len(min(nrow(cf), 100L))) {\n      \
@@ -107,15 +119,54 @@ const FACTS: &str = "  num <- function(x) if (length(x) == 1L && is.numeric(x) &
     if (is.null(test)) {\n    line(\"nested\", \"none\")\n  } else {\n    \
     line(\"nested\", paste(ord, collapse = \" \"))\n    \
     for (i in 2:nrow(test)) {\n      \
-    line(\"step\", ord[i - 1L], ord[i], num(test[i, \"Df\"]), num(test[i, \"Res.Df\"]),\n        \
-    num(test[i, \"Sum of Sq\"]), num(test[i, \"F\"]), num(test[i, \"Pr(>F)\"]))\n    }\n  }\n";
+    line(\"step\", ord[i - 1L], ord[i], @STEP@)\n    }\n  }\n";
+
+/// Each kind's pieces: the test of nested models, its name, the fit
+/// measures printed and sent, and the step line's numbers.
+struct Kind {
+    anova: &'static str,
+    test: &'static str,
+    test_capital: &'static str,
+    r2: &'static str,
+    fit: &'static str,
+    r2_facts: &'static str,
+    step: &'static str,
+}
+
+const LINEAR: Kind = Kind {
+    anova: "unname(models[ord])",
+    test: "F test",
+    test_capital: "F test",
+    r2: "R-squared",
+    fit: FIT_LINEAR,
+    r2_facts: "num(s$r.squared), num(s$adj.r.squared), num(s$sigma)",
+    step: "num(test[i, \"Df\"]), num(test[i, \"Res.Df\"]),\n        \
+           num(test[i, \"Sum of Sq\"]), num(test[i, \"F\"]), num(test[i, \"Pr(>F)\"])",
+};
+
+/// A logistic model's likelihood-ratio test: `anova(..., test = "Chisq")`
+/// gives the drop in deviance, which is the chi-square, in the step line's
+/// F place (the sum of squares is `NA`).
+const LOGISTIC: Kind = Kind {
+    anova: "c(unname(models[ord]), list(test = \"Chisq\"))",
+    test: "likelihood-ratio test",
+    test_capital: "Likelihood-ratio test",
+    r2: "McFadden R-squared",
+    fit: FIT_LOGISTIC,
+    r2_facts: "num(1 - stats::deviance(x) / x$null.deviance), \"NA\", \"NA\"",
+    step: "num(test[i, \"Df\"]), num(test[i, \"Resid. Df\"]),\n        \
+           \"NA\", num(test[i, \"Deviance\"]), num(test[i, \"Pr(>Chi)\"])",
+};
 
 /// The R that compares `models` (two to [`MAX_MODELS`], each its call or
 /// object). `show` gives the version a reader runs, printed as R prints it;
 /// without it the version that prints the numbers, one line each, for the
 /// window. `common` fits each model again on the rows every model can use,
 /// which needs one plain data frame for all of them ([`shared_data`]).
-pub fn compare(models: &[Fit], common: bool, show: bool) -> Option<String> {
+/// `logistic` compares logistic models (`glm(..., family = binomial)`): the
+/// likelihood-ratio test in place of the F test, McFadden's R² and the
+/// deviance in place of R² and adjusted R².
+pub fn compare(models: &[Fit], common: bool, show: bool, logistic: bool) -> Option<String> {
     if models.len() < 2 || models.len() > MAX_MODELS {
         return None;
     }
@@ -130,13 +181,21 @@ pub fn compare(models: &[Fit], common: bool, show: bool) -> Option<String> {
     } else {
         String::new()
     };
+    let k = if logistic { &LOGISTIC } else { &LINEAR };
     let tail = if show {
-        SHOW.to_string()
+        SHOW.replace("@FIT@", k.fit)
+            .replace("@R2@", k.r2)
+            .replace("@TEST@", k.test)
+            .replace("@Test@", k.test_capital)
     } else {
-        FACTS.replace("@REFIT@", if common { "1" } else { "0" })
+        FACTS
+            .replace("@REFIT@", if common { "1" } else { "0" })
+            .replace("@R2_FACTS@", k.r2_facts)
+            .replace("@STEP@", k.step)
     };
+    let work = WORK.replace("@ANOVA@", k.anova);
     Some(format!(
-        "local({{\n  models <- list(\n    {list})\n{refit}{WORK}{tail}}})"
+        "local({{\n  models <- list(\n    {list})\n{refit}{work}{tail}}})"
     ))
 }
 
@@ -162,7 +221,7 @@ mod tests {
 
     #[test]
     fn the_printed_code_names_each_model_by_its_call() {
-        let code = compare(&[fit(SMALL), fit(BIG)], false, true).unwrap_or_default();
+        let code = compare(&[fit(SMALL), fit(BIG)], false, true, false).unwrap_or_default();
         assert!(
             code.starts_with(&format!(
                 "local({{\n  models <- list(\n    \"Model 1\" = {SMALL},\n    \"Model 2\" = {BIG})\n  rows <- "
@@ -181,7 +240,7 @@ mod tests {
 
     #[test]
     fn the_numbers_version_prints_a_line_for_each_fact() {
-        let code = compare(&[fit(SMALL), fit(BIG)], false, false).unwrap_or_default();
+        let code = compare(&[fit(SMALL), fit(BIG)], false, false, false).unwrap_or_default();
         assert!(code.contains("line(\"compare\", length(models), 0)"));
         assert!(code.contains("line(\"step\", ord[i - 1L], ord[i]"));
         assert!(!code.contains("print(coefs"));
@@ -190,24 +249,46 @@ mod tests {
 
     #[test]
     fn rows_in_common_are_fitted_again_when_one_data_frame_is_named() {
-        let code = compare(&[fit(SMALL), fit(BIG)], true, true).unwrap_or_default();
+        let code = compare(&[fit(SMALL), fit(BIG)], true, true, false).unwrap_or_default();
         assert!(code.contains("common_rows <- mtcars\n"), "{code}");
         assert!(code.contains("stats::update(x, data = common_rows)"));
         assert!(!code.contains("line(\"compare\""));
-        let facts = compare(&[fit(SMALL), fit(BIG)], true, false).unwrap_or_default();
+        let facts = compare(&[fit(SMALL), fit(BIG)], true, false, false).unwrap_or_default();
         assert!(facts.contains("line(\"compare\", length(models), 1)"));
         // models from different data frames, or none named, are not refit
         let other = Fit {
             data: "cars",
             ..fit(BIG)
         };
-        assert_eq!(compare(&[fit(SMALL), other], true, true), None);
+        assert_eq!(compare(&[fit(SMALL), other], true, true, false), None);
         let none = Fit {
             data: "",
             ..fit(SMALL)
         };
         assert_eq!(shared_data(&[none, none]), None);
         assert_eq!(shared_data(&[fit(SMALL), fit(BIG)]), Some("mtcars"));
+    }
+
+    const LOGIT_SMALL: &str = "glm(formula = am ~ wt, family = binomial, data = mtcars)";
+    const LOGIT_BIG: &str = "glm(formula = am ~ wt + hp, family = binomial, data = mtcars)";
+
+    #[test]
+    fn logistic_models_get_the_likelihood_ratio_test_and_mcfadden() {
+        let models = [fit(LOGIT_SMALL), fit(LOGIT_BIG)];
+        let show = compare(&models, false, true, true).unwrap_or_default();
+        assert!(show.contains("list(test = \"Chisq\")"), "{show}");
+        assert!(show.contains("\"McFadden R-squared\", \"Deviance\""));
+        assert!(show.contains("Likelihood-ratio test of each model"));
+        assert!(!show.contains("F test") && !show.contains('@'), "{show}");
+        let facts = compare(&models, false, false, true).unwrap_or_default();
+        assert!(facts.contains("Pr(>Chi)") && facts.contains("x$null.deviance"));
+        assert!(!facts.contains('@'), "{facts}");
+        if std::env::var("RCRAFT_PRINT_COMPARE").is_ok() {
+            println!("{show}\n#----\n{facts}");
+        }
+        // the linear version is as it was
+        let linear = compare(&[fit(SMALL), fit(BIG)], false, true, false).unwrap_or_default();
+        assert!(linear.contains("F test of each model") && !linear.contains("Chisq"));
     }
 
     #[test]
@@ -217,20 +298,23 @@ mod tests {
             call: "",
             data: "",
         };
-        let code = compare(&[object, fit(BIG)], false, true).unwrap_or_default();
+        let code = compare(&[object, fit(BIG)], false, true, false).unwrap_or_default();
         assert!(code.contains("\"Model 1\" = `my fit`"), "{code}");
         // the call wins when both are there
         let both = Fit {
             object: "fit",
             ..fit(SMALL)
         };
-        let code = compare(&[both, fit(BIG)], false, true).unwrap_or_default();
+        let code = compare(&[both, fit(BIG)], false, true, false).unwrap_or_default();
         assert!(code.contains(&format!("\"Model 1\" = {SMALL}")));
-        assert_eq!(compare(&[fit(SMALL)], false, true), None);
-        assert_eq!(compare(&[], false, true), None);
-        assert_eq!(compare(&[Fit::default(), fit(BIG)], false, true), None);
+        assert_eq!(compare(&[fit(SMALL)], false, true, false), None);
+        assert_eq!(compare(&[], false, true, false), None);
+        assert_eq!(
+            compare(&[Fit::default(), fit(BIG)], false, true, false),
+            None
+        );
         let six = vec![fit(SMALL); MAX_MODELS + 1];
-        assert_eq!(compare(&six, false, true), None);
-        assert!(compare(&six[..MAX_MODELS], false, true).is_some());
+        assert_eq!(compare(&six, false, true, false), None);
+        assert!(compare(&six[..MAX_MODELS], false, true, false).is_some());
     }
 }
