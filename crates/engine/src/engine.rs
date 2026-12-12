@@ -430,7 +430,9 @@ impl Engine {
         self.table_errors.get(name).map(String::as_str)
     }
 
-    /// True while R runs a command or a hidden query, or one is waiting.
+    /// True while R runs a command or a hidden query, or one is waiting, or a
+    /// table R has written is still on its way (in the browser the file comes
+    /// a moment after R has finished).
     pub fn is_working(&self) -> bool {
         self.current.is_some()
             || self.waiting.is_some()
@@ -438,6 +440,7 @@ impl Engine {
             || self.stale
             || !self.fetch_queue.is_empty()
             || !self.query_queue.is_empty()
+            || !self.reading.is_empty()
     }
 
     /// A script's listing is waiting its turn (see [`Engine::is_working`],
@@ -939,6 +942,46 @@ mod tests {
             Some(Outcome::Ok)
         );
         assert!(!engine.is_busy());
+    }
+
+    /// An empty table in R's columnar layout (see `rcraft_rdata::decode`).
+    fn empty_table_file() -> Vec<u8> {
+        let mut bytes = b"RCB1".to_vec();
+        bytes.extend_from_slice(&0i32.to_le_bytes());
+        bytes.extend_from_slice(&0i32.to_le_bytes());
+        let body = bytes.len() as f64;
+        bytes.extend_from_slice(b"RCBE");
+        bytes.extend_from_slice(&body.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_table_still_on_its_way_counts_as_work_in_the_browser() {
+        let fake = Arc::new(Mutex::new(Fake::default()));
+        let mut engine = Engine::with_session(Box::new(BrowserR(Arc::clone(&fake))));
+        engine.poll(Duration::ZERO);
+        end_run(&fake, 1);
+        engine.poll(Duration::ZERO);
+        assert!(!engine.is_working());
+
+        // R writes the table; the browser has the file only a moment later
+        engine.watch("d");
+        engine.poll(Duration::ZERO);
+        assert_eq!(lock(&fake).ran.len(), 2);
+        lock(&fake).reads.extend([
+            FileTake::Later,
+            FileTake::Later,
+            FileTake::Bytes(empty_table_file()),
+        ]);
+        end_run(&fake, 2);
+        engine.poll(Duration::ZERO);
+        // R is done, but the window must keep polling for the file
+        assert!(engine.table("d").is_none());
+        assert!(engine.is_working());
+
+        engine.poll(Duration::ZERO);
+        assert!(engine.table("d").is_some());
+        assert!(!engine.is_working());
     }
 
     #[test]
