@@ -78,6 +78,18 @@ pub(crate) fn receive_dropped(name: &str, bytes: &[u8]) {
     current::receive_dropped(name, bytes);
 }
 
+/// Whether this edition reads Feather files (the browser edition does not
+/// yet: they open in the desktop edition).
+pub(crate) fn reads_feather() -> bool {
+    current::reads_feather()
+}
+
+/// Whether the file at `path` is large for this edition: a browser gives R
+/// limited memory, so reading a file this big can take minutes or fail.
+pub(crate) fn is_large(path: &Path) -> bool {
+    current::is_large(path)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::*;
@@ -114,6 +126,14 @@ mod desktop {
     }
 
     pub(super) fn receive_dropped(_name: &str, _bytes: &[u8]) {}
+
+    pub(super) fn reads_feather() -> bool {
+        true
+    }
+
+    pub(super) fn is_large(_path: &Path) -> bool {
+        false
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -129,9 +149,30 @@ mod web {
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::JsFuture;
 
+    /// A picked file larger than this is mounted in R's file system in place,
+    /// not copied in: webR's own copy fails past about 100 MB (measured), and
+    /// the bytes would be held twice. RCraft then keeps only its first bytes,
+    /// so a big packed file is not unpacked here.
+    const MOUNT_ABOVE: u64 = 64 * 1024 * 1024;
+
+    /// Above this a file gets a note about memory. Measured with webR 0.6.1:
+    /// a 500 MB text table was read in about two minutes, so the note is a
+    /// heads-up, never a refusal.
+    const LARGE_FILE_BYTES: u64 = 200 * 1024 * 1024;
+
+    /// The start of a big file, and its size.
+    type Head = (Rc<[u8]>, u64);
+
     thread_local! {
         /// Files on their way to R, by their path there.
         static SENDING: Cell<BTreeMap<String, Rc<[u8]>>> = const { Cell::new(BTreeMap::new()) };
+        /// Big files mounted in R's file system, in place, by their path
+        /// there: their first bytes (to look at them) and their size.
+        static HEADS: Cell<BTreeMap<String, Head>> =
+            const { Cell::new(BTreeMap::new()) };
+        /// Big files being given to R, and the number of the next one's folder.
+        static MOUNTING: Cell<u32> = const { Cell::new(0) };
+        static MOUNTED: Cell<u32> = const { Cell::new(0) };
         /// Files picked or dropped that have reached R (or why not).
         static RECEIVED: Cell<VecDeque<Result<PathBuf, String>>> =
             const { Cell::new(VecDeque::new()) };
@@ -246,6 +287,10 @@ mod web {
     /// Reads a picked file's bytes and sends it to R.
     async fn read_picked(file: File) {
         let name = file.name();
+        if file.size() > MOUNT_ABOVE as f64 {
+            mount_picked(file).await;
+            return;
+        }
         let read = match JsFuture::from(file.array_buffer()).await {
             Ok(buffer) => js_sys::Uint8Array::new(&buffer).to_vec(),
             Err(e) => {
@@ -257,6 +302,60 @@ mod web {
             }
         };
         send(&name, read.into(), true);
+    }
+
+    /// Gives R a big file where the browser keeps it, and keeps its start.
+    async fn mount_picked(file: File) {
+        let name = file.name();
+        let size = file.size() as u64;
+        bump(&MOUNTING, 1);
+        let got = mount_and_look(&file, &name, size).await;
+        bump(&MOUNTING, -1);
+        arrived(got);
+    }
+
+    fn bump(cell: &'static std::thread::LocalKey<Cell<u32>>, by: i32) -> u32 {
+        cell.with(|c| {
+            let n = c.get().saturating_add_signed(by);
+            c.set(n);
+            n
+        })
+    }
+
+    async fn mount_and_look(file: &File, name: &str, size: u64) -> Result<PathBuf, String> {
+        let head = file
+            .slice_with_f64_and_f64(0.0, (sniff::HEAD_BYTES + 1) as f64)
+            .map_err(|e| format!("\"{name}\" could not be read: {}", js_text(&e)))?;
+        let head = JsFuture::from(head.array_buffer())
+            .await
+            .map_err(|e| format!("\"{name}\" could not be read: {}", js_text(&e)))?;
+        let head: Rc<[u8]> = js_sys::Uint8Array::new(&head).to_vec().into();
+        let folder = bump(&MOUNTED, 1);
+        let path = format!(
+            "{}/big{folder}/{}",
+            rcraft_rweb::UPLOAD_FOLDER,
+            unpack::safe_file_name(name)
+        );
+        rcraft_rweb::mount(&path, file, size)
+            .await
+            .map_err(|why| format!("The file could not be given to R: {why}"))?;
+        HEADS.with(|h| {
+            let mut heads = h.take();
+            heads.insert(path.clone(), (head, size));
+            h.set(heads);
+        });
+        Ok(PathBuf::from(path))
+    }
+
+    /// The start and the size of a big file mounted in R's file system.
+    fn head_of(path: &Path) -> Option<Head> {
+        let key = path.to_string_lossy();
+        HEADS.with(|h| {
+            let heads = h.take();
+            let found = heads.get(key.as_ref()).cloned();
+            h.set(heads);
+            found
+        })
     }
 
     /// Where a file named `name` goes in webR's file system.
@@ -325,10 +424,33 @@ mod web {
     }
 
     pub(super) fn is_file(path: &Path) -> bool {
-        bytes_of(path).is_some()
+        bytes_of(path).is_some() || head_of(path).is_some()
+    }
+
+    pub(super) fn reads_feather() -> bool {
+        false
+    }
+
+    pub(super) fn is_large(path: &Path) -> bool {
+        head_of(path).is_some_and(|(_, size)| size > LARGE_FILE_BYTES)
     }
 
     pub(super) fn open_packed(path: &Path, max: u64) -> Result<Option<Vec<Inner>>, UnpackError> {
+        if let Some((head, _)) = head_of(path) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            return if unpack::is_packed(&name, &head)? {
+                Err(UnpackError::Io(format!(
+                    "it is a packed file over {} MB, which the browser edition cannot unpack. \
+                     Unpack it on your computer first, or use the desktop edition",
+                    MOUNT_ABOVE / (1024 * 1024)
+                )))
+            } else {
+                Ok(None)
+            };
+        }
         let bytes = bytes_of(path).ok_or_else(|| UnpackError::Io(missing().to_string()))?;
         let name = path
             .file_name()
@@ -343,12 +465,18 @@ mod web {
     }
 
     pub(super) fn sniff(path: &Path) -> Result<Sniffed, SniffError> {
+        if let Some((head, size)) = head_of(path) {
+            return sniff::sniff_bytes(head.get(..sniff::HEAD_BYTES + 1).unwrap_or(&head), size);
+        }
         let bytes = bytes_of(path).ok_or_else(|| SniffError::Io(missing().to_string()))?;
         let head = bytes.get(..sniff::HEAD_BYTES + 1).unwrap_or(&bytes);
         sniff::sniff_bytes(head, bytes.len() as u64)
     }
 
     pub(super) fn sending() -> bool {
+        if MOUNTING.with(Cell::get) > 0 {
+            return true;
+        }
         SENDING.with(|s| {
             let sending = s.take();
             let any = !sending.is_empty();

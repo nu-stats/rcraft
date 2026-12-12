@@ -274,6 +274,14 @@ impl ImportDialog {
             FileKind::Rds => Some(Import::RObject(RObjectImport::new(&path, false))),
             FileKind::RData => Some(Import::RObject(RObjectImport::new(&path, true))),
             FileKind::Parquet => Some(Import::Arrow(ArrowImport::new(&path, ArrowFormat::Parquet))),
+            FileKind::Feather if !crate::platform::reads_feather() => {
+                let name = path.rsplit('/').next().unwrap_or(&path);
+                self.error = Some(format!(
+                    "\"{name}\" is a Feather file. The browser edition does not open \
+                     Feather files yet: open it in the desktop edition."
+                ));
+                None
+            }
             FileKind::Feather => Some(Import::Arrow(ArrowImport::new(&path, ArrowFormat::Feather))),
         };
     }
@@ -459,6 +467,17 @@ impl ImportDialog {
         if let Some(why) = &self.error {
             ui.add_space(4.0);
             ui.label(RichText::new(why).color(pal.error));
+        }
+        if crate::platform::is_large(Path::new(self.path.trim())) {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "This is a large file. The browser edition gives R limited memory, \
+                     so reading it can take minutes or run out of memory. The desktop \
+                     edition reads very large files better.",
+                )
+                .color(pal.dim),
+            );
         }
         self.choose_inner(ui, pal);
         if let Some(u) = &self.unpacked {

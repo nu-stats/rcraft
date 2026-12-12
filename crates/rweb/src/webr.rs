@@ -6,7 +6,7 @@
 //! site's `webr/` folder) and uses only these of its calls: start, type a line
 //! at R's console, read the next message R sent, stop, and (P8.5.3, the
 //! owner's yes of 2026-12-12) make a folder and write, read and delete a file
-//! in webR's own file system. No R objects cross over, and there is no
+//! in webR's own file system, and mount a picked file there in place. No R objects cross over, and there is no
 //! handwritten JavaScript: the calls are declared here through
 //! `wasm-bindgen`.
 //!
@@ -23,7 +23,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use js_sys::{Object, Promise, Reflect, Uint8Array};
+use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -68,6 +68,17 @@ extern "C" {
 
     #[wasm_bindgen(method, catch)]
     fn unlink(this: &WebrFs, path: &str) -> Result<Promise, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn mount(
+        this: &WebrFs,
+        kind: &str,
+        options: &JsValue,
+        mountpoint: &str,
+    ) -> Result<Promise, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn unmount(this: &WebrFs, mountpoint: &str) -> Result<Promise, JsValue>;
 }
 
 thread_local! {
@@ -76,6 +87,9 @@ thread_local! {
     /// The files the user gave R (picked or dropped), by their path in
     /// webR's file system, so a restarted R has them again.
     static UPLOADS: Cell<BTreeMap<String, Rc<[u8]>>> = const { Cell::new(BTreeMap::new()) };
+    /// The big files the user gave R, mounted in place (path in webR's file
+    /// system, the browser's `File`, its size), so a restarted R has them again.
+    static MOUNTS: Cell<Vec<(String, JsValue, f64)>> = const { Cell::new(Vec::new()) };
 }
 
 /// The webR R runs in now.
@@ -120,6 +134,60 @@ pub(crate) async fn upload(path: &str, bytes: Rc<[u8]>) -> Result<(), String> {
         let mut files = u.take();
         files.insert(path.to_string(), bytes);
         u.set(files);
+    });
+    Ok(())
+}
+
+/// Makes the browser's `file` (a `File` of `size` bytes) readable by R at
+/// `path`, without copying it: webR mounts it as a one-file package (its
+/// `WORKERFS`), so R reads the bytes where the browser keeps them. webR's
+/// `writeFile` turns every byte into a JavaScript array element and fails
+/// past about 100 MB; a mounted 500 MB file works. The file has a folder
+/// of its own, which an earlier mount there gives way to.
+async fn mount_into(webr: &WebR, path: &str, file: &JsValue, size: f64) -> Result<(), String> {
+    let (folder, name) = path
+        .rsplit_once('/')
+        .filter(|(folder, name)| !folder.is_empty() && !name.is_empty())
+        .ok_or_else(|| format!("\"{path}\" is not a path RCraft can use in R"))?;
+    let fs = webr.fs();
+    make_folders(&fs, folder).await;
+    if let Ok(gone) = fs.unmount(folder) {
+        let _ = JsFuture::from(gone).await;
+    }
+    let set = |object: &Object, key: &str, value: &JsValue| {
+        Reflect::set(object, &JsValue::from_str(key), value)
+            .map(|_| ())
+            .map_err(|e| js_text(&e))
+    };
+    let entry = Object::new();
+    set(&entry, "filename", &JsValue::from_str(&format!("/{name}")))?;
+    set(&entry, "start", &JsValue::from_f64(0.0))?;
+    set(&entry, "end", &JsValue::from_f64(size))?;
+    let metadata = Object::new();
+    set(&metadata, "files", &Array::of1(&entry))?;
+    set(&metadata, "remote_package_size", &JsValue::from_f64(size))?;
+    let package = Object::new();
+    set(&package, "blob", file)?;
+    set(&package, "metadata", &metadata)?;
+    let options = Object::new();
+    set(&options, "packages", &Array::of1(&package))?;
+    let mounted = fs
+        .mount("WORKERFS", &options, folder)
+        .map_err(|e| js_text(&e))?;
+    JsFuture::from(mounted).await.map_err(|e| js_text(&e))?;
+    Ok(())
+}
+
+/// Gives R a big file the user picked, in place (see [`mount_into`]), and
+/// keeps it for a restarted R.
+pub(crate) async fn mount_file(path: &str, file: &JsValue, size: f64) -> Result<(), String> {
+    let webr = current().ok_or("R has not started yet")?;
+    mount_into(&webr, path, file, size).await?;
+    MOUNTS.with(|m| {
+        let mut mounts = m.take();
+        mounts.retain(|(p, _, _)| p != path);
+        mounts.push((path.to_string(), file.clone(), size));
+        m.set(mounts);
     });
     Ok(())
 }
@@ -172,6 +240,14 @@ async fn upload_again(webr: &WebR) {
     });
     for (path, bytes) in files {
         let _ = write_into(webr, &path, &bytes).await;
+    }
+    let mounts = MOUNTS.with(|m| {
+        let mounts = m.take();
+        m.set(mounts.clone());
+        mounts
+    });
+    for (path, file, size) in mounts {
+        let _ = mount_into(webr, &path, &file, size).await;
     }
 }
 
