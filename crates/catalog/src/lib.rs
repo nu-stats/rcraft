@@ -29,6 +29,7 @@ pub mod plan;
 pub mod plan_file;
 pub mod plot_export;
 pub mod plugin;
+pub mod poisson_checks;
 pub mod postest;
 pub mod practice;
 pub mod report;

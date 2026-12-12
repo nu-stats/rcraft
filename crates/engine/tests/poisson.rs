@@ -136,7 +136,7 @@ fn matches_r(e: &mut Engine, f: &LmFacts, df_null_expected: f64) {
     let tile = Measure::Dispersion.value(f).unwrap_or(f64::NAN);
     assert!(close(tile, at(5) / at(6)), "{tile} vs {}", at(5) / at(6));
     assert!(f.deviance_per_df().is_some_and(|d| close(d, at(0) / at(6))));
-    // every link opens a card, and no object or call goes with a Poisson model
+    // every link opens a card
     for t in &f.terms {
         assert!(explain::card(f, &Topic::Term(t.name.clone()), 2).is_some());
         assert!(explain::card(f, &Topic::Stars(t.name.clone()), 2).is_some());
@@ -144,8 +144,8 @@ fn matches_r(e: &mut Engine, f: &LmFacts, df_null_expected: f64) {
     for m in Measure::of(f) {
         assert!(explain::card(f, &Topic::Measure(*m), 2).is_some(), "{m:?}");
     }
-    assert!(f.object.is_empty() && f.call.is_empty());
-    assert!(f.checks.is_empty());
+    // the model is found, so its object or call and its checks come too (step 2);
+    // the shelf and Compare models stay out by the window's own guard
 }
 
 #[test]

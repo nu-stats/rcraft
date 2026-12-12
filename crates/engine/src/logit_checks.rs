@@ -47,9 +47,9 @@ const PEDUZZI: &str = "Peduzzi, P., Concato, J., Kemper, E., Holford, T. R., & F
 const VITTINGHOFF: &str = "Vittinghoff, E., & McCulloch, C. E. (2007). Relaxing the rule of ten events per variable in logistic and Cox regression. American Journal of Epidemiology, 165(6), 710–718.";
 const BOX_TIDWELL: &str = "Box, G. E. P., & Tidwell, P. W. (1962). Transformation of the independent variables. Technometrics, 4(4), 531–550.";
 const HOSMER: &str = "Hosmer, D. W., Lemeshow, S., & Sturdivant, R. X. (2013). Applied Logistic Regression (3rd ed.). Wiley.";
-const PREGIBON: &str =
+pub(crate) const PREGIBON: &str =
     "Pregibon, D. (1981). Logistic regression diagnostics. The Annals of Statistics, 9(4), 705–724.";
-const COOK: &str = "Cook, R. D. (1977). Detection of influential observation in linear regression. Technometrics, 19(1), 15–18.";
+pub(crate) const COOK: &str = "Cook, R. D. (1977). Detection of influential observation in linear regression. Technometrics, 19(1), 15–18.";
 
 /// The usual number of events per coefficient (Peduzzi et al., 1996).
 pub const EVENTS_CUT: f64 = 10.0;
@@ -138,7 +138,14 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
         CheckKind::Logit => vec![squares(f)],
         CheckKind::Tangle => vec![correlations(f)],
         CheckKind::Influence => vec![refit(f), show_in_data(f)],
-        CheckKind::Spread | CheckKind::Normal | CheckKind::Form | CheckKind::Pull => Vec::new(),
+        CheckKind::Spread
+        | CheckKind::Normal
+        | CheckKind::Form
+        | CheckKind::Pull
+        | CheckKind::Dispersion
+        | CheckKind::Counts
+        | CheckKind::Zeros
+        | CheckKind::Offset => Vec::new(),
     };
     steps.into_iter().flatten().collect()
 }
@@ -403,6 +410,10 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         | CheckKind::Normal
         | CheckKind::Form
         | CheckKind::Pull
+        | CheckKind::Dispersion
+        | CheckKind::Counts
+        | CheckKind::Zeros
+        | CheckKind::Offset
         | CheckKind::Tangle => {
             return None;
         }
@@ -498,7 +509,7 @@ fn residual_picture(f: &LmFacts) -> Option<Picture> {
 }
 
 /// Each row's Cook's distance, the cases over 4/n marked.
-fn cooks_picture(f: &LmFacts, c: &Check) -> Option<Picture> {
+pub(crate) fn cooks_picture(f: &LmFacts, c: &Check) -> Option<Picture> {
     let picture = Picture {
         kind: PictureKind::Bars,
         points: f

@@ -92,6 +92,8 @@ pub const MAX_SMOOTH: usize = 100;
 pub const MAX_CAL: usize = 10;
 /// Most binned-residual groups read.
 pub const MAX_BINS: usize = 20;
+/// Most groups or counts a Poisson model's pictures hold (P8.7o Poisson).
+pub const MAX_GROUPS: usize = 12;
 
 /// Which kind of model the numbers are from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -119,6 +121,18 @@ pub struct CountFacts {
     pub mean: f64,
     pub max: f64,
     pub expected_zeros: Option<f64>,
+    /// The share of rows whose expected count is under 5 (P8.7o Poisson,
+    /// step 2): where the chi-square approximation of a fit test is rough.
+    pub small: Option<f64>,
+}
+
+/// The dispersion test's auxiliary regression (P8.7o Poisson, step 2): `a`
+/// in Var = (1 + a) mean, its standard error and t (Cameron and Trivedi).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dispersion {
+    pub alpha: f64,
+    pub se: f64,
+    pub t: f64,
 }
 
 /// What a linear (or logistic, P8.7o) model's summary says, as numbers.
@@ -226,6 +240,14 @@ pub struct LmFacts {
     /// The outcome's counts (zeros, mean, variance, largest), when R could
     /// see the fitted model.
     pub counts: Option<CountFacts>,
+    /// The dispersion test's regression (P8.7o Poisson, step 2).
+    pub dispersion: Option<Dispersion>,
+    /// A Poisson model's rows put in groups by fitted count: each group's
+    /// average fitted count, average squared miss and rows (step 2).
+    pub spread: Vec<[f64; 3]>,
+    /// A count from 0 up, the rows observed with it and the rows the model
+    /// expects with it (step 2).
+    pub count_table: Vec<[f64; 3]>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -273,10 +295,19 @@ pub enum CheckKind {
     Logit,
     /// A logistic model: cases that pull the fit, Cook's distance.
     Influence,
+    /// A Poisson model (P8.7o Poisson, step 2): more spread than the mean,
+    /// Pearson's chi-square over its df and a test of it.
+    Dispersion,
+    /// A Poisson model: the deviance goodness of fit of the counts.
+    Counts,
+    /// A Poisson model: zeros observed against zeros expected.
+    Zeros,
+    /// A Poisson model: the offset or exposure, named and not judged.
+    Offset,
 }
 
 impl CheckKind {
-    pub const ALL: [CheckKind; 9] = [
+    pub const ALL: [CheckKind; 13] = [
         CheckKind::Spread,
         CheckKind::Normal,
         CheckKind::Form,
@@ -286,6 +317,10 @@ impl CheckKind {
         CheckKind::Events,
         CheckKind::Logit,
         CheckKind::Influence,
+        CheckKind::Dispersion,
+        CheckKind::Counts,
+        CheckKind::Zeros,
+        CheckKind::Offset,
     ];
 
     fn from_word(word: &str) -> Option<CheckKind> {
@@ -299,6 +334,10 @@ impl CheckKind {
             "events" => CheckKind::Events,
             "logit" => CheckKind::Logit,
             "influence" => CheckKind::Influence,
+            "dispersion" => CheckKind::Dispersion,
+            "counts" => CheckKind::Counts,
+            "zeros" => CheckKind::Zeros,
+            "offset" => CheckKind::Offset,
             _ => return None,
         })
     }
@@ -517,6 +556,7 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             "counts" => {
                 let mut n = || number(next());
                 let (zeros, rows, mean, max, expected) = (n(), n(), n(), n(), n());
+                let small = n();
                 if let (Some(zeros), Some(rows), Some(mean), Some(max)) = (zeros, rows, mean, max) {
                     if rows >= 1.0 && (0.0..=rows).contains(&zeros) && mean >= 0.0 && max >= 0.0 {
                         facts.counts = Some(CountFacts {
@@ -525,7 +565,30 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                             mean,
                             max,
                             expected_zeros: expected.filter(|e| (0.0..=rows).contains(e)),
+                            small: small.filter(|s| (0.0..=1.0).contains(s)),
                         });
+                    }
+                }
+            }
+            "disp" => {
+                let (alpha, se, t) = (number(next()), number(next()), number(next()));
+                if let (Some(alpha), Some(se), Some(t)) = (alpha, se, t) {
+                    facts.dispersion = Some(Dispersion { alpha, se, t });
+                }
+            }
+            "var" if facts.spread.len() < MAX_GROUPS => {
+                let (mean, var, n) = (number(next()), number(next()), number(next()));
+                if let (Some(mean), Some(var), Some(n)) = (mean, var, n) {
+                    if mean > 0.0 && var >= 0.0 && n > 0.0 {
+                        facts.spread.push([mean, var, n]);
+                    }
+                }
+            }
+            "cnt" if facts.count_table.len() < MAX_GROUPS => {
+                let (value, seen, expected) = (number(next()), number(next()), number(next()));
+                if let (Some(value), Some(seen), Some(expected)) = (value, seen, expected) {
+                    if value >= 0.0 && value.fract() == 0.0 && seen >= 0.0 && expected >= 0.0 {
+                        facts.count_table.push([value, seen, expected]);
                     }
                 }
             }

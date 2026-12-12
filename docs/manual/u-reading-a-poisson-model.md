@@ -81,6 +81,30 @@ Two things worth looking at in the counts themselves, whatever the model:
 
 How many rows the model was fitted to, and how many were left out for a missing value, with the counts' zeros, average and largest.
 
+## Model checks
+
+Under the summary of a Poisson model, a **Model checks** line sums the checks up: how many are fine, how many are worth a look, and how many come from the design. Click it and a strip of chips opens, one for each check with its test and what it found, with the **Assumptions** table under it. The chips and the table come with a Poisson model that RCraft can see (the object named in `summary(fit)`, or a `glm()` call of plain arguments), fitted without weights. A weighted model gets no checks.
+
+A check reads a number against a usual cut and says so. It is a tool for you to read, not a verdict on the model: whether a result matters depends on your question and your data. Every card ends "Yours to judge", names its cut, and gives the exact p as a plain decimal, "p-value: 0.00036", or "p-value: < .00001" below that. The numbers are R's, worked out by fixed rules in base R; nothing is installed and nothing is sent anywhere.
+
+- **Spread of the counts** (the dispersion test). A Poisson model expects the variance of a count to equal its mean. The chip gives **Pearson's chi-square over the residual degrees of freedom**, worth a look over 1.5 or when the test's p is under 0.05. The test is Cameron and Trivedi's: it regresses ((y − mean)² − y) / mean on a constant, so its coefficient a estimates the extra spread in Var = (1 + a) × mean, and it asks, one-sided, whether a is above 0. The picture puts the rows in up to 8 groups by their expected count; each dot is a group's average expected count against its average squared miss, with a dashed line where the two are equal.
+- **Fit of the counts** (the deviance fit). The residual deviance tested as a chi-square on the residual degrees of freedom: worth a look when its p is under 0.05. The picture is each row's standardized Pearson residual against the model's fitted log count, with a smooth line; the card counts the dots beyond ±2 (about 5% are expected) and says whether the smooth line bends. The chi-square is rough when most expected counts are under 5, which the card says. This test also fails for extra spread, so read it beside the spread of the counts.
+- **Zeros**. The rows with a count of 0 against the zeros the model expects (the sum of the Poisson chance of 0 at each row's expected count), and van den Broek's score test for extra zeros. Worth a look when there are at least 1.5 times as many zeros as expected, at least one more, and the test's p is under 0.05. The picture is the rows seen with each count (bars) and the rows the model expects (a line). Fewer zeros than expected, as when the counts start at 1, is named in the card and is not flagged.
+- **Cases that pull the fit** (Cook's D). Worth a look for any case over 4 divided by the number of rows. The card names up to 20 cases, the largest first.
+- **Offset**, when the model has one. It is named and not judged: the card gives the offset, and the exposure it implies (its exponential: days, people, miles), from the smallest to the largest. No check can tell whether it is the right exposure.
+
+The **Assumptions** table gives, for each assumption, the check and its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and a **Try** link to the usual remedy. The assumptions are the mean equal to the variance, a log-linear form, no excess zeros, no case that pulls the fit, an exposure counted by the offset, and independent counts (which comes from the design: how the rows were collected, so it is never tested).
+
+A chip that is worth a look offers **You could** steps. Each runs as a command, with its R shown in Results, in base R:
+
+- **Quasi-Poisson refit**: the model fitted again as quasi-Poisson beside this one. The estimates are the same; each standard error is multiplied by the square root of the dispersion, and the p-values use t in place of z.
+- **Robust errors**: the same coefficients with robust (sandwich) standard errors of the HC3 form, written out in base R: (X'WX)⁻¹ X' diag(((y − μ) / (1 − h))²) X (X'WX)⁻¹, with W = diag(μ) and h the hat values. They need no assumption that the variance follows the mean.
+- **Negative binomial**: `MASS::glm.nb` of the same formula, with the Poisson standard errors beside it, theta (the extra spread) and a likelihood-ratio test against the Poisson fit, its p halved because the Poisson model sits at the edge of the negative binomial. MASS is a recommended package that comes with R, so nothing is installed. A zero-inflated or hurdle model needs the pscl package, which RCraft installs only on your yes; the zeros card names it and has no button.
+- **Try a curve**: a square of each numeric predictor added, with the likelihood-ratio test of the curve.
+- **Refit without them**, **Show them in Data** and **Counts seen and expected**: the model fitted again without the pulling cases beside the original (log rates and rate ratios), the cases as a data frame in Data, and the table behind the zeros picture.
+
+Sources: Cameron and Trivedi (1990, 2013), van den Broek (1995), Hilbe (2014), Agresti (2013), Cook (1977), Pregibon (1981), and the ASA statement on p-values (Wasserstein and Lazar, 2016).
+
 ## On hold
 
-Model checks, the Visualizations shelf and Compare models for a Poisson model are on hold; the **Poisson model** line has none of them yet.
+The Visualizations shelf and Compare models for a Poisson model are on hold, as is a hanging-rootogram picture of the counts; the **Poisson model** line has none of them yet.
