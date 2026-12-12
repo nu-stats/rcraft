@@ -871,7 +871,7 @@ fn relate(a: &Answers, ctx: Option<&Context>) -> Plan {
                 .list("x", a.predictors())
                 .stata(stata_preds(a, "mlogit", "")),
             );
-            p.cautions.push(events_note());
+            p.cautions.push(events_note(a));
             p
         }
         Outcome::Ordered => plan_of(ordinal(
@@ -1102,7 +1102,7 @@ fn clustered(a: &Answers) -> Plan {
                     .into(),
             );
             if a.outcome == Outcome::YesNo {
-                p.cautions.push(events_note());
+                p.cautions.push(events_note(a));
             }
             p
         }
@@ -1269,7 +1269,7 @@ fn logistic(a: &Answers) -> Plan {
         .flag("ratios", true)
         .stata(stata_preds(a, "logit", ", or")),
     );
-    p.cautions.push(events_note());
+    p.cautions.push(events_note(a));
     p
 }
 
@@ -1386,10 +1386,12 @@ fn event_note() -> String {
         .into()
 }
 
-fn events_note() -> String {
+fn events_note(a: &Answers) -> String {
+    let k = u64::try_from(a.predictors().len()).unwrap_or(1).max(1);
+    let least = k.saturating_mul(PER_PREDICTOR);
     format!(
-        "The rarer outcome needs enough rows. A common rule of thumb asks for at least about \
-         {PER_PREDICTOR} of them for each predictor."
+        "The model needs enough rows of the rarer outcome: about {PER_PREDICTOR} for each \
+         predictor, so at least {least} here."
     )
 }
 
