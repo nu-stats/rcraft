@@ -440,7 +440,7 @@ local({
     # the outcome as 0/1 rows: McFadden's R-squared, and how many are yes
     mm <- NULL
     if (poisson) {
-      out <- c(out, tryCatch(glm_poisson(v, tt, m, num, word, line),
+      out <- c(out, tryCatch(glm_poisson(v, tt, found, num, word, line),
                              error = function(e) character()))
       if (!is.null(m)) mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
     } else if (!is.null(m)) {
@@ -527,8 +527,9 @@ local({
   # counts of an unweighted outcome: how many are zero, their mean and largest,
   # and how many zeros the model expects (the sum of dpois(0, fitted)). The
   # dispersion the cards read is Pearson's chi-square over the residual df.
-  glm_poisson <- function(v, tt, m, num, word, line) {
+  glm_poisson <- function(v, tt, found, num, word, line) {
     out <- character()
+    m <- if (is.null(found)) NULL else found$m
     text <- function(e) paste(deparse(e, width.cutoff = 500L, nlines = 1L), collapse = " ")
     off <- character()
     oi <- attr(tt, "offset")
@@ -546,7 +547,146 @@ local({
       w <- m$prior.weights
       if (is.numeric(y) && length(y) > 0L && all(is.finite(y)) && (is.null(w) || all(w == 1))) {
         out <- c(out, line("counts", num(sum(y == 0)), num(length(y)), num(mean(y)),
-                           num(max(y)), num(sum(stats::dpois(0, stats::fitted(m))))))
+                           num(max(y)), num(sum(stats::dpois(0, stats::fitted(m)))),
+                           num(mean(stats::fitted(m) < 5))))
+      }
+      # P8.7o Poisson step 2: the model's object or call (for the steps) and
+      # the checks of an unweighted model
+      out <- c(out, line("object", word(found$obj)), line("call", found$call))
+      out <- c(out, tryCatch(poisson_checks(m, paste(off, collapse = " + "), num, word, line),
+                             error = function(e) character()))
+    }
+    out
+  }
+  # P8.7o Poisson step 2: the checks of an unweighted Poisson model, by fixed
+  # rules in base R, in lm_checks()'s lines with these kinds:
+  # - dispersion: number = Pearson's chi-square over the residual df, df1 =
+  #   that df, cut = 1.5; p = Cameron and Trivedi's test of Var = (1 + a) mu
+  #   against Var = mu, the t test of the mean of ((y - mu)^2 - y) / mu,
+  #   one-sided for more spread; worth a look over 1.5 or under p 0.05. A
+  #   `disp` line gives a, its SE and t
+  # - counts: the deviance goodness of fit, number = the residual deviance,
+  #   df1 = the residual df, p = pchisq(deviance, df, lower.tail = FALSE)
+  # - zeros: van den Broek's score test for zero inflation (needs an
+  #   intercept), number = its chi-square (1 df), df1 = zeros observed, df2 =
+  #   rows, cut = zeros expected (sum of dpois(0, mu)); worth a look when
+  #   there are more zeros than expected and p is under 0.05
+  # - influence: Cook's distance over 4/n, `case` lines as for a logistic
+  #   model
+  # - offset: named, not judged (status design): number = the offset's median,
+  #   df1 = its smallest, df2 = its largest (on the log scale), word = as
+  #   written
+  # and `var` lines (the rows put in up to 8 groups by fitted count: average
+  # fitted count, average squared miss, rows), `cnt` lines (a count from 0 to
+  # 10, rows observed with it, rows expected with it) and `pt`/`smooth` lines
+  # (linear predictor, standardized Pearson residual, Cook's distance, lowess).
+  poisson_checks <- function(m, offset_text, num, word, line) {
+    out <- character()
+    w <- m$prior.weights
+    if (!(is.null(w) || all(w == 1)) || m$rank < 1L) return(out)
+    check <- function(kind, look, stat, pv = NA, df1 = NA, df2 = NA, cut = NA, what = "") {
+      status <- if (identical(look, "design")) "design" else if (isTRUE(look)) "look" else "fine"
+      line("check", kind, status, num(stat), num(pv), num(df1), num(df2), num(cut), word(what))
+    }
+    mu <- stats::fitted(m)
+    eta <- m$linear.predictors
+    y <- m$y
+    n <- length(mu)
+    if (n < 5L || n > 1e7 || length(eta) != n || length(y) != n || !is.numeric(y) ||
+        !all(is.finite(mu)) || !all(is.finite(eta)) || !all(is.finite(y)) ||
+        any(mu <= 0) || any(y < 0)) {
+      return(out)
+    }
+    rows <- if (is.null(names(mu))) as.character(seq_len(n)) else names(mu)
+    has_int <- identical(as.integer(attr(stats::terms(m), "intercept")), 1L)
+    df <- m$df.residual
+    # more spread than a Poisson model expects
+    pe <- stats::residuals(m, type = "pearson")
+    if (df >= 1L && all(is.finite(pe))) {
+      ratio <- sum(pe^2) / df
+      aux <- ((y - mu)^2 - y) / mu
+      sa <- stats::sd(aux)
+      if (is.finite(sa) && sa > 0) {
+        a <- mean(aux)
+        se <- sa / sqrt(n)
+        tv <- a / se
+        pv <- stats::pt(tv, n - 1, lower.tail = FALSE)
+        out <- c(out, check("dispersion", ratio > 1.5 || pv < 0.05, ratio, pv, df, NA, 1.5),
+                 line("disp", num(a), num(se), num(tv)))
+      } else {
+        out <- c(out, check("dispersion", ratio > 1.5, ratio, NA, df, NA, 1.5))
+      }
+      k <- min(8L, n %/% 5L)
+      if (k >= 3L) {
+        g <- integer(n)
+        g[order(mu)] <- ceiling(seq_len(n) * k / n)
+        out <- c(out, vapply(seq_len(k), function(j) {
+          i <- which(g == j)
+          line("var", num(mean(mu[i])), num(mean((y[i] - mu[i])^2)), num(length(i)))
+        }, ""))
+      }
+    }
+    # the deviance goodness of fit
+    dev <- m$deviance
+    if (df >= 1L && is.finite(dev)) {
+      pv <- stats::pchisq(dev, df, lower.tail = FALSE)
+      out <- c(out, check("counts", pv < 0.05, dev, pv, df))
+    }
+    # zeros: observed against expected, and van den Broek's score test
+    p0 <- exp(-mu)
+    zeros <- sum(y == 0)
+    expected <- sum(p0)
+    if (has_int && all(p0 > 1e-300)) {
+      u <- sum((y == 0) / p0 - 1)
+      info <- sum((1 - p0) / p0) - sum(mu)
+      if (is.finite(u) && is.finite(info) && info > 0) {
+        s <- u^2 / info
+        pv <- stats::pchisq(s, 1, lower.tail = FALSE)
+        out <- c(out, check("zeros", zeros > expected && pv < 0.05, s, pv, zeros, n, expected))
+      }
+    }
+    top <- min(10, max(y))
+    if (all(y == round(y)) && top >= 1) {
+      out <- c(out, vapply(0:top, function(v) {
+        line("cnt", num(v), num(sum(y == v)), num(sum(stats::dpois(v, mu))))
+      }, ""))
+    }
+    # cases that pull the fit: Cook's distance over 4/n
+    cd <- tryCatch(stats::cooks.distance(m), error = function(e) rep(NA_real_, n))
+    ok <- is.finite(cd)
+    if (any(ok) && length(cd) == n) {
+      cut <- 4 / n
+      big <- which(ok & cd > cut)
+      big <- big[order(cd[big], decreasing = TRUE)]
+      most <- which.max(ifelse(ok, cd, -Inf))
+      out <- c(out, check("influence", length(big) > 0L, cd[[most]], NA, length(big), NA, cut,
+                          rows[[most]]))
+      for (i in utils::head(big, 20L)) {
+        out <- c(out, line("case", word(rows[[i]]), num(cd[[i]]), num(i)))
+      }
+    }
+    # the offset, named and not judged
+    off <- m$offset
+    if (!is.null(off) && length(off) == n && all(is.finite(off))) {
+      out <- c(out, check("offset", "design", stats::median(off), NA, min(off), max(off), NA,
+                          offset_text))
+    }
+    # what the cards draw
+    rs <- tryCatch(as.numeric(stats::rstandard(m, type = "pearson")),
+                   error = function(err) rep(NA_real_, n))
+    at <- which(is.finite(rs))
+    if (length(at) >= 3L && length(rs) == n) {
+      short <- function(x) if (is.finite(x)) sprintf("%.6g", x) else "NA"
+      thin <- function(q, most) unique(round(seq(1, q, length.out = min(q, most))))
+      drawn <- at[thin(length(at), 2000L)]
+      out <- c(out, vapply(drawn, function(i) {
+        line("pt", num(i), short(eta[[i]]), short(rs[[i]]), short(cd[[i]]))
+      }, ""))
+      sm <- tryCatch(stats::lowess(eta[drawn], rs[drawn]), error = function(err) NULL)
+      if (!is.null(sm)) {
+        out <- c(out, vapply(thin(length(sm$x), 60L), function(j) {
+          line("smooth", short(sm$x[[j]]), short(sm$y[[j]]))
+        }, ""))
       }
     }
     out

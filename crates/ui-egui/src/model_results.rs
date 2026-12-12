@@ -163,9 +163,11 @@ fn checks_section(
     }
     ui.add_space(2.0);
     ui.label(
-        RichText::new(
-            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and what you could do",
-        )
+        RichText::new(if facts.is_poisson() {
+            "Click a check for its numbers (the exact p, the counts seen and expected, Cook's D), what it means here and what you could do"
+        } else {
+            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and what you could do"
+        })
         .small()
         .color(pal.dim),
     );

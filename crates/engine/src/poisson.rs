@@ -28,17 +28,18 @@ pub const UCLA_POISSON_R: &str = "https://stats.oarc.ucla.edu/r/dae/poisson-regr
 pub const UCLA_POISSON_OUTPUT: &str =
     "https://stats.oarc.ucla.edu/stata/output/poisson-regression/";
 
-const EXAMPLE: Elsewhere = Elsewhere {
+pub(crate) const EXAMPLE: Elsewhere = Elsewhere {
     url: UCLA_POISSON_R,
     label: "UCLA statistics pages › Poisson regression in R, with an example",
 };
-const OUTPUT: Elsewhere = Elsewhere {
+pub(crate) const OUTPUT: Elsewhere = Elsewhere {
     url: UCLA_POISSON_OUTPUT,
     label: "UCLA statistics pages › Poisson regression output, annotated",
 };
 
-const CAMERON: &str = "Cameron, A. C., & Trivedi, P. K. (2013). Regression Analysis of Count Data (2nd ed.). Cambridge University Press.";
-const HILBE: &str = "Hilbe, J. M. (2014). Modeling Count Data. Cambridge University Press.";
+pub(crate) const CAMERON: &str = "Cameron, A. C., & Trivedi, P. K. (2013). Regression Analysis of Count Data (2nd ed.). Cambridge University Press.";
+pub(crate) const HILBE: &str =
+    "Hilbe, J. M. (2014). Modeling Count Data. Cambridge University Press.";
 
 fn manual(section: &str) -> ManualLink {
     ManualLink {
@@ -48,7 +49,7 @@ fn manual(section: &str) -> ManualLink {
 }
 
 /// The Poisson card for `topic`, or `None` when the model has no such
-/// number. A Poisson model has no check cards yet (on hold).
+/// number. A check's card comes from [`crate::poisson_checks`].
 pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
     match topic {
         Topic::Term(name) => {
@@ -66,7 +67,7 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
             c
         }),
         Topic::Measure(m) => measure_card(f, *m, places),
-        Topic::Check(_) => None,
+        Topic::Check(kind) => crate::checks::card(f, *kind, places),
     }
 }
 
