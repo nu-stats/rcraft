@@ -424,6 +424,9 @@ fn outcome_line(f: &LmFacts) -> String {
     if f.is_logistic() && !f.yes.is_empty() {
         parts.push(format!("the chance that {} is {}", f.response, f.yes));
     }
+    if f.is_poisson() && !f.offset.is_empty() {
+        parts.push(format!("offset {}", f.offset));
+    }
     if !f.data.is_empty() {
         parts.push(f.data.clone());
     }
@@ -463,6 +466,8 @@ pub fn show(
         ui.label(
             RichText::new(if facts.is_logistic() {
                 "Logistic model"
+            } else if facts.is_poisson() {
+                "Poisson model"
             } else {
                 "Linear model"
             })
@@ -511,10 +516,14 @@ pub fn show(
     let cell = |cells: &[String], i: usize| {
         cut_cell(cells.get(i).map_or("", String::as_str), places).to_string()
     };
-    let logistic = facts.is_logistic();
+    // a logistic or Poisson model reads its coefficients as ratios (P8.7o)
+    let poisson = facts.is_poisson();
+    let logistic = facts.is_logistic() || poisson;
     // the columns after R's three: for a logistic model the odds ratio, and
     // the 95% interval of the odds ratio; for a linear one the interval
-    let titles: &[&str] = if logistic {
+    let titles: &[&str] = if poisson {
+        &["Log rate", "SE", "z", "Rate ratio", "95% CI"]
+    } else if logistic {
         &["Log odds", "SE", "z", "Odds ratio", "95% CI"]
     } else {
         &["Coefficient", "SE", "t", "95% CI"]
@@ -522,14 +531,21 @@ pub fn show(
     let ncols = titles.len();
     let computed = |t: &TermFacts| -> Vec<String> {
         if logistic {
-            // the intercept raised to e is odds, not a ratio: its card reads it
+            // the intercept raised to e is odds (or an expected count), not a ratio: its card reads it
             if t.is_intercept() {
                 return vec![String::new(), String::new()];
             }
             match t.odds_ratio() {
                 // two significant digits for a small ratio, so 0.00031 is not 0.00
                 Some((r, lo, hi)) => {
-                    let g = |x: f64| explain::num(x, places).replace('−', "-");
+                    let g = |x: f64| {
+                        let s = if poisson {
+                            rcraft_engine::poisson::ratio(x, places)
+                        } else {
+                            explain::num(x, places)
+                        };
+                        s.replace('−', "-")
+                    };
                     vec![g(r), format!("{} to {}", g(lo), g(hi))]
                 }
                 None => vec![String::new(), String::new()],
@@ -710,7 +726,9 @@ pub fn show(
     }
     ui.add_space(2.0);
     ui.label(
-        RichText::new(if logistic {
+        RichText::new(if poisson {
+            "Click a star for the exact p · faded: a null finding at the 5% level · rate ratios and their 95% intervals (Wald) are the log rates raised to e"
+        } else if logistic {
             "Click a star for the exact p · faded: a null finding at the 5% level · odds ratios and their 95% intervals (Wald) are the log odds raised to e"
         } else {
             "Click a star for the exact p · faded: a null finding at the 5% level"

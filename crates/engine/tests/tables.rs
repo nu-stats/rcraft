@@ -280,11 +280,14 @@ fn a_linear_models_summary_brings_its_numbers_for_the_cards() {
     assert_eq!(items.len(), 1, "{items:?}");
     assert!(items[0].1.as_ref().is_some_and(|t| t.model.is_some()));
     assert_eq!(items[0].0, printed(&mut e, "summary(fit)"));
-    // other print()s, and a Poisson glm's summary, print as before (a
-    // logistic one has its links, P8.7o: tests/logit.rs)
-    let items = run(&mut e, "print(summary(glm(carb ~ wt, poisson, mtcars)))");
+    // other print()s, and a quasi-Poisson glm's summary, print as before (a
+    // logistic or Poisson one has its links, P8.7o: tests/logit.rs, poisson.rs)
+    let items = run(
+        &mut e,
+        "print(summary(glm(carb ~ wt, quasipoisson, mtcars)))",
+    );
     assert!(items.iter().all(|(_, t)| t.is_none()), "{items:?}");
-    let items = run(&mut e, "summary(glm(carb ~ wt, poisson, mtcars))");
+    let items = run(&mut e, "summary(glm(carb ~ wt, quasipoisson, mtcars))");
     assert!(items[0].1.as_ref().is_some_and(|t| t.model.is_none()));
     // a factor's levels and a weighted model: no standardized slopes
     let items = run(

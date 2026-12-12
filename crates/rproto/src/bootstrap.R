@@ -371,6 +371,14 @@ local({
     identical(class(v), "summary.glm") && inherits(fam, "family") &&
       identical(fam$family, "binomial") && identical(fam$link, "logit")
   }
+  # P8.7o Poisson: a Poisson model's summary (poisson, log link). Quasi-Poisson
+  # and negative binomial fits are other families and stay as they were.
+  poisson_summary <- function(v) {
+    fam <- v$family
+    identical(class(v), "summary.glm") && inherits(fam, "family") &&
+      identical(fam$family, "poisson") && identical(fam$link, "log")
+  }
+  glm_summary <- function(v) logit_summary(v) || poisson_summary(v)
   # A logistic model's numbers (P8.7o), in the lines lm_facts() writes, with
   # `kind logit`: the term lines carry z in t's place and a Wald 95% interval
   # (estimate +/- qnorm(0.975) SE, the one z and p agree with), and the fit is
@@ -378,8 +386,12 @@ local({
   # ratio test against the intercept alone) and, when the model is found and
   # its outcome is 0/1 rows, `r2mf` (McFadden's pseudo R-squared) and `events`
   # (rows with the outcome yes, and its "yes" and "no" in words).
+  # A Poisson model's too (`kind poisson`, P8.7o Poisson), without `r2mf`,
+  # `events`, the checks and the shelf's numbers, and with `offset`,
+  # `pearson` (Pearson's chi-square) and `counts` (see glm_poisson()).
   glm_facts <- function(v) {
-    if (!logit_summary(v)) return("")
+    if (!glm_summary(v)) return("")
+    poisson <- poisson_summary(v)
     cf <- v$coefficients
     tt <- v$terms
     if (!is.matrix(cf) || ncol(cf) < 4L || nrow(cf) == 0L || nrow(cf) > 500L ||
@@ -412,7 +424,7 @@ local({
     found <- tryCatch(glm_model(v), error = function(e) NULL)
     m <- if (is.null(found)) NULL else found$m
     out <- c(
-      line("kind", "logit"),
+      line("kind", if (poisson) "poisson" else "logit"),
       line("formula", word(deparse(stats::formula(tt), width.cutoff = 500L, nlines = 1L))),
       line("response", y, label_of(y)),
       line("data", if (is.name(v$call$data)) word(as.character(v$call$data)) else ""),
@@ -427,7 +439,11 @@ local({
     if (is.data.frame(d)) out <- c(out, line("rows", num(nrow(d))))
     # the outcome as 0/1 rows: McFadden's R-squared, and how many are yes
     mm <- NULL
-    if (!is.null(m)) {
+    if (poisson) {
+      out <- c(out, tryCatch(glm_poisson(v, tt, m, num, word, line),
+                             error = function(e) character()))
+      if (!is.null(m)) mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
+    } else if (!is.null(m)) {
       out <- c(out, line("object", word(found$obj)), line("call", found$call))
       yv <- m$y
       w <- m$prior.weights
@@ -477,7 +493,7 @@ local({
                          num(meanx), label_of(name)))
       # P8.7o step 3: the quartiles of a numeric predictor in the rows used,
       # for the lines of "Chance at chosen levels"
-      if (numeric_var && is.matrix(mm) && name %in% colnames(mm) && nrow(mm) > 1L) {
+      if (!poisson && numeric_var && is.matrix(mm) && name %in% colnames(mm) && nrow(mm) > 1L) {
         q <- stats::quantile(mm[, name], c(0.25, 0.5, 0.75), names = FALSE)
         out <- c(out, line("xq", word(name), num(q[[1L]]), num(q[[2L]]), num(q[[3L]])))
       }
@@ -485,6 +501,7 @@ local({
     # P8.7o step 3: what the Visualizations shelf draws a chance from, as
     # lm_facts() sends it: the coefficients' covariance and each numeric
     # predictor's range in the data frame
+    if (poisson) return(paste(out, collapse = "\n"))
     vc <- v$cov.scaled
     if (nrow(cf) <= 30L && is.matrix(vc) && identical(rownames(vc), rownames(cf)) &&
         identical(colnames(vc), rownames(cf))) {
@@ -502,6 +519,37 @@ local({
       }
     }
     paste(out, collapse = "\n")
+  }
+  # P8.7o Poisson: what a Poisson model's cards read beside the table: its
+  # offset (as the call writes it: the `offset` argument, and an `offset()` in
+  # the formula), and, when the fitted model is found, Pearson's chi-square
+  # (the sum of the squared Pearson residuals, on the residual df) and the
+  # counts of an unweighted outcome: how many are zero, their mean and largest,
+  # and how many zeros the model expects (the sum of dpois(0, fitted)). The
+  # dispersion the cards read is Pearson's chi-square over the residual df.
+  glm_poisson <- function(v, tt, m, num, word, line) {
+    out <- character()
+    text <- function(e) paste(deparse(e, width.cutoff = 500L, nlines = 1L), collapse = " ")
+    off <- character()
+    oi <- attr(tt, "offset")
+    vars <- attr(tt, "variables")
+    for (i in oi) {
+      e <- vars[[i + 1L]]
+      if (is.call(e) && length(e) == 2L) off <- c(off, text(e[[2L]]))
+    }
+    if (!is.null(v$call$offset)) off <- c(off, text(v$call$offset))
+    if (length(off) > 0L) out <- c(out, line("offset", word(paste(off, collapse = " + "))))
+    if (!is.null(m)) {
+      pe <- stats::residuals(m, type = "pearson")
+      if (all(is.finite(pe))) out <- c(out, line("pearson", num(sum(pe^2))))
+      y <- m$y
+      w <- m$prior.weights
+      if (is.numeric(y) && length(y) > 0L && all(is.finite(y)) && (is.null(w) || all(w == 1))) {
+        out <- c(out, line("counts", num(sum(y == 0)), num(length(y)), num(mean(y)),
+                           num(max(y)), num(sum(stats::dpois(0, stats::fitted(m))))))
+      }
+    }
+    out
   }
   # P8.7o step 3: the calibration picture of a logistic model of 0/1 rows:
   # the rows put into groups by their fitted chance (at most 10, about 5 rows
@@ -746,8 +794,13 @@ local({
     constant <- function(a) is.name(a) || (is.atomic(a) && length(a) <= 1L)
     plain <- is.call(cl) && stats_fn(cl[[1L]], fun) && all(vapply(as.list(cl)[-1L], function(a) {
       constant(a) || (is.call(a) && identical(a[[1L]], as.name("~"))) ||
-        (identical(fun, "glm") && is.call(a) && stats_fn(a[[1L]], "binomial") &&
-           all(vapply(as.list(a)[-1L], function(x) is.atomic(x) && length(x) <= 1L, TRUE)))
+        (identical(fun, "glm") && is.call(a) &&
+           (stats_fn(a[[1L]], "binomial") || stats_fn(a[[1L]], "poisson")) &&
+           all(vapply(as.list(a)[-1L], function(x) is.atomic(x) && length(x) <= 1L, TRUE))) ||
+        # an offset of base R's log() of a name: `offset = log(days)`
+        (identical(fun, "glm") && is.call(a) && length(a) == 2L && is.name(a[[2L]]) &&
+           identical(a[[1L]], as.name("log")) &&
+           identical(get0("log", envir = globalenv()), base::log))
     }, TRUE))
     if (!identical(class(m), cls)) {
       obj <- ""
@@ -950,7 +1003,7 @@ local({
       inner <- inner_grid(v, lines)
       if (!is.null(inner)) {
         text <- paste0(paste(lines, collapse = "\n"), "\n")
-        model <- tryCatch(if (logit_summary(v)) glm_facts(v) else lm_facts(v),
+        model <- tryCatch(if (glm_summary(v)) glm_facts(v) else lm_facts(v),
                           error = function(e) "")
         emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below, model)))
         return(TRUE)
@@ -1012,7 +1065,7 @@ local({
             # logistic model's too (P8.7o)
             if (printed_summary(e)) {
               v <- eval(e[[2L]], globalenv())
-              shown <- (identical(class(v), "summary.lm") || logit_summary(v)) &&
+              shown <- (identical(class(v), "summary.lm") || glm_summary(v)) &&
                 tryCatch(as_tables(id, v), error = function(err) FALSE)
               if (!shown) print(v)
               next

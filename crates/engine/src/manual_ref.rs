@@ -98,6 +98,7 @@ pub const VOLUMES: &[Volume] = &[
             "data-sources",
             "u-reading-a-model",
             "u-reading-a-logistic-model",
+            "u-reading-a-poisson-model",
             "graphs-dialogs",
         ]),
     },

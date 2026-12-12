@@ -68,6 +68,10 @@ fn open(ui: &egui::Ui, facts: &LmFacts, viz: Viz, anchor: egui::Rect) {
 
 /// The shelf: a heading and a tile for each figure the model can draw.
 pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id) {
+    // a Poisson model has no shelf yet (on hold, P8.7o Poisson)
+    if facts.is_poisson() {
+        return;
+    }
     let tiles = visuals::offered(facts);
     ui.add_space(14.0);
     ui.horizontal_wrapped(|ui| {
