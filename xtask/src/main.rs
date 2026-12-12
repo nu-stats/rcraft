@@ -17,8 +17,9 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "\
 usage: cargo xtask <task>
 
-  ci                   fmt, clippy, tests, layers, assets and coverage (run before every commit;
-                       uses cargo-nextest when installed, so the test programs run side by side)
+  ci                   fmt, clippy (desktop, and browser when the wasm32 target is installed), tests,
+                       layers, assets and coverage (run before every commit; uses cargo-nextest when
+                       installed, so the test programs run side by side)
   layers               check that crates only depend on lower layers
   platform             check that shared code calls nothing a browser cannot do (threads, std's
                        clock, temp folder, process id, target branches) outside the platform seam
@@ -36,6 +37,9 @@ usage: cargo xtask <task>
   web [--debug] [--program-only]
                        build the browser edition into target/web/site (fetches the pinned webR once;
                        --program-only leaves webR out) and check the program's size (at most 8 MB brotli)
+  web-clippy [--if-installed]
+                       clippy on the browser edition as built for browsers (ci runs it when the
+                       wasm32 target is installed; the web CI job always does)
   serve [port]         serve target/web/site on 127.0.0.1 (default 8080) with the cross-origin headers
   stata-record       run the Stata corpus on a licensed Stata and keep its results (P2B.10)
   stata-matrix         write the RCraft and StatCraft command table (C:/pinokio/api/stata-matrix.csv; not committed)";
@@ -58,6 +62,7 @@ fn main() -> ExitCode {
         Some("stata-matrix") => matrix::run(rest),
         Some("sync-statcraft-lang") => sync::run(rest),
         Some("web") => web::build(rest),
+        Some("web-clippy") => web::clippy(rest),
         Some("serve") => web::serve(rest),
         _ => {
             eprintln!("{USAGE}");
@@ -85,6 +90,7 @@ fn ci() -> Result {
         "-D",
         "warnings",
     ])?;
+    web::clippy(&["--if-installed".to_string()])?;
     tests()?;
     layers::check()?;
     platform::check()?;
