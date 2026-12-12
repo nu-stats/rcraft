@@ -245,6 +245,19 @@ pub enum Raw {
     Closed(Stream),
 }
 
+/// A file R wrote, as RCraft reads it ([`Link::take_file`], P8.5.3).
+#[derive(Debug, PartialEq, Eq)]
+pub enum FileTake {
+    /// Its bytes; the file is deleted.
+    Bytes(Vec<u8>),
+    /// Larger than the limit asked for; the file is deleted.
+    TooLarge,
+    /// It could not be read, and why.
+    Failed(String),
+    /// It is being read (in a browser); ask again on a later poll.
+    Later,
+}
+
 /// How a [`Session`] reaches its R (P8.5.2): the lower half of the
 /// `RSession` seam. On desktop R is a child process (`process.rs`); in the
 /// browser edition it is webR (the `rcraft-rweb` crate). What R sends comes
@@ -270,6 +283,24 @@ pub trait Link: platform::MaybeSend {
     fn stop(&mut self, idle: bool);
     /// Where R writes the plot pages and table files of a run.
     fn plot_dir(&self) -> &Path;
+    /// Reads a file R wrote (at most `max` bytes), and deletes it. R's own
+    /// files are the computer's on desktop; a browser's R has its own.
+    fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
+        let take = match std::fs::metadata(path) {
+            Ok(meta) if meta.len() > max => FileTake::TooLarge,
+            Ok(_) => match std::fs::read(path) {
+                Ok(bytes) => FileTake::Bytes(bytes),
+                Err(e) => FileTake::Failed(e.to_string()),
+            },
+            Err(e) => FileTake::Failed(e.to_string()),
+        };
+        let _ = std::fs::remove_file(path);
+        take
+    }
+    /// Deletes a file R wrote (one that is not there is fine).
+    fn delete_file(&mut self, path: &Path) {
+        let _ = std::fs::remove_file(path);
+    }
     /// A fresh R of the same kind, started with `config` and `token`, and the
     /// channel it sends on. It is not ready yet: its `Ready` frame follows.
     fn fresh(
@@ -373,6 +404,16 @@ impl Session {
     /// arrive only once the page's current work has returned (P8.5.2).
     pub fn can_wait(&self) -> bool {
         self.link.can_wait()
+    }
+
+    /// Reads a file R wrote, and deletes it (see [`Link::take_file`]).
+    pub fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
+        self.link.take_file(path, max)
+    }
+
+    /// Deletes a file R wrote.
+    pub fn delete_file(&mut self, path: &Path) {
+        self.link.delete_file(path);
     }
 
     pub fn is_running(&self) -> bool {

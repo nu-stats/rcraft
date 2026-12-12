@@ -29,7 +29,10 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 use web::Browser as Current;
 
-pub(crate) use files::FileDialog;
+pub(crate) use files::{
+    is_file, open_packed, receive_dropped, sending, sniff, take_out, take_received, FileDialog,
+    PickLater,
+};
 
 /// The entry points each shell calls: `run` and `run_software` for the
 /// desktop app, `start_web` for the browser edition.

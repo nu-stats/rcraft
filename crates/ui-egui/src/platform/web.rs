@@ -60,7 +60,10 @@ pub async fn start_web(canvas: eframe::web_sys::HtmlCanvasElement) -> Result<(),
         .start(
             canvas,
             eframe::WebOptions::default(),
-            Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
+            Box::new(|cc| {
+                super::files::set_context(&cc.egui_ctx);
+                Ok(Box::new(App::new(&cc.egui_ctx)))
+            }),
         )
         .await
         .map_err(|e| format!("{e:?}"))?;

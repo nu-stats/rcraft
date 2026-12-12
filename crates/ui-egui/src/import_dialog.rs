@@ -14,11 +14,12 @@ use rcraft_rcodegen::{
     CsvImport, ExcelImport, FileKind, HavenImport, HavenKind, Import, Quote, RObjectImport,
     DATA_EXTENSIONS,
 };
-use rcraft_rdata::sniff::{sniff_file, Encoding, SniffError, Sniffed};
+use rcraft_rdata::sniff::{Encoding, SniffError, Sniffed};
 use rcraft_rdata::unpack::{self, Inner, COMPRESSED_EXTENSIONS, MAX_UNPACKED};
 
 use crate::look::Palette;
 use crate::packages::install_code;
+use crate::platform::PickLater;
 
 /// Rows shown in R's preview.
 const PREVIEW_ROWS: usize = 10;
@@ -145,6 +146,12 @@ impl ImportDialog {
         self.look();
     }
 
+    /// Opens the dialog to say why a file could not be opened.
+    pub fn open_failed(&mut self, why: String) {
+        self.open = true;
+        self.error = Some(why);
+    }
+
     /// Opens the dialog with nothing chosen yet.
     pub fn open_empty(&mut self) {
         self.open = true;
@@ -160,7 +167,7 @@ impl ImportDialog {
     pub fn set_recent(&mut self, paths: &[String]) {
         self.recent = paths
             .iter()
-            .map(|p| (p.clone(), Path::new(p).is_file()))
+            .map(|p| (p.clone(), crate::platform::is_file(Path::new(p))))
             .collect();
     }
 
@@ -182,11 +189,11 @@ impl ImportDialog {
         if path.is_empty() {
             return;
         }
-        if !Path::new(&path).is_file() {
+        if !crate::platform::is_file(Path::new(&path)) {
             self.error = Some("could not read the file: it was not found".to_string());
             return;
         }
-        match unpack::open_path(Path::new(&path), MAX_UNPACKED) {
+        match crate::platform::open_packed(Path::new(&path), MAX_UNPACKED) {
             Ok(None) => self.read_as(&path),
             Ok(Some(files)) => {
                 let keep: Vec<String> = unpack::offered(&files, DATA_EXTENSIONS)
@@ -214,7 +221,7 @@ impl ImportDialog {
     /// Writes a data file from the archive in the path box next to it, and
     /// looks at the copy.
     fn take_out(&mut self, inner: &Inner) {
-        match unpack::write_beside(Path::new(self.path.trim()), inner) {
+        match crate::platform::take_out(Path::new(self.path.trim()), inner) {
             Ok(to) => {
                 let copy = to.to_string_lossy().into_owned();
                 self.unpacked = Some(Unpacked {
@@ -272,7 +279,7 @@ impl ImportDialog {
     }
 
     fn look_at_text(&mut self, path: &str) -> Option<Import> {
-        match sniff_file(Path::new(path)) {
+        match crate::platform::sniff(Path::new(path)) {
             Ok(s) => {
                 let spec = CsvImport::from_sniffed(path, &s);
                 self.na_text = spec.na_strings.join(", ");
@@ -298,6 +305,10 @@ impl ImportDialog {
     /// while the dialog is open.
     pub fn service(&mut self, engine: &mut Engine) {
         self.library = engine.library();
+        // in a browser R gets a picked file a moment after RCraft does
+        if crate::platform::sending() {
+            return;
+        }
         if self.installing {
             if engine.is_busy() {
                 self.install_seen_busy = true;
@@ -543,7 +554,11 @@ impl ImportDialog {
                 code,
                 name: import.result_name().map(str::to_string),
                 file: self.path.trim().to_string(),
-                problem: import.problem(),
+                problem: if crate::platform::sending() {
+                    Some("The file is still on its way to R.")
+                } else {
+                    import.problem()
+                },
             });
         }
         self.import = Some(import);
@@ -638,7 +653,8 @@ impl ImportDialog {
         if let Some(dir) = start_folder(&self.path, self.folder.as_deref(), &self.recent) {
             chooser = chooser.set_directory(dir);
         }
-        if let Some(path) = chooser.pick_file() {
+        // in a browser the file comes on a later frame, through the window
+        if let Some(path) = chooser.pick_file_or_later() {
             self.choose(path.to_string_lossy().into_owned());
         }
     }
