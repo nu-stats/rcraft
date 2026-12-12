@@ -463,12 +463,15 @@ impl Kept {
         })
     }
 
-    /// What the answer can't say, as sentences: the plan's cautions, and for
-    /// a question about how things are related, that a link is not a cause.
+    /// What the answer can't say, as sentences: the plan's cautions; for a
+    /// question about how things are related, that a link is not a cause; and
+    /// for a comparison, that it shows a difference, not why.
     fn limits(&self) -> Vec<String> {
         let mut out: Vec<String> = self.plan().cautions.iter().map(|c| full_stop(c)).collect();
-        if self.answers.aim == Aim::Relate {
-            out.push("It can show a link, not a cause.".into());
+        match self.answers.aim {
+            Aim::Relate => out.push("It can show a link, not a cause.".into()),
+            Aim::Compare => out.push("It shows whether there is a difference, not why.".into()),
+            _ => {}
         }
         out
     }
@@ -537,7 +540,14 @@ impl Kept {
         if let Some(d) = self.data_sentence() {
             s += &format!("{d}\n\n");
         }
-        s += "> _Say where the data comes from, and why this much is enough._\n\n";
+        match self
+            .practice()
+            .map(|p| p.source())
+            .filter(|t| !t.is_empty())
+        {
+            Some(source) => s += &format!("{source}\n\n"),
+            None => s += "> _Say where the data comes from, and why this much is enough._\n\n",
+        }
 
         s += "## How we'll answer it\n\n";
         let checks: Vec<&Item> = self
@@ -1135,8 +1145,9 @@ mod tests {
         let mut k = kept();
         let r = k.report_text();
         let paras: Vec<&str> = r.split("\n\n").collect();
-        // the question and the data; the method; the checks; the date
-        assert_eq!(paras.len(), 4, "{r}");
+        // the question and the data; the method; the checks; the limit; the date
+        assert_eq!(paras.len(), 5, "{r}");
+        assert_eq!(paras[3], "It shows whether there is a difference, not why.");
         assert_eq!(
             paras[0],
             "Does test score differ by tutoring? We planned to answer it with about 180 rows \
@@ -1155,7 +1166,7 @@ mod tests {
             "{r}"
         );
         assert!(
-            paras[3].contains("on December 6, 2026, before looking at the results"),
+            paras[4].contains("on December 6, 2026, before looking at the results"),
             "{r}"
         );
         // no labels, menu paths or R names in the report
@@ -1246,6 +1257,21 @@ mod tests {
         assert!(pre.contains("189 births"), "{pre}");
         assert!(pre.contains("so at least"), "{pre}");
         assert!(pre.contains("It can show a link, not a cause."), "{pre}");
+        // the practice data says where it comes from, so it asks nothing
+        assert!(pre.contains("Baystate Medical Center"), "{pre}");
+        assert!(!pre.contains("Say where the data comes from"), "{pre}");
+        // every practice data frame has a source
+        for p in crate::practice::PRACTICE {
+            assert!(
+                p.source().ends_with("It comes with R.") || p.source().ends_with("survey package."),
+                "{}",
+                p.frame
+            );
+        }
+        // other data still asks
+        assert!(kept()
+            .preregistration("2026-12-08", None)
+            .contains("> _Say where the data comes from"));
         assert!(k.report_text().contains("data on 189 births"));
     }
 
