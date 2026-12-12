@@ -190,7 +190,7 @@ fn a_logistic_models_summary_brings_its_numbers_for_the_cards() {
     assert_eq!(f5.data, "");
 
     // other links and families keep R's table without the cards; a printed
-    // Poisson summary prints as before
+    // quasi-Poisson summary prints as before (a Poisson one has its own cards: tests/poisson.rs)
     let probit = run(
         &mut e,
         "summary(glm(am ~ wt, binomial(link = 'probit'), cars))",
@@ -199,7 +199,7 @@ fn a_logistic_models_summary_brings_its_numbers_for_the_cards() {
         .first()
         .and_then(|(_, t)| t.as_ref())
         .is_some_and(|t| t.model.is_none()));
-    let pois = run(&mut e, "print(summary(glm(carb ~ wt, poisson, cars)))");
+    let pois = run(&mut e, "print(summary(glm(carb ~ wt, quasipoisson, cars)))");
     assert!(pois.iter().all(|(_, t)| t.is_none()), "{pois:?}");
 }
 

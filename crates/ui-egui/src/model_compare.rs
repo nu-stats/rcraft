@@ -82,6 +82,10 @@ fn close(ctx: &egui::Context) {
 /// The Pin and Compare models controls on a linear or logistic model's line.
 /// The two kinds are never pinned together.
 pub fn controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
+    // a Poisson model cannot be pinned yet (on hold, P8.7o Poisson)
+    if facts.is_poisson() {
+        return;
+    }
     let kept = pins(ui.ctx());
     let this = Pin::from_facts(facts);
     if let Some(this) = &this {

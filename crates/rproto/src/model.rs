@@ -57,6 +57,17 @@
 //! `normal`, `form`, `tangle` or `pull`, and `status` is `fine`, `look` or
 //! `design`; see [`Check`].
 //!
+//! A Poisson model (`family = poisson`, log link, P8.7o Poisson) sends
+//! `kind poisson` with the same lines as a logistic model's but `r2mf` and
+//! `events`, and no `object` or `call` (its checks, shelf and Compare models
+//! are on hold). Its own lines:
+//!
+//! ```text
+//! offset   <the offset as the call writes it, `log(days)`, when it has one>
+//! pearson  <Pearson's chi-square>        (over the residual df on `df`)
+//! counts   <zeros> <rows> <mean> <largest> <zeros the model expects>   (the outcome's counts)
+//! ```
+//!
 //! Numbers are R's to 15 significant digits, `NA` when R had none. A term
 //! whose own numbers are missing is left out (it gets no card), and anything
 //! that does not read gives no facts at all: the table is then shown as
@@ -92,6 +103,22 @@ pub enum ModelKind {
     /// `kind logit` lines. A term's `t` is then its z, its interval the Wald
     /// one, and `t_crit` is `qnorm(0.975)`.
     Logistic,
+    /// `glm(..., family = poisson)` with the log link (P8.7o Poisson): the
+    /// `kind poisson` lines, a term's `t` its z and its interval the Wald
+    /// one, as for a logistic model.
+    Poisson,
+}
+
+/// The counts a Poisson model's outcome holds, in the rows used (P8.7o
+/// Poisson): how many are zero, their mean and largest, and how many zeros
+/// the fitted model expects (the sum of `dpois(0, fitted)`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CountFacts {
+    pub zeros: f64,
+    pub rows: f64,
+    pub mean: f64,
+    pub max: f64,
+    pub expected_zeros: Option<f64>,
 }
 
 /// What a linear (or logistic, P8.7o) model's summary says, as numbers.
@@ -190,6 +217,15 @@ pub struct LmFacts {
     /// A logistic model's binned residuals: each group's average fitted
     /// chance, average miss, rows, and the 95% bound of the miss (P8.7o.3).
     pub bins: Vec<[f64; 4]>,
+    /// A Poisson model's offset as R's call writes it (`log(days)`), or
+    /// empty when it has none (P8.7o Poisson).
+    pub offset: String,
+    /// Pearson's chi-square of a Poisson model, over the residual degrees of
+    /// freedom in [`LmFacts::df_resid`].
+    pub pearson: Option<f64>,
+    /// The outcome's counts (zeros, mean, variance, largest), when R could
+    /// see the fitted model.
+    pub counts: Option<CountFacts>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -357,12 +393,36 @@ impl TermFacts {
         let (r, lo, hi) = (self.estimate.exp(), self.low.exp(), self.high.exp());
         (r.is_finite() && lo.is_finite() && hi.is_finite()).then_some((r, lo, hi))
     }
+
+    /// For a Poisson model: the rate ratio and its 95% interval, the log
+    /// rate and its interval raised to e (P8.7o Poisson). `None` for a part
+    /// that overflows.
+    pub fn rate_ratio(&self) -> Option<(f64, f64, f64)> {
+        self.odds_ratio()
+    }
 }
 
 impl LmFacts {
     /// Whether these are a logistic model's numbers (P8.7o).
     pub fn is_logistic(&self) -> bool {
         self.kind == ModelKind::Logistic
+    }
+
+    /// Whether these are a Poisson model's numbers (P8.7o Poisson).
+    pub fn is_poisson(&self) -> bool {
+        self.kind == ModelKind::Poisson
+    }
+
+    /// The residual deviance over the residual degrees of freedom.
+    pub fn deviance_per_df(&self) -> Option<f64> {
+        let (d, df) = (self.deviance?, self.df_resid?);
+        (df > 0.0).then(|| d / df).filter(|x| x.is_finite())
+    }
+
+    /// Pearson's chi-square over the residual degrees of freedom.
+    pub fn pearson_per_df(&self) -> Option<f64> {
+        let (x, df) = (self.pearson?, self.df_resid?);
+        (df > 0.0).then(|| x / df).filter(|x| x.is_finite())
     }
 
     /// The term R names `name`.
@@ -437,6 +497,7 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                 kind = match next() {
                     Some("lm") => Some(ModelKind::Linear),
                     Some("logit") => Some(ModelKind::Logistic),
+                    Some("poisson") => Some(ModelKind::Poisson),
                     _ => None,
                 }
             }
@@ -451,6 +512,23 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                 facts.lr_p = number(next()).filter(|p| (0.0..=1.0).contains(p));
             }
             "r2mf" => facts.mcfadden = number(next()),
+            "offset" => facts.offset = words(next()),
+            "pearson" => facts.pearson = number(next()).filter(|x| *x >= 0.0),
+            "counts" => {
+                let mut n = || number(next());
+                let (zeros, rows, mean, max, expected) = (n(), n(), n(), n(), n());
+                if let (Some(zeros), Some(rows), Some(mean), Some(max)) = (zeros, rows, mean, max) {
+                    if rows >= 1.0 && (0.0..=rows).contains(&zeros) && mean >= 0.0 && max >= 0.0 {
+                        facts.counts = Some(CountFacts {
+                            zeros,
+                            rows,
+                            mean,
+                            max,
+                            expected_zeros: expected.filter(|e| (0.0..=rows).contains(e)),
+                        });
+                    }
+                }
+            }
             "iter" => facts.iter = number(next()),
             "events" => {
                 facts.events = number(next()).filter(|e| *e >= 0.0);

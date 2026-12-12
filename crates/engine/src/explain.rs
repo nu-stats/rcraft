@@ -48,6 +48,10 @@ pub enum Measure {
     Lr,
     /// The rows the model used.
     Rows,
+    /// A Poisson model's dispersion: Pearson's chi-square over the residual
+    /// degrees of freedom (the residual deviance over them when R sent no
+    /// Pearson number), a number to read, not a verdict (P8.7o Poisson).
+    Dispersion,
 }
 
 impl Measure {
@@ -61,10 +65,21 @@ impl Measure {
         Measure::Rows,
     ];
 
+    /// A Poisson model's tiles (P8.7o Poisson).
+    pub const POISSON: [Measure; 5] = [
+        Measure::Deviance,
+        Measure::Aic,
+        Measure::Lr,
+        Measure::Dispersion,
+        Measure::Rows,
+    ];
+
     /// The tiles a model of this kind gets.
     pub fn of(facts: &LmFacts) -> &'static [Measure] {
         if facts.is_logistic() {
             &Measure::LOGIT
+        } else if facts.is_poisson() {
+            &Measure::POISSON
         } else {
             &Measure::ALL
         }
@@ -82,6 +97,7 @@ impl Measure {
             Measure::PseudoR2 => "McFadden R²",
             Measure::Lr => "LR test",
             Measure::Rows => "Rows used",
+            Measure::Dispersion => "Dispersion",
         }
     }
 
@@ -97,6 +113,7 @@ impl Measure {
             Measure::PseudoR2 => facts.mcfadden,
             Measure::Lr => facts.lr,
             Measure::Rows => facts.n,
+            Measure::Dispersion => facts.pearson_per_df().or_else(|| facts.deviance_per_df()),
         }
     }
 
@@ -557,6 +574,9 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
     if f.is_logistic() {
         return crate::logit::card(f, topic, places);
     }
+    if f.is_poisson() {
+        return crate::poisson::card(f, topic, places);
+    }
     match topic {
         Topic::Term(name) => {
             let t = f.term(name)?;
@@ -864,7 +884,12 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
     let shown = num(value, places);
     let n = rows(f);
     let (title, about, readings, notes, section, sources) = match m {
-        Measure::Deviance | Measure::Aic | Measure::PseudoR2 | Measure::Lr | Measure::Rows => {
+        Measure::Deviance
+        | Measure::Aic
+        | Measure::PseudoR2
+        | Measure::Lr
+        | Measure::Rows
+        | Measure::Dispersion => {
             return None;
         }
         Measure::R2 => {

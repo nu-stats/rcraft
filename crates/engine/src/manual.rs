@@ -138,6 +138,11 @@ pub const PAGES: &[Page] = &[
         text: include_str!("../../../docs/manual/u-reading-a-logistic-model.md"),
     },
     Page {
+        slug: "u-reading-a-poisson-model",
+        title: "Reading a Poisson model",
+        text: include_str!("../../../docs/manual/u-reading-a-poisson-model.md"),
+    },
+    Page {
         slug: "u-troubleshooting",
         title: "Troubleshooting",
         text: include_str!("../../../docs/manual/u-troubleshooting.md"),
@@ -192,6 +197,8 @@ pub const PICTURES: &[Picture] = &[
     picture!("logit-odds.png"),
     picture!("logit-levels.png"),
     picture!("logit-misses.png"),
+    picture!("poisson-table.png"),
+    picture!("poisson-card.png"),
     picture!("dialog-histogram.png"),
     picture!("graph-histogram.png"),
     picture!("data-tab.png"),
