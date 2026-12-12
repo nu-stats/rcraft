@@ -553,6 +553,23 @@ pub fn open_path(path: &Path, max: u64) -> Result<Option<Vec<Inner>>, UnpackErro
     open_bytes(&bytes, &name, max)
 }
 
+/// Whether `bytes`, the start of a file named `name`, are a packed file
+/// that [`open_bytes`] would unpack (not one R reads packed by itself, and
+/// not an Office file). 7-Zip and RAR files get the same plain refusal.
+/// Nothing is unpacked: a browser uses it on the start of a file too large
+/// to hold in memory.
+pub fn is_packed(name: &str, bytes: &[u8]) -> Result<bool, UnpackError> {
+    if keep_packed(name) {
+        return Ok(false);
+    }
+    match kind_of(bytes.get(..512).unwrap_or(bytes)) {
+        Kind::Plain => Ok(false),
+        Kind::SevenZip => Err(UnpackError::Unsupported("7-Zip")),
+        Kind::Rar => Err(UnpackError::Unsupported("RAR")),
+        _ => Ok(true),
+    }
+}
+
 /// [`open_path`] for a file given as bytes, with its file `name` (a file
 /// picked in a browser, P8.5.3).
 pub fn open_bytes(bytes: &[u8], name: &str, max: u64) -> Result<Option<Vec<Inner>>, UnpackError> {

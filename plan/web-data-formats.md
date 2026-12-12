@@ -207,3 +207,24 @@ Sources: [nanoparquet on CRAN](https://cloud.r-project.org/web/packages/nanoparq
 [arrow-rs parquet README](https://github.com/asayers/arrow-rs/blob/master/parquet/README.md),
 [parquet-wasm](https://www.github.com/kylebarron/parquet-wasm),
 [sas7bdat crate](https://docs.rs/crate/sas7bdat/0.2.0).
+
+## 10. Big files, measured (2026-12-12)
+
+Measured in headless Chrome with webR 0.6.1, for step 1 and the large-file warning (decision 5):
+
+- **`FS.writeFile` fails for big files.** The worker copies the bytes through
+  `Uint8Array.from(Object.values(data))`: 100 MB worked, 250 MB and 500 MB failed with "Invalid
+  array length".
+- **`FS.mount("WORKERFS", …)` works.** webR accepts only the `packages` form
+  (`{packages: [{blob, metadata: {files: [{filename, start, end}], remote_package_size}}]}`) and
+  mounts each package at a folder, so every big file has a folder of its own
+  (`/home/web_user/uploads/big<k>/<name>`). A 500 MB file mounted in seconds, R's preview and the
+  text guess read it, and `read.table` of that file (about 23 million rows) took about two
+  minutes. RCraft keeps only the file's first 64 KB. A restarted R gets the mount again.
+- **Rule in the code:** a file over 64 MB is mounted; smaller files are written (so they can be
+  unpacked from their bytes). A big packed file is not unpacked in the browser: the dialog says to
+  unpack it on the computer first, or use the desktop edition.
+- **The warning (decision 5):** above 200 MB the dialog adds a dim note about the browser
+  edition's limited memory. It is never a refusal. A 1 GB file was not tried.
+- **Feather (decision 3):** the dialog says in plain words that Feather files open in the desktop
+  edition; the Rust converter stays on hold, to be built later.

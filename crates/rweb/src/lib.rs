@@ -38,6 +38,14 @@ pub async fn upload(path: &str, bytes: std::rc::Rc<[u8]>) -> Result<(), String> 
     webr::upload(path, bytes).await
 }
 
+/// P8.5.3: gives R a big file the user picked (a browser `File` of `size`
+/// bytes) at `path` in webR's file system without copying it, which works
+/// where [`upload`] fails (past about 100 MB). A restarted R gets it again.
+#[cfg(target_arch = "wasm32")]
+pub async fn mount(path: &str, file: &wasm_bindgen::JsValue, size: u64) -> Result<(), String> {
+    webr::mount_file(path, file, size as f64).await
+}
+
 /// P8.5.3: the bytes of a file the user gave, by its path in webR's file
 /// system (RCraft looks at it as well: the kind, the text, the archive).
 #[cfg(target_arch = "wasm32")]

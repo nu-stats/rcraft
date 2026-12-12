@@ -537,3 +537,17 @@ fn files_are_opened_from_disk_and_written_beside_the_archive() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_start_of_a_file_tells_whether_it_is_packed_without_unpacking() {
+    let packed = gzip(SMALL.as_bytes());
+    assert_eq!(is_packed("data.csv.gz", &packed), Ok(true));
+    assert_eq!(is_packed("data.csv", SMALL.as_bytes()), Ok(false));
+    assert_eq!(is_packed("m.rds", &gzip(b"X\n")), Ok(false));
+    assert_eq!(is_packed("book.xlsx", &packed), Ok(false));
+    assert_eq!(
+        is_packed("a.rar", b"Rar!\x1a\x07\x00"),
+        Err(UnpackError::Unsupported("RAR"))
+    );
+    assert_eq!(is_packed("empty", b""), Ok(false));
+}
