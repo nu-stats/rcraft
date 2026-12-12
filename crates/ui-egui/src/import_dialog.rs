@@ -15,7 +15,7 @@ use rcraft_rcodegen::{
     DATA_EXTENSIONS,
 };
 use rcraft_rdata::sniff::{Encoding, SniffError, Sniffed};
-use rcraft_rdata::unpack::{self, Inner, COMPRESSED_EXTENSIONS, MAX_UNPACKED};
+use rcraft_rdata::unpack::{self, Inner, COMPRESSED_EXTENSIONS};
 
 use crate::look::Palette;
 use crate::packages::install_code;
@@ -193,7 +193,7 @@ impl ImportDialog {
             self.error = Some("could not read the file: it was not found".to_string());
             return;
         }
-        match crate::platform::open_packed(Path::new(&path), MAX_UNPACKED) {
+        match crate::platform::open_packed(Path::new(&path), crate::platform::unpack_limit()) {
             Ok(None) => self.read_as(&path),
             Ok(Some(files)) => {
                 let keep: Vec<String> = unpack::offered(&files, DATA_EXTENSIONS)
