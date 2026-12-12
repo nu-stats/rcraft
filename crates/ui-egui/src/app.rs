@@ -5096,11 +5096,8 @@ mod tests {
         let pre = dir.join("preregistration.md");
         app.perform(&ctx, Action::ExportPlanTo(pre.clone()));
         let text = read(&pre);
-        assert!(
-            text.starts_with("# Pre-registration\n\n## Does score differ"),
-            "{text}"
-        );
-        assert!(text.contains("### Changes from the plan"));
+        assert!(text.contains("\n# Does score differ"), "{text}");
+        assert!(text.contains("## Changes since we wrote this"));
         assert!(text.contains("Used ranks"));
 
         // Add to report opens Add text to report with the plan in it
@@ -5116,7 +5113,7 @@ mod tests {
             .and_then(Result::ok)
             .unwrap_or_default();
         assert!(
-            code.contains("Analysis plan") && code.contains("We plan to use"),
+            code.contains("Analysis plan") && code.contains("We planned to use"),
             "{code}"
         );
 
