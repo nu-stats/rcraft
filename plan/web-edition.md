@@ -67,6 +67,37 @@ loaded from Rust through `wasm-bindgen` (no handwritten JavaScript) and served f
 site, unmodified, with its license and source link, fetched by the build and checked against a
 SHA-256 in `ENVIRONMENT`, never committed.
 
+**R helpers (the owner's yes of 2026-12-11, from DotCraft's web page).** One R in one Web Worker
+runs everything in line: a bootstrap of 2,000 small `lm` refits takes 3.3 s in the browser against
+0.9 s on desktop, and a command sent while RCraft is asking R something in the background is
+refused. DotCraft's page starts one fewer worker than the computer has cores, at most 8, and
+splits each job across them. RCraft does the same with extra copies of webR, started from Rust
+(no handwritten JavaScript):
+
+- **One helper for RCraft's own background questions** (the object list, help, package checks),
+  so the user's R is never busy with them and a typed command is never refused.
+- **A pool for jobs RCraft writes itself that split cleanly:** bootstraps, cross-validation,
+  permutation tests and simulations. Each helper gets its share of the repetitions, its own seed
+  stream (`RNGkind("L'Ecuyer-CMRG")`, as R's `parallel` package does, so results do not depend on
+  the number of helpers), and a copy of the data it needs. The pool starts the first time such a
+  job runs, not when the page opens, with one fewer helper than the computer's cores, at most 8,
+  and closes when idle. A single fit (one big `glm`) is not split, and code the user types runs in
+  their own R as before.
+
+Measured 2026-12-11 on the owner's 24-core laptop (a trial page, not yet in RCraft):
+
+| R helpers | 2,000 bootstrap `lm` refits | Against desktop R (0.9 s) |
+|---|---|---|
+| 1 (today) | 3.3 s | 3.7× slower |
+| 2 | 1.6 to 1.8 s | 1.9× slower |
+| 4 | 0.85 to 0.93 s | about the same |
+| 8 | 0.55 to 0.67 s | faster |
+
+Each helper starts in 0.45 to 0.85 s, because webR's files are already loaded, and uses about
+70 MB (8 added about 560 MB, all given back when they closed). Copying a large data frame into
+each helper takes time, so a job with big data uses fewer helpers. The same pool can later speed
+up desktop RCraft with extra R processes.
+
 **Features.** Everything that is R or Rust works the same: the dialogs and catalog, the Command
 window, scripts, History, Results with linked output and explanation cards, model checks, Compare
 models, the Visualizations shelf, the data view and editor, Stata mode and the do-file window,
@@ -137,9 +168,10 @@ and comes back to the owner** rather than rolling on.
 | **3. Files, data, storage** | uploads, downloads, browser storage with autosave, projects as .zip, Use my file, data view and editor; "nothing lost" target met | 4 to 6 | 3 to 4 | medium: 25 file dialogs become two-step (pick now, answer on the next frame) |
 | **4. Graphs and exports** | graphs, Plot builder, Visualizations shelf, PNG/SVG/PDF, picture copy, Word and APA tables, PDF manuals | 3 to 4 | 2 to 3 | low |
 | **5. Packages and Help** | Packages window on webR's repository and r-universe, install on a yes; R help; "desktop only" marks | 3 to 4 | 2 to 3 | low once Gate 1 has the package list |
+| **5a. R helpers** | one helper for background questions (a typed command is never refused); the pool for bootstraps, cross-validation, permutation tests and simulations, started on first use, one fewer than the cores, at most 8; results the same for any number of helpers; the bootstrap within 2× desktop R (measured 0.9 s with 4 helpers) | 2 to 3 | 1 to 2 | low: measured on a trial page (section 3) |
 | **6. Parity, speed and reliability pass** | every menu, dialog and window walked in the browser; `xtask parity` and `docs/web-parity.md`; every section 2 target met | 6 to 8 | 4 to 5 | medium: slow fits or a package gap found late |
 | **7. Site and release** | the site live with the two headers; deploy from the release tag; `docs/network.md`; the owner opens it and runs a command (P8.5's "done") | 2 to 3 | 1 to 2 | the host needs the owner's account |
-| **Total** | | **24 to 34** | **16 to 23, about 3½ to 5 weeks** | |
+| **Total** | | **26 to 37** | **17 to 25, about 3½ to 5 weeks** | |
 
 ## 7. Decisions for the owner
 
