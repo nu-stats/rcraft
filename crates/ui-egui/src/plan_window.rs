@@ -560,9 +560,9 @@ impl PlanWindow {
                     if ui
                         .button("Export as a pre-registration…")
                         .on_hover_text(
-                            "A Markdown file in plain sentences: what you expect, the data, the \
-                             variables, the analysis step by step, the limits and the \
-                             changes, with the R at the end",
+                            "A Markdown file in plain sentences: the question, what you expect, the \
+                             data, how you'll answer it, what it can't tell you and the \
+                             changes, with the column names and the R at the end",
                         )
                         .clicked()
                     {

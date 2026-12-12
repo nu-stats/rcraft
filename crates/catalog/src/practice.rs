@@ -43,6 +43,15 @@ impl Practice {
         format!("{} ({} rows)", self.title, thousands(self.rows))
     }
 
+    /// Where the data comes from, in a sentence or two, as R's help page
+    /// for it gives the source.
+    pub fn source(&self) -> &'static str {
+        SOURCES
+            .iter()
+            .find(|(f, _)| *f == self.frame)
+            .map_or("", |(_, s)| *s)
+    }
+
     /// Needs the survey package (the one example not installed with R).
     pub fn needs_survey(&self) -> bool {
         self.code.contains("package = \"survey\"")
@@ -77,6 +86,92 @@ impl Practice {
         a
     }
 }
+
+/// Where each practice data frame comes from, in plain words, from the
+/// source and description on R's help page for it.
+const SOURCES: &[(&str, &str)] = &[
+    (
+        "airquality",
+        "Daily readings in New York, May to September 1973, from the New York State Department \
+         of Conservation and the National Weather Service. It comes with R.",
+    ),
+    (
+        "students",
+        "Answers from statistics students at the University of Adelaide. It comes with R.",
+    ),
+    (
+        "ToothGrowth",
+        "A vitamin C study on guinea pigs (Crampton, 1947), in which each animal got one of \
+         three doses. It comes with R.",
+    ),
+    (
+        "PlantGrowth",
+        "A plant-growing experiment with a control group and two treatments (Dobson, 1983). It \
+         comes with R.",
+    ),
+    (
+        "sleep_wide",
+        "A 1905 trial of two sleeping drugs on the same 10 patients (Cushny and Peebles), used \
+         in Student's 1908 paper that introduced the t-test. It comes with R.",
+    ),
+    (
+        "birthwt",
+        "Births at Baystate Medical Center in Springfield, Massachusetts, in 1986 (Hosmer and \
+         Lemeshow). It comes with R.",
+    ),
+    (
+        "InsectSprays",
+        "A field experiment with six insect sprays (Beall, 1942). It comes with R.",
+    ),
+    (
+        "lung",
+        "Patients with advanced lung cancer, from the North Central Cancer Treatment Group. It \
+         comes with R.",
+    ),
+    (
+        "mtcars",
+        "Motor Trend magazine's 1974 road tests of 1973 and 1974 models. It comes with R.",
+    ),
+    (
+        "iris",
+        "Measurements of 50 flowers from each of three kinds of iris (Fisher, 1936). It comes \
+         with R.",
+    ),
+    (
+        "quine",
+        "Days absent from school for children in Walgett, New South Wales, Australia (Quine, in \
+         Aitkin, 1978). It comes with R.",
+    ),
+    (
+        "jaw",
+        "A growth study of children's jaws, measured at ages 8, 10, 12 and 14 (Potthoff and \
+         Roy, 1964). It comes with R.",
+    ),
+    (
+        "bacteria",
+        "Tests for an ear-infection bacterium in children in Australia's Northern Territory. It \
+         comes with R.",
+    ),
+    (
+        "seizures",
+        "A trial in people with epilepsy, each randomly assigned to a drug or a placebo (Thall \
+         and Vail, 1990). It comes with R.",
+    ),
+    (
+        "maths",
+        "Math scores from the 1982 High School and Beyond survey of US schools. It comes with R.",
+    ),
+    (
+        "passengers",
+        "Monthly international airline passengers, 1949 to 1960 (Box and Jenkins). It comes \
+         with R.",
+    ),
+    (
+        "apistrat",
+        "A sample of California schools, drawn separately from elementary, middle and high \
+         schools, with their Academic Performance Index. It comes with R's survey package.",
+    ),
+];
 
 /// Plain words for the columns the plans use, by data frame, so the
 /// question and the report say "tooth length", not `len`.
@@ -139,7 +234,7 @@ const WORDS: &[(&str, &str, &str)] = &[
 ];
 
 /// 7185 as "7,185".
-fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
