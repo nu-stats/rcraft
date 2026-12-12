@@ -461,6 +461,27 @@ fn offered_keeps_the_data_files_or_all_when_none_fit() {
 }
 
 #[test]
+fn files_given_as_bytes_open_as_files_on_disk_do() {
+    assert_eq!(
+        open_bytes(SMALL.as_bytes(), "plain.csv", MAX_UNPACKED),
+        Ok(None)
+    );
+    assert_eq!(open_bytes(&gzip(b"X\n"), "m.rds", MAX_UNPACKED), Ok(None));
+    let xlsx = zip(&[("[Content_Types].xml", b"<Types/>", false)]);
+    assert_eq!(open_bytes(&xlsx, "book.xlsx", MAX_UNPACKED), Ok(None));
+    let packed = gzip(SMALL.as_bytes());
+    let files = open_bytes(&packed, "data.csv.gz", MAX_UNPACKED)
+        .unwrap()
+        .unwrap();
+    assert_eq!(names_and_texts(&files), [("data.csv".into(), SMALL.into())]);
+    assert_eq!(
+        open_bytes(&packed, "data.csv.gz", 4),
+        Err(UnpackError::TooLarge(4))
+    );
+    assert_eq!(safe_file_name("folder/a:b?.csv"), "ab.csv");
+}
+
+#[test]
 fn files_are_opened_from_disk_and_written_beside_the_archive() {
     let dir = std::env::temp_dir().join(format!("rcraft-unpack-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

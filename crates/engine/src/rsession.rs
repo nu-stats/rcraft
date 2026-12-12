@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rcraft_core::platform::MaybeSend;
-use rcraft_rhost::{Event, InterruptOutcome, Session, SessionError};
+use rcraft_rhost::{Event, FileTake, InterruptOutcome, Session, SessionError};
 use rcraft_rproto::RunId;
 
 /// What the engine needs from an R session.
@@ -30,6 +30,10 @@ pub trait RSession: MaybeSend {
     fn interrupt(&mut self) -> InterruptOutcome;
     /// A fresh R with the same settings.
     fn restart(&mut self) -> Result<(), SessionError>;
+    /// Reads a file R wrote (at most `max` bytes), and deletes it.
+    fn take_file(&mut self, path: &Path, max: u64) -> FileTake;
+    /// Deletes a file R wrote.
+    fn delete_file(&mut self, path: &Path);
 }
 
 impl RSession for Session {
@@ -59,5 +63,11 @@ impl RSession for Session {
     }
     fn restart(&mut self) -> Result<(), SessionError> {
         Session::restart(self)
+    }
+    fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
+        Session::take_file(self, path, max)
+    }
+    fn delete_file(&mut self, path: &Path) {
+        Session::delete_file(self, path);
     }
 }

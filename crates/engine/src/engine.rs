@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use rcraft_core::platform::Instant;
 
-use rcraft_rdata::Table;
+use rcraft_rdata::{BridgeError, Table};
 use rcraft_rhost::{
-    Event, InterruptOutcome, Limit, RunStatus, Session, SessionConfig, SessionError, Stream,
+    Event, FileTake, InterruptOutcome, Limit, RunStatus, Session, SessionConfig, SessionError,
+    Stream,
 };
 use rcraft_rproto::RunId;
 
@@ -97,6 +98,9 @@ pub struct Engine {
     tables: BTreeMap<String, Table>,
     table_errors: BTreeMap<String, String>,
     fetch_queue: VecDeque<String>,
+    /// Tables R has written whose file is still being read (in a browser,
+    /// R's files are reached only by asking): the name and the file.
+    reading: Vec<(String, PathBuf)>,
     /// Questions the interface asked R, waiting their turn.
     query_queue: VecDeque<(QueryId, String)>,
     query_results: BTreeMap<QueryId, QueryResult>,
@@ -167,6 +171,7 @@ impl Engine {
             tables: BTreeMap::new(),
             table_errors: BTreeMap::new(),
             fetch_queue: VecDeque::new(),
+            reading: Vec::new(),
             query_queue: VecDeque::new(),
             query_results: BTreeMap::new(),
             next_query: 1,
@@ -306,6 +311,7 @@ impl Engine {
             self.tables.len(),
             self.table_errors.len(),
         );
+        self.collect_reads();
         self.start_internal();
         if before
             != (
@@ -550,7 +556,7 @@ impl Engine {
             }
             InternalKind::Fetch { name, path } => {
                 if !self.watched.contains(&name) {
-                    let _ = std::fs::remove_file(&path);
+                    self.session.delete_file(&path);
                 } else if done.failed {
                     let why = done.out.trim();
                     let why = if why.is_empty() {
@@ -560,20 +566,10 @@ impl Engine {
                     };
                     self.tables.remove(&name);
                     self.table_errors.insert(name, why);
-                    let _ = std::fs::remove_file(&path);
+                    self.session.delete_file(&path);
                 } else {
-                    let read = rcraft_rdata::read_file(&path);
-                    let _ = std::fs::remove_file(&path);
-                    match read {
-                        Ok(table) => {
-                            self.table_errors.remove(&name);
-                            self.tables.insert(name, table);
-                        }
-                        Err(e) => {
-                            self.tables.remove(&name);
-                            self.table_errors.insert(name, e.to_string());
-                        }
-                    }
+                    self.reading.push((name, path));
+                    self.collect_reads();
                 }
             }
         }
@@ -602,6 +598,7 @@ impl Engine {
             self.finish(id, Outcome::Interrupted);
         }
         self.drop_internal();
+        self.reading.clear();
         self.workspace.clear();
         self.tables.clear();
         self.table_errors.clear();
@@ -741,6 +738,37 @@ impl Engine {
         true
     }
 
+    /// Reads the table files R has written, as far as they can be read now,
+    /// and takes in the tables.
+    fn collect_reads(&mut self) {
+        let mut left = Vec::new();
+        for (name, path) in std::mem::take(&mut self.reading) {
+            let read = match self.session.take_file(&path, rcraft_rdata::MAX_FILE_BYTES) {
+                FileTake::Later => {
+                    left.push((name, path));
+                    continue;
+                }
+                FileTake::Bytes(bytes) => rcraft_rdata::decode(&bytes),
+                FileTake::TooLarge => Err(BridgeError::TooLarge("the table file")),
+                FileTake::Failed(why) => Err(BridgeError::Io(why)),
+            };
+            if !self.watched.contains(&name) {
+                continue;
+            }
+            match read {
+                Ok(table) => {
+                    self.table_errors.remove(&name);
+                    self.tables.insert(name, table);
+                }
+                Err(e) => {
+                    self.tables.remove(&name);
+                    self.table_errors.insert(name, e.to_string());
+                }
+            }
+        }
+        self.reading = left;
+    }
+
     /// Forgets a hidden query that can no longer finish (R was stopped).
     fn drop_internal(&mut self) {
         if let Some(InternalRun {
@@ -748,7 +776,7 @@ impl Engine {
             ..
         }) = self.internal.take()
         {
-            let _ = std::fs::remove_file(path);
+            self.session.delete_file(&path);
         }
     }
 
@@ -819,6 +847,8 @@ mod tests {
         ran: Vec<String>,
         busy: bool,
         events: VecDeque<Event>,
+        /// What each read of a table file gives, in turn.
+        reads: VecDeque<FileTake>,
     }
 
     struct BrowserR(Arc<Mutex<Fake>>);
@@ -859,6 +889,13 @@ mod tests {
         fn restart(&mut self) -> Result<(), SessionError> {
             Ok(())
         }
+        fn take_file(&mut self, _path: &Path, _max: u64) -> FileTake {
+            lock(&self.0)
+                .reads
+                .pop_front()
+                .unwrap_or(FileTake::Failed("no file".into()))
+        }
+        fn delete_file(&mut self, _path: &Path) {}
     }
 
     fn end_run(fake: &Mutex<Fake>, run: RunId) {
@@ -920,5 +957,31 @@ mod tests {
         engine.poll(Duration::ZERO);
         // it never reached R
         assert!(!lock(&fake).ran.iter().any(|c| c == "1 + 1"));
+    }
+
+    #[test]
+    fn a_table_file_still_being_read_is_asked_for_again_on_a_later_poll() {
+        let fake = Arc::new(Mutex::new(Fake::default()));
+        let mut engine = Engine::with_session(Box::new(BrowserR(Arc::clone(&fake))));
+        engine.poll(Duration::ZERO); // the listing
+        end_run(&fake, 1);
+        engine.poll(Duration::ZERO);
+        engine.watch("df");
+        engine.poll(Duration::ZERO); // R writes the table file
+        assert_eq!(lock(&fake).ran.len(), 2);
+        {
+            let mut f = lock(&fake);
+            f.reads.push_back(FileTake::Later);
+            f.reads.push_back(FileTake::Later);
+            f.reads.push_back(FileTake::Failed("gone".into()));
+        }
+        end_run(&fake, 2);
+        engine.poll(Duration::ZERO); // R is done; the file is not read yet
+        assert_eq!(engine.table_error("df"), None);
+        engine.poll(Duration::ZERO); // now it is
+        assert_eq!(
+            engine.table_error("df"),
+            Some("could not read the table file: gone")
+        );
     }
 }

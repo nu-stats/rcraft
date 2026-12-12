@@ -2320,7 +2320,26 @@ impl App {
 
         // a file dropped on the window opens the dialog on it (a do-file, the do-file window)
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
-        if let Some(path) = dropped {
+        // a browser gives a dropped file's bytes, not a path: they go to R
+        // first and come back through take_received
+        if dropped.is_none() {
+            ctx.input(|i| {
+                if let Some(f) = i.raw.dropped_files.first() {
+                    if let Some(bytes) = &f.bytes {
+                        crate::platform::receive_dropped(&f.name, bytes);
+                    }
+                }
+            });
+        }
+        let received = match crate::platform::take_received() {
+            Some(Ok(path)) => Some(path),
+            Some(Err(why)) => {
+                self.import.open_failed(why);
+                None
+            }
+            None => None,
+        };
+        if let Some(path) = dropped.or(received) {
             let ext = path
                 .extension()
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())

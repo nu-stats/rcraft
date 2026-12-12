@@ -550,10 +550,25 @@ pub fn open_path(path: &Path, max: u64) -> Result<Option<Vec<Inner>>, UnpackErro
     file.take(max.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(io)?;
+    open_bytes(&bytes, &name, max)
+}
+
+/// [`open_path`] for a file given as bytes, with its file `name` (a file
+/// picked in a browser, P8.5.3).
+pub fn open_bytes(bytes: &[u8], name: &str, max: u64) -> Result<Option<Vec<Inner>>, UnpackError> {
+    if keep_packed(name) {
+        return Ok(None);
+    }
+    match kind_of(bytes.get(..512).unwrap_or(bytes)) {
+        Kind::Plain => return Ok(None),
+        Kind::SevenZip => return Err(UnpackError::Unsupported("7-Zip")),
+        Kind::Rar => return Err(UnpackError::Unsupported("RAR")),
+        _ => {}
+    }
     if bytes.len() as u64 > max {
         return Err(UnpackError::TooLarge(max));
     }
-    let files = unpack(&bytes, &name, max)?;
+    let files = unpack(bytes, name, max)?;
     // a zip that is an Office file comes back as itself
     if files.len() == 1
         && files
@@ -585,7 +600,7 @@ pub fn offered<'a>(files: &'a [Inner], extensions: &[&str]) -> Vec<&'a Inner> {
 
 /// A safe file name for an inner file: its last path part, without the
 /// characters file systems refuse.
-fn safe_file_name(inner: &str) -> String {
+pub fn safe_file_name(inner: &str) -> String {
     let base = inner.rsplit(['/', '\\']).next().unwrap_or(inner);
     let clean: String = base
         .chars()

@@ -178,6 +178,13 @@ rest of Phase 3) and add about **3 to 4 sessions** for formats.
 
 ## 8. Decisions for the owner
 
+**The owner's answer (2026-12-12): "yes to all four recommendations, build step 1".** So
+decision 1 is yes (webR's file system calls are allowed), 4 stays as recommended (no Rust
+readers now), and 5 is "warn". The owner also said "ok" to the other two: **Parquet** through
+`nanoparquet` in both editions (installing it into desktop R still needs the owner's OK at that
+step), and **Feather** desktop only for now, with a message in the browser; the Rust
+converter is on hold. Step 1 is built (`plan/status.d/P8.5.3a.md`).
+
 1. **File system access** (step 1): are webR's `FS.writeFile`, `FS.readFile` and `FS.mount`
    allowed under Gate 1's stop rule? Recommended yes.
 2. **Parquet** (step 5): `nanoparquet` for the browser only, for both builds, or desktop only.

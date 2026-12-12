@@ -7,15 +7,19 @@
 //! ready; R's `Ready` frame then reaches the session with its output.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use rcraft_rhost::{Link, Raw, Session, SessionConfig, SessionError, Stream};
+use rcraft_rhost::{FileTake, Link, Raw, Session, SessionConfig, SessionError, Stream};
 use rcraft_rproto::{console_run_lines, console_start_lines, new_token, Frame, RunId};
 
-use crate::webr::{cross_origin_isolated, Handle};
+use crate::webr::{cross_origin_isolated, delete_file, take_file, Handle};
 use crate::{forward, keep_tail, Message};
+
+/// Files R wrote that are being read: what each read gave, once it has.
+type Reads = BTreeMap<PathBuf, Option<Result<Vec<u8>, String>>>;
 
 /// Where a link's webR is.
 #[derive(Default)]
@@ -35,6 +39,9 @@ pub(crate) struct WebLink {
     /// R writes plot pages and table files in webR's own file system; the
     /// browser edition shows them as text for now (P8.5 phases 3 and 4).
     plot_dir: PathBuf,
+    /// Files R wrote that are being read, and what each read gave once it
+    /// has (webR's files are reached only by asking, P8.5.3).
+    reads: Rc<Cell<Reads>>,
 }
 
 /// Starts webR and `bootstrap.R`, and waits until R reports ready.
@@ -133,6 +140,7 @@ impl WebLink {
         WebLink {
             state: Rc::new(Cell::new(state)),
             plot_dir: PathBuf::new(),
+            reads: Rc::default(),
         }
     }
 
@@ -206,6 +214,43 @@ impl Link for WebLink {
 
     fn plot_dir(&self) -> &Path {
         &self.plot_dir
+    }
+
+    /// Starts reading the file in webR's file system; the bytes are there
+    /// on a later poll.
+    fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
+        let mut reads = self.reads.take();
+        let take = match reads.remove(path) {
+            Some(Some(Ok(bytes))) if bytes.len() as u64 > max => FileTake::TooLarge,
+            Some(Some(Ok(bytes))) => FileTake::Bytes(bytes),
+            Some(Some(Err(why))) => FileTake::Failed(why),
+            Some(None) => {
+                reads.insert(path.to_path_buf(), None);
+                FileTake::Later
+            }
+            None => {
+                reads.insert(path.to_path_buf(), None);
+                let shared = Rc::clone(&self.reads);
+                let key = path.to_path_buf();
+                let name = path.to_string_lossy().replace('\\', "/");
+                wasm_bindgen_futures::spawn_local(async move {
+                    let got = take_file(&name).await;
+                    let mut reads = shared.take();
+                    // a read the session has given up on is not kept
+                    if let Some(slot) = reads.get_mut(&key) {
+                        *slot = Some(got);
+                    }
+                    shared.set(reads);
+                });
+                FileTake::Later
+            }
+        };
+        self.reads.set(reads);
+        take
+    }
+
+    fn delete_file(&mut self, path: &Path) {
+        delete_file(&path.to_string_lossy().replace('\\', "/"));
     }
 
     fn fresh(

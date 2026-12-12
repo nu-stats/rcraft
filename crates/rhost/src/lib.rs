@@ -14,8 +14,8 @@ pub mod recent;
 pub mod session;
 
 pub use session::{
-    items_of_line, Event, InterruptOutcome, Limit, Link, RError, Raw, RunOutput, RunStatus,
-    Session, SessionConfig, SessionError, Stream,
+    items_of_line, Event, FileTake, InterruptOutcome, Limit, Link, RError, Raw, RunOutput,
+    RunStatus, Session, SessionConfig, SessionError, Stream,
 };
 
 pub use find::{find_installs, Env, Platform, RInstall, RVersion, MIN_VERSION};

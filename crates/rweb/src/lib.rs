@@ -27,6 +27,24 @@ pub async fn start(config: SessionConfig) -> Result<Session, SessionError> {
     link::start(config).await
 }
 
+/// P8.5.3: where the files the user gives R (picked or dropped on the
+/// window) are put, in webR's own file system.
+pub const UPLOAD_FOLDER: &str = "/home/web_user/uploads";
+
+/// P8.5.3: puts a file the user gave at `path` in webR's file system, where
+/// R can read it. A restarted R gets it again.
+#[cfg(target_arch = "wasm32")]
+pub async fn upload(path: &str, bytes: std::rc::Rc<[u8]>) -> Result<(), String> {
+    webr::upload(path, bytes).await
+}
+
+/// P8.5.3: the bytes of a file the user gave, by its path in webR's file
+/// system (RCraft looks at it as well: the kind, the text, the archive).
+#[cfg(target_arch = "wasm32")]
+pub fn uploaded(path: &str) -> Option<std::rc::Rc<[u8]>> {
+    webr::uploaded(path)
+}
+
 /// On desktop there is no webR: R is a child process ([`Session::start`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn start(_config: SessionConfig) -> Result<Session, SessionError> {

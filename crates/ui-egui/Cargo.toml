@@ -40,6 +40,11 @@ arboard = { version = "3.7", default-features = false, features = ["image-data"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow"] }
 wasm-bindgen-futures = "0.4"
+# P8.5.3: a file picked or dropped in the browser goes to R's own file
+# system (webR's), and the browser's file chooser is opened from Rust.
+rcraft-rweb.workspace = true
+wasm-bindgen = "=0.2.129"
+js-sys = "0.3"
 
 [lints]
 workspace = true
