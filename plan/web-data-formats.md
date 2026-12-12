@@ -183,7 +183,8 @@ decision 1 is yes (webR's file system calls are allowed), 4 stays as recommended
 readers now), and 5 is "warn". The owner also said "ok" to the other two: **Parquet** through
 `nanoparquet` in both editions (installing it into desktop R still needs the owner's OK at that
 step), and **Feather** desktop only for now, with a message in the browser; the Rust
-converter is on hold. Step 1 is built (`plan/status.d/P8.5.3a.md`).
+converter is on hold. Step 1 is built (`plan/status.d/P8.5.3a.md`), and so is step 2
+(`plan/status.d/P8.5.3c.md`, section 11).
 
 1. **File system access** (step 1): are webR's `FS.writeFile`, `FS.readFile` and `FS.mount`
    allowed under Gate 1's stop rule? Recommended yes.
@@ -194,8 +195,9 @@ converter is on hold. Step 1 is built (`plan/status.d/P8.5.3a.md`).
 
 ## 9. Not verified here
 
-- That `haven`, `readxl`, `openxlsx2` and `nanoparquet` load and read files in webR 0.6.1. Only the
-  repository listing was seen (Gate 1). Step 2 tests it.
+- That `openxlsx2` loads in webR 0.6.1 (only `haven`, `readxl` and `nanoparquet` were run, in
+  step 2), and that SPSS portable (`.por`) files and SAS format catalogues read there: no tool on
+  this machine writes them, so step 2 has no fixture for them.
 - Sizes marked *estimate*, and the `sas7bdat` crate's build and licence beyond its docs page.
 - That `rfd` 0.15's browser backend works inside egui's web runner. Step 1 tests it.
 - No file was downloaded or installed, and no other repo was changed. The searches that checked
@@ -228,3 +230,30 @@ Measured in headless Chrome with webR 0.6.1, for step 1 and the large-file warni
   edition's limited memory. It is never a refusal. A 1 GB file was not tried.
 - **Feather (decision 3):** the dialog says in plain words that Feather files open in the desktop
   edition; the Rust converter stays on hold, to be built later.
+
+## 11. One file per format, desktop R and webR compared (2026-12-12)
+
+Step 2. A made-up table of six rows (whole numbers, decimals, a missing value, text with `é` and
+`ë`, an empty text and a comma, a group with value labels, a date, a variable label) is saved
+once per format in `crates/rdata/fixtures/formats/`: csv, tsv, xlsx, xls, dta, sav, zsav, xpt,
+sas7bdat, rds, RData, parquet and feather, 13 files, 41 KB in all. `make.R` writes them with
+desktop R 4.4.3 (`haven`, `writexl`, `arrow`); `make_stata.do` writes the `.xls` and the `.dta`
+with Stata 19, because no R package here writes the old Excel format and a `.dta` that Stata
+wrote is the truer test.
+
+- **The check:** `crates/engine/tests/format_fixtures.rs` reads each file with the code "Use my
+  file" writes (`rcodegen`) and prints a fingerprint (`fingerprint.R`: size, names, each
+  column's class and every value, the variable and value labels). Desktop R's text is kept in
+  `expected.txt` and checked in CI.
+- **In webR 0.6.1 (R 4.6.0):** the same code, for the files written into webR's file system,
+  gave **the same text for all 12 formats it reads**, labels included. Parquet was read with
+  `nanoparquet` 0.5.2 there and `arrow` on desktop, with the same result. The packages
+  installed from webR's repository in under 3 seconds: `haven` 2.5.5, `readxl` 1.5.0.1,
+  `nanoparquet` 0.5.2 (desktop has `haven` 2.5.4 and `readxl` 1.4.5).
+- **webR's repository:** has `haven`, `readxl` and `nanoparquet`; has no `arrow`. So step 5
+  (Parquet) can use `nanoparquet`, as decided; Feather stays desktop only.
+- **Not covered:** SPSS portable (`.por`) files and SAS format catalogues (`.sas7bcat`). No tool
+  on this machine writes them; they stay on hold until a file is at hand.
+- **How to run the browser half again:** run the test with `RCRAFT_WEBR_SCRIPT=<file>` to write
+  the webR script, copy the fixtures and the script into the built site, and run it in webR
+  with `haven`, `readxl` and `nanoparquet` installed. It is a manual check: CI has no browser.

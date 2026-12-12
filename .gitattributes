@@ -3,3 +3,5 @@
 # Compressed test files from Husky Explorer, made by xz 5.8.3, zstd 1.5.7 and bzip2 1.0.8
 crates/rdata/fixtures/unpack/* binary
 *.ttf binary
+# Format fixtures (P8.5.3 step 2): kept byte for byte
+crates/rdata/fixtures/formats/people.* binary
