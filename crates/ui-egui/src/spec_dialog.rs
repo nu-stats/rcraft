@@ -307,20 +307,18 @@ impl SpecDialog {
                 ui.add_space(6.0);
                 ui.label(RichText::new("R that will run").strong().color(pal.dim));
                 let code = open.spec.generate(&open.ctx, &open.values, open.style);
-                crate::look::code_frame(ui).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    match &code {
-                        Ok(code) => {
-                            ui.label(RichText::new(code).monospace());
-                        }
-                        Err(_) => {
+                match &code {
+                    Ok(code) => crate::model_shelf::code_block(ui, pal, "dialog", code),
+                    Err(_) => {
+                        crate::look::code_frame(ui).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.label(
                                 RichText::new("Shown here once every choice is made.")
                                     .color(pal.dim),
                             );
-                        }
+                        });
                     }
-                });
+                }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("Help").clicked() {

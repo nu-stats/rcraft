@@ -1398,7 +1398,7 @@ fn card_body(
 
 /// "Let's ask Rocky": the card's numbers in a scene from the film, in
 /// a box of its own under the card's notes.
-fn rocky_box(ui: &mut egui::Ui, pal: &Palette, text: &str) {
+pub(crate) fn rocky_box(ui: &mut egui::Ui, pal: &Palette, text: &str) {
     egui::Frame::none()
         .fill(pal.field)
         .stroke(egui::Stroke::new(

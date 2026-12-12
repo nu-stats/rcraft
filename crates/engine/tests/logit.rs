@@ -392,7 +392,7 @@ fn a_logistic_models_visualizations_are_rs_numbers_and_their_code_runs() {
         "cars <- datasets::mtcars; \
          cars$gearbox <- factor(cars$am, levels = 0:1, labels = c('automatic', 'manual')); \
          attr(cars$wt, 'label') <- 'Weight (1,000 lb)'; \
-         attr(cars$hp, 'label') <- 'Horsepower'; \
+         attr(cars$hp, 'label') <- 'Horsepower (hp)'; \
          fit <- glm(gearbox ~ wt + hp, family = binomial, data = cars)",
     );
     let f = facts(&mut e, "summary(fit)").unwrap_or_else(|| panic!("no model numbers"));
@@ -427,11 +427,12 @@ fn a_logistic_models_visualizations_are_rs_numbers_and_their_code_runs() {
         "{c:?} {r:?}"
     );
 
-    // the odds ratio per standard deviation, as R works it out
+    // the odds ratio per 1 SD of horsepower is 12, too big to picture, so
+    // the figure and its words use 10 horsepower: as R works it out
     let mut ch = lv::choices(&f);
     let or_sd = numbers(
         &mut e,
-        "local({ s <- coef(summary(fit)); k <- sd(cars$hp); z <- qnorm(0.975); \
+        "local({ s <- coef(summary(fit)); k <- 10; z <- qnorm(0.975); \
          exp(c(s['hp', 1], s['hp', 1] - z * s['hp', 2], s['hp', 1] + z * s['hp', 2]) * k) })",
     );
     let hp = lv::odds_rows(&f, &ch, 2)
@@ -494,7 +495,7 @@ fn a_logistic_models_visualizations_are_rs_numbers_and_their_code_runs() {
     let dir = std::env::temp_dir().join(format!("rcraft-logit-shelf-{}", std::process::id()));
     assert!(std::fs::create_dir_all(&dir).is_ok());
     let mut settings = vec![ch.clone()];
-    for per in [Per::Unit, Per::Step] {
+    for per in [Per::Sd, Per::Unit, Per::Step] {
         settings.push(lv::Choices { per, ..ch.clone() });
     }
     for levels in [Levels::Quartiles, Levels::Typed] {

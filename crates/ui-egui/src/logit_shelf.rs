@@ -14,7 +14,7 @@ use rcraft_engine::visuals::Viz;
 
 use crate::look::{self, Palette};
 use crate::model_results::{note, tick};
-use crate::model_shelf::{apa_table, choice, cut};
+use crate::model_shelf::{apa_table, choice, cut, plain_rest, plain_top};
 
 /// The lines' colors after the accent: orange, then aqua (the order R's code
 /// draws them in, [`rcraft_catalog::logit_shelf`]).
@@ -58,12 +58,11 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
     match viz {
         Viz::OddsRatio => {
             let rows = lv::odds_rows(facts, &c, 2);
-            let (a, b) = lv::odds_span(&rows);
+            let (end, _) = lv::odds_axis(&rows);
+            let span = end.ln().max(1e-9);
             let x = |v: f64| {
-                inner.left()
-                    + 40.0
-                    + ((v.log10() - f64::from(a)) / f64::from(b - a).max(1.0)) as f32
-                        * (inner.width() - 42.0)
+                let v = v.max(1e-300).ln().clamp(-span, span);
+                inner.left() + 40.0 + ((v + span) / (2.0 * span)) as f32 * (inner.width() - 42.0)
             };
             let step = inner.height() / rows.len().clamp(1, 6) as f32;
             for (i, r) in rows.iter().take(6).enumerate() {
@@ -88,12 +87,10 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
             }
             painter.vline(x(1.0), inner.y_range(), faint);
         }
-        Viz::Chance | Viz::AtLevels | Viz::Calibration | Viz::Misses => {
+        Viz::Chance | Viz::AtLevels => {
             let chart = match viz {
                 Viz::Chance => lv::chance_chart(facts, &c.along),
-                Viz::AtLevels => lv::levels_chart(facts, &c),
-                Viz::Misses => lv::misses_chart(facts),
-                _ => lv::calibration_chart(facts),
+                _ => lv::levels_chart(facts, &c),
             };
             if let Some(chart) = chart {
                 small_chart(&painter, pal, &chart, inner);
@@ -172,10 +169,10 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
     }
 }
 
-/// A chance picture in a tile: no numbers, the lines or dots only.
+/// A chance picture in a tile: no numbers, the lines only.
 fn small_chart(painter: &egui::Painter, pal: &Palette, chart: &ChanceChart, inner: egui::Rect) {
     let (x0, x1) = x_span(chart);
-    let (y0, y1) = chart.y_span.unwrap_or((0.0, 1.0));
+    let (y0, y1) = (0.0, 1.0);
     let at = |x: f64, y: f64| {
         egui::pos2(
             inner.left() + ((x - x0) / (x1 - x0).max(1e-9)) as f32 * inner.width(),
@@ -183,34 +180,6 @@ fn small_chart(painter: &egui::Painter, pal: &Palette, chart: &ChanceChart, inne
                 - ((y - y0) / (y1 - y0).max(1e-9)).clamp(0.0, 1.0) as f32 * inner.height(),
         )
     };
-    if chart.y_span.is_some() {
-        painter.extend(egui::Shape::dashed_line(
-            &[at(x0, 0.0), at(x1, 0.0)],
-            egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 60)),
-            4.0,
-            3.0,
-        ));
-        bound_lines(
-            painter,
-            &chart.bounds,
-            &at,
-            egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 40)),
-        );
-    }
-    for b in &chart.bars {
-        painter.line_segment(
-            [at(b[0], b[1]), at(b[0], b[2])],
-            egui::Stroke::new(1.0_f32, look::mix(pal.accent, pal.canvas, 50)),
-        );
-    }
-    if chart.diagonal {
-        painter.extend(egui::Shape::dashed_line(
-            &[at(x0, 0.0), at(x1, 1.0)],
-            egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 60)),
-            4.0,
-            3.0,
-        ));
-    }
     for (i, line) in chart.lines.iter().enumerate().take(3) {
         let color = line_color(pal, i);
         styled_line(
@@ -219,9 +188,6 @@ fn small_chart(painter: &egui::Painter, pal: &Palette, chart: &ChanceChart, inne
             color,
             i,
         );
-    }
-    for d in &chart.dots {
-        painter.circle_filled(at(d[0], d[1]), 3.0, pal.accent);
     }
 }
 
@@ -254,33 +220,26 @@ pub(crate) fn body(
     viz: Viz,
     places: usize,
 ) -> Option<(String, &'static str)> {
-    // the result first, then "How to read it" under its own heading
-    let reading = |ui: &mut egui::Ui, text: String, table: Option<lv::LevelsTable>| {
-        let (result, how) = match text.split_once(lv::HOW) {
-            Some((a, b)) => (a.to_string(), Some(b.to_string())),
-            None => (text, None),
+    // the answer and its numbers, a table if any, then how to read it, the
+    // raw numbers and the Rocky box
+    let reading =
+        |ui: &mut egui::Ui, p: rcraft_engine::visuals::Plain, table: Option<lv::LevelsTable>| {
+            plain_top(ui, pal, &p);
+            if let Some(t) = table {
+                ui.add_space(6.0);
+                levels_grid(ui, pal, &t);
+            }
+            plain_rest(ui, pal, &p);
         };
-        ui.add(egui::Label::new(RichText::new(result).color(pal.text).strong()).wrap());
-        if let Some(t) = table {
-            ui.add_space(6.0);
-            levels_grid(ui, pal, &t);
-        }
-        if let Some(how) = how {
-            ui.add_space(6.0);
-            ui.label(RichText::new("How to read it").color(pal.dim).strong());
-            let mut chars = how.chars();
-            let how: String = chars
-                .next()
-                .map(|a| a.to_uppercase().chain(chars).collect())
-                .unwrap_or_default();
-            ui.add(egui::Label::new(RichText::new(how).color(pal.text)).wrap());
-        }
-    };
     match viz {
         Viz::OddsRatio => {
             per_controls(ui, pal, facts, c, places);
             draw_odds(ui, pal, &lv::odds_rows(facts, c, places));
-            reading(ui, lv::odds_reading(facts, c, places), None);
+            let p = lv::odds_reading(facts, c, places);
+            plain_top(ui, pal, &p);
+            ui.add_space(6.0);
+            odds_math_grid(ui, pal, &lv::odds_math(facts, c, places));
+            plain_rest(ui, pal, &p);
             None
         }
         Viz::Chance => {
@@ -299,20 +258,6 @@ pub(crate) fn body(
                 draw_chance(ui, pal, &chart);
             }
             reading(ui, lv::levels_reading(facts, c), lv::levels_table(facts, c));
-            None
-        }
-        Viz::Calibration => {
-            if let Some(chart) = lv::calibration_chart(facts) {
-                draw_chance(ui, pal, &chart);
-            }
-            reading(ui, lv::calibration_reading(facts), None);
-            None
-        }
-        Viz::Misses => {
-            if let Some(chart) = lv::misses_chart(facts) {
-                draw_chance(ui, pal, &chart);
-            }
-            reading(ui, lv::misses_reading(facts), None);
             None
         }
         Viz::OddsTable => {
@@ -368,10 +313,19 @@ fn levels_grid(ui: &mut egui::Ui, pal: &Palette, t: &lv::LevelsTable) {
         });
 }
 
-/// Per 1 SD, per 1 unit, or per a step typed for each predictor.
+/// Per a round step, 1 SD, 1 unit, or a step typed for each predictor.
 fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choices, places: usize) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Per").color(pal.dim));
+        if choice(
+            ui,
+            pal,
+            "Round step",
+            c.per == Per::Round,
+            "A round step for each predictor, such as 100 lb or 10 horsepower, small enough that the change is easy to picture",
+        ) {
+            c.per = Per::Round;
+        }
         if lv::sd_ok(facts)
             && choice(
                 ui,
@@ -401,12 +355,8 @@ fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choic
         ) {
             c.per = Per::Step;
         }
-        ui.label(
-            RichText::new("Order: furthest from 1 first")
-                .small()
-                .color(pal.dim),
-        );
     });
+    ui.label(RichText::new("Biggest change first").small().color(pal.dim));
     if c.per == Per::Step {
         ui.horizontal_wrapped(|ui| {
             for (t, step) in facts.slopes().zip(c.steps.iter_mut()) {
@@ -500,62 +450,41 @@ fn level_controls(ui: &mut egui::Ui, pal: &Palette, c: &mut Choices) {
     });
 }
 
-/// The odds-ratio plot: each predictor's dot and interval on a log scale
-/// with plain numbers, the line at 1 marked "no change", "lower odds" and
-/// "higher odds" either side, the numbers at the right.
+/// The odds-ratio plot: each predictor's name with its step under it, its
+/// dot and interval on a log scale balanced about 1 with ticks in words
+/// ("¼ the odds", "half", "same", "double", "4 times"), the line at 1
+/// marked "no change", "lower odds" and "higher odds" either side, and at
+/// the right the change in words with its likely range under it.
 fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
     if rows.is_empty() {
         return;
     }
-    let row_h = 38.0;
-    let width = ui.available_width().min(700.0);
+    let row_h = 42.0;
+    let width = ui.available_width().min(720.0);
     let (outer, _) = ui.allocate_exact_size(
         egui::vec2(width, rows.len() as f32 * row_h + 86.0),
         egui::Sense::hover(),
     );
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, egui::Rounding::same(8.0), pal.field);
-    let (a, b) = lv::odds_span(rows);
+    let (end, ticks) = lv::odds_axis(rows);
     let plot = egui::Rect::from_min_max(
-        egui::pos2(outer.left() + 170.0, outer.top() + 40.0),
-        egui::pos2(outer.right() - 200.0, outer.bottom() - 44.0),
+        egui::pos2(outer.left() + 150.0, outer.top() + 40.0),
+        egui::pos2(outer.right() - 210.0, outer.bottom() - 44.0),
     );
+    let span = end.ln().max(1e-9);
     let x = |v: f64| {
-        let v = v.max(1e-300);
-        plot.left() + ((v.log10() - f64::from(a)) / f64::from(b - a).max(1.0)) as f32 * plot.width()
+        let v = v.max(1e-300).ln().clamp(-span, span);
+        plot.left() + ((v + span) / (2.0 * span)) as f32 * plot.width()
     };
     let small = egui::FontId::proportional(11.0);
-    // the ticks: every power of ten, thinned to about six, or 1, 2 and 5
-    // times them when the span is short
-    let decades = b - a;
-    let mut ticks: Vec<f64> = Vec::new();
-    if decades <= 2 {
-        for e in a..=b {
-            for m in [1.0, 2.0, 5.0] {
-                let v = m * 10f64.powi(e);
-                if v.log10() <= f64::from(b) + 1e-9 {
-                    ticks.push(v);
-                }
-            }
-        }
-    } else {
-        let every = (decades + 5) / 6;
-        let mut e = a;
-        while e <= b {
-            ticks.push(10f64.powi(e));
-            e += every.max(1);
-        }
-        if !ticks.iter().any(|t| (*t - 1.0).abs() < 1e-12) {
-            ticks.push(1.0);
-        }
-    }
     let grid = look::mix(pal.dim, pal.field, 25);
-    for t in &ticks {
+    for (t, words) in &ticks {
         painter.vline(x(*t), plot.y_range(), egui::Stroke::new(1.0_f32, grid));
         painter.text(
             egui::pos2(x(*t), plot.bottom() + 6.0),
             egui::Align2::CENTER_TOP,
-            lv::or_tick(*t),
+            words,
             small.clone(),
             pal.dim,
         );
@@ -595,7 +524,7 @@ fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
     painter.text(
         egui::pos2(plot.center().x, outer.bottom() - 6.0),
         egui::Align2::CENTER_BOTTOM,
-        "Multiplies the odds by (log scale)",
+        "How the odds change, per step",
         small.clone(),
         pal.dim,
     );
@@ -608,16 +537,16 @@ fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
             (pal.accent, pal.text)
         };
         painter.text(
-            egui::pos2(outer.left() + 12.0, y - 7.0),
+            egui::pos2(outer.left() + 12.0, y - 8.0),
             egui::Align2::LEFT_CENTER,
-            cut(&r.label, 24),
+            cut(&lv::row_name(r), 20),
             egui::FontId::proportional(13.0),
             text,
         );
         painter.text(
             egui::pos2(outer.left() + 12.0, y + 8.0),
             egui::Align2::LEFT_CENTER,
-            cut(&r.per, 28),
+            cut(&r.per, 24),
             egui::FontId::proportional(10.5),
             pal.dim,
         );
@@ -626,50 +555,67 @@ fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
             egui::Stroke::new(2.0_f32, look::mix(ink, pal.field, 55)),
         );
         painter.circle_filled(egui::pos2(x(r.or), y), 5.0, ink);
+        // the change in words, its likely range small and gray under it
+        let right = plot.right() + 18.0;
         painter.text(
-            egui::pos2(outer.right() - 12.0, y),
-            egui::Align2::RIGHT_CENTER,
-            format!(
-                "× {} [{}, {}]",
-                lv::or_short(r.or),
-                lv::or_short(r.low),
-                lv::or_short(r.high)
-            ),
-            egui::FontId::monospace(11.5),
+            egui::pos2(right, y - 8.0),
+            egui::Align2::LEFT_CENTER,
+            lv::odds_change(r.or),
+            egui::FontId::proportional(13.0),
             text,
+        );
+        painter.text(
+            egui::pos2(right, y + 8.0),
+            egui::Align2::LEFT_CENTER,
+            lv::odds_range(r.or, r.low, r.high),
+            egui::FontId::proportional(10.5),
+            pal.dim,
         );
     }
 }
 
-/// The 95% bounds of the binned residuals: a line above 0 and its mirror
-/// below.
-fn bound_lines(
-    painter: &egui::Painter,
-    bounds: &[[f64; 2]],
-    at: &dyn Fn(f64, f64) -> egui::Pos2,
-    stroke: egui::Stroke,
-) {
-    for sign in [1.0, -1.0] {
-        let points: Vec<egui::Pos2> = bounds.iter().map(|b| at(b[0], sign * b[1])).collect();
-        painter.add(egui::Shape::line(points, stroke));
+/// Where the odds ratios come from: each predictor's coefficient, times its
+/// step, e raised to that, the odds ratio and the change in words.
+fn odds_math_grid(ui: &mut egui::Ui, pal: &Palette, rows: &[[String; 6]]) {
+    if rows.is_empty() {
+        return;
     }
-}
-
-/// A miss on the y axis, in percentage points: "+20", "0", "−20".
-fn miss_tick(y: f64) -> String {
-    let v = (y * 100.0).round();
-    if v.abs() < 0.5 {
-        "0".into()
-    } else if v > 0.0 {
-        format!("+{v:.0}")
-    } else {
-        format!("−{:.0}", -v)
-    }
+    egui::Frame::none()
+        .fill(pal.field)
+        .rounding(egui::Rounding::same(8.0))
+        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new("Where the numbers come from")
+                    .strong()
+                    .color(pal.text),
+            );
+            ui.add_space(2.0);
+            egui::Grid::new("logit-odds-math")
+                .num_columns(6)
+                .spacing([20.0, 4.0])
+                .show(ui, |ui| {
+                    for head in ["", "Coefficient", "× step", "e^", "Odds ratio", "In words"] {
+                        ui.label(RichText::new(head).italics().color(pal.dim));
+                    }
+                    ui.end_row();
+                    for row in rows {
+                        for (i, cell) in row.iter().enumerate() {
+                            let rich = RichText::new(cell).color(pal.text);
+                            ui.label(if (1..5).contains(&i) {
+                                rich.monospace()
+                            } else {
+                                rich
+                            });
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
 }
 
 /// A chance picture: 0% to 100% up the side, the lines with their bands
-/// and a key, or the calibration groups with the dashed line where the
-/// predicted chance and the share that was yes agree.
+/// and a key.
 fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
     let width = ui.available_width().min(620.0);
     let (outer, _) = ui.allocate_exact_size(egui::vec2(width, 280.0), egui::Sense::hover());
@@ -681,7 +627,7 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
         egui::pos2(outer.right() - 16.0 - key_w, outer.bottom() - 40.0),
     );
     let (x0, x1) = x_span(chart);
-    let (y0, y1) = chart.y_span.unwrap_or((0.0, 1.0));
+    let (y0, y1) = (0.0, 1.0);
     let at = |x: f64, y: f64| {
         egui::pos2(
             plot.left() + ((x - x0) / (x1 - x0).max(1e-9)) as f32 * plot.width(),
@@ -696,11 +642,7 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
         painter.text(
             egui::pos2(plot.left() - 6.0, at(x0, y).y),
             egui::Align2::RIGHT_CENTER,
-            if chart.y_span.is_some() {
-                miss_tick(y)
-            } else {
-                format!("{:.0}%", y * 100.0)
-            },
+            format!("{:.0}%", y * 100.0),
             small.clone(),
             pal.dim,
         );
@@ -710,11 +652,7 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
         ((x0 + x1) / 2.0, egui::Align2::CENTER_TOP),
         (x1, egui::Align2::RIGHT_TOP),
     ] {
-        let text = if chart.diagonal || chart.y_span.is_some() {
-            format!("{:.0}%", x * 100.0)
-        } else {
-            tick(x, x1 - x0)
-        };
+        let text = tick(x, x1 - x0);
         painter.text(
             egui::pos2(at(x, 0.0).x, plot.bottom() + 4.0),
             align,
@@ -738,34 +676,6 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
         pal.dim,
     );
     let clip = painter.with_clip_rect(plot.expand(2.0));
-    if chart.y_span.is_some() {
-        clip.extend(egui::Shape::dashed_line(
-            &[at(x0, 0.0), at(x1, 0.0)],
-            egui::Stroke::new(1.0_f32, look::mix(pal.text, pal.field, 55)),
-            5.0,
-            4.0,
-        ));
-        bound_lines(
-            &clip,
-            &chart.bounds,
-            &at,
-            egui::Stroke::new(1.5_f32, look::mix(pal.dim, pal.field, 45)),
-        );
-    }
-    for b in &chart.bars {
-        clip.line_segment(
-            [at(b[0], b[1]), at(b[0], b[2])],
-            egui::Stroke::new(1.5_f32, look::mix(pal.accent, pal.field, 55)),
-        );
-    }
-    if chart.diagonal {
-        clip.extend(egui::Shape::dashed_line(
-            &[at(0.0, 0.0), at(1.0, 1.0)],
-            egui::Stroke::new(1.0_f32, look::mix(pal.text, pal.field, 55)),
-            5.0,
-            4.0,
-        ));
-    }
     for (i, line) in chart.lines.iter().enumerate().take(5) {
         let color = line_color(pal, i);
         // one mesh, no edges between its pieces
@@ -790,11 +700,6 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
             line_color(pal, i),
             i,
         );
-    }
-    let biggest = chart.dots.iter().map(|d| d[2]).fold(1.0_f64, f64::max);
-    for d in &chart.dots {
-        let r = 3.5 + 4.0 * (d[2] / biggest).sqrt() as f32;
-        clip.circle_filled(at(d[0], d[1]), r, pal.accent);
     }
     // the key, with each line's color and stroke
     if chart.lines.len() > 1 {
@@ -951,6 +856,9 @@ fn chance_if(
     }
     for n in lv::chance_notes(facts, &c.values) {
         note(ui, pal, &n);
+    }
+    if let Some(p) = lv::chance_if_reading(facts, &c.values) {
+        crate::model_shelf::plain(ui, pal, &p);
     }
     copy
 }

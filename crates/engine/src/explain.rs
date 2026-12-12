@@ -594,7 +594,7 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
 
 /// How a term's standardized slope ranks among the others'.
 /// "Heavier cars" style answers need the outcome's words: "lower mpg".
-fn higher_lower(f: &LmFacts, down: bool) -> String {
+pub(crate) fn higher_lower(f: &LmFacts, down: bool) -> String {
     let y = response_words(f);
     if counted(f) {
         format!("{} {y}", if down { "fewer" } else { "more" })
@@ -1164,7 +1164,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         ),
         Measure::AdjR2 => (
             "R² with a charge for each predictor.".to_string(),
-            crate::rocky::charge(),
+            crate::rocky::charge(&pct(value.max(0.0))),
         ),
         Measure::Sigma => (
             format!("The model typically misses by about {shown} {ys}."),

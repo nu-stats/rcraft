@@ -14,7 +14,7 @@ use rcraft_engine::logit_visuals;
 use rcraft_engine::visuals::{self, Viz};
 
 use crate::look::{self, Palette};
-use crate::model_results::{card_link, draw_picture, note, request, tick};
+use crate::model_results::{card_link, draw_picture, note, request, rocky_box, tick};
 use crate::result_table::decimals;
 
 /// The open card and what its controls hold.
@@ -464,16 +464,28 @@ pub(crate) fn choice(ui: &mut egui::Ui, pal: &Palette, text: &str, on: bool, hov
     .clicked()
 }
 
-/// The R in a shaded block.
-pub(crate) fn code_block(ui: &mut egui::Ui, pal: &Palette, code: &str) {
+/// The most lines of R a code block shows before it scrolls.
+pub(crate) const CODE_LINES: f32 = 6.0;
+
+/// The R in a shaded block, the one R box every model type shows (the
+/// model dialog, the Visualizations shelf, Compare models): at most about
+/// `CODE_LINES` lines high, scrolling down and across past that. `salt`
+/// keeps each box's scroll place its own.
+pub(crate) fn code_block(ui: &mut egui::Ui, pal: &Palette, salt: &str, code: &str) {
+    let font = egui::FontId::monospace(12.0);
+    let line = ui.fonts(|f| f.row_height(&font));
     egui::Frame::none()
         .fill(pal.field)
         .rounding(egui::Rounding::same(8.0))
         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            egui::ScrollArea::horizontal()
-                .id_salt("shelf-code")
+            // a solid bar that shows whenever there is more to see
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+            egui::ScrollArea::both()
+                .id_salt(("r-code", salt))
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .max_height(line * CODE_LINES)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.add(
@@ -484,6 +496,53 @@ pub(crate) fn code_block(ui: &mut egui::Ui, pal: &Palette, code: &str) {
                     );
                 });
         });
+}
+
+/// A reading's top (P8.7p batch 3): the answer in one bold line, then the
+/// plain sentences with the numbers.
+pub(crate) fn plain_top(ui: &mut egui::Ui, pal: &Palette, p: &visuals::Plain) {
+    if !p.lead.is_empty() {
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(&p.lead)
+                    .font(look::bold(ui.ctx(), 16.0))
+                    .color(pal.text),
+            )
+            .wrap(),
+        );
+    }
+    if !p.text.is_empty() {
+        ui.add(egui::Label::new(RichText::new(&p.text).color(pal.text)).wrap());
+    }
+}
+
+/// A reading's rest: how to read the figure, the raw numbers on one gray
+/// line and the "Let's ask Rocky" box.
+pub(crate) fn plain_rest(ui: &mut egui::Ui, pal: &Palette, p: &visuals::Plain) {
+    if !p.how.is_empty() {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("How to read it")
+                .small()
+                .strong()
+                .color(pal.dim),
+        );
+        ui.add(egui::Label::new(RichText::new(&p.how).color(pal.text)).wrap());
+    }
+    if !p.raw.is_empty() {
+        ui.add(egui::Label::new(RichText::new(&p.raw).small().color(pal.dim)).wrap());
+    }
+    if !p.rocky.is_empty() {
+        ui.add_space(4.0);
+        rocky_box(ui, pal, &p.rocky);
+    }
+}
+
+/// A whole reading.
+pub(crate) fn plain(ui: &mut egui::Ui, pal: &Palette, p: &visuals::Plain) {
+    plain_top(ui, pal, p);
+    plain_rest(ui, pal, p);
 }
 
 /// The card's content: title, controls, picture, reading, R, buttons.
@@ -545,16 +604,10 @@ fn body(
                 });
             }
             draw_coef(ui, pal, &open.facts, open.standardized, places);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(visuals::coef_reading(
-                        &open.facts,
-                        open.standardized,
-                        places,
-                    ))
-                    .color(pal.text),
-                )
-                .wrap(),
+            plain(
+                ui,
+                pal,
+                &visuals::coef_reading(&open.facts, open.standardized, places),
             );
         }
         Viz::Predicted => {
@@ -576,24 +629,17 @@ fn body(
             if let Some(pic) = visuals::curve_picture(&open.facts, &open.predictor) {
                 draw_picture(ui, pal, &pic);
             }
-            ui.add(
-                egui::Label::new(
-                    RichText::new(visuals::curve_reading(&open.facts, &open.predictor, places))
-                        .color(pal.text),
-                )
-                .wrap(),
+            plain(
+                ui,
+                pal,
+                &visuals::curve_reading(&open.facts, &open.predictor, places),
             );
         }
         Viz::Resid => {
             if let Some(pic) = visuals::residuals_picture(&open.facts) {
                 draw_picture(ui, pal, &pic);
             }
-            ui.add(
-                egui::Label::new(
-                    RichText::new(visuals::residuals_reading(&open.facts)).color(pal.text),
-                )
-                .wrap(),
-            );
+            plain(ui, pal, &visuals::residuals_reading(&open.facts));
         }
         Viz::Table => {
             if let Some(t) = visuals::apa(&open.facts) {
@@ -630,7 +676,7 @@ fn body(
         )
     };
     if let Some(c) = &code {
-        code_block(ui, pal, &c.code);
+        code_block(ui, pal, "shelf", &c.code);
     }
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
@@ -1012,8 +1058,11 @@ fn what_if(
         );
         copy = Some((text, "Copy prediction"));
     }
-    for n in visuals::what_if_notes(&open.facts, &open.values, places) {
+    for n in visuals::what_if_notes(&open.facts, &open.values) {
         note(ui, pal, &n);
+    }
+    if let Some(p) = visuals::what_if_reading(&open.facts, &open.values, places) {
+        plain(ui, pal, &p);
     }
     copy
 }

@@ -54,8 +54,10 @@ pub enum Scale<'a> {
 }
 
 /// The odds-ratio plot: each predictor's odds ratio for one step of it, with
-/// its 95% interval, on a log scale with plain numbers, the line at 1 marked
-/// "no change", "lower odds" to its left and "higher odds" to its right.
+/// its 95% interval, on a log scale balanced about 1 with its ticks in words
+/// ("¼ the odds", "half", "same", "double", "4 times"), the line at 1 marked
+/// "no change", "lower odds" to its left and "higher odds" to its right, and
+/// at the right of each row the change in words with its likely range.
 /// `labels` is each predictor's name and the words beside its row.
 pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<String> {
     let line = fit.line()?;
@@ -90,34 +92,62 @@ pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<Stri
          labels <- {labels}\n  \
          o <- order(abs(b))\n  \
          or <- or[o]\n  ci <- ci[o, , drop = FALSE]\n  \
-         lo <- max(-12, floor(log10(min(ci, 1))))\n  \
-         hi <- min(12, ceiling(log10(max(ci, 1))))\n  \
-         at <- 10^seq(lo, max(hi, lo + 1))\n  \
+         reach <- max(abs(log(c(ci, or))))\n  \
+         ends <- c(2, 4, 10, 10^(2:12))\n  \
+         end <- ends[log(ends) >= reach - log(1.1)][1]\n  \
+         if (is.na(end)) end <- 1e12\n  \
+         if (end <= 10) {{\n    \
+         at <- c(0.1, 0.25, 0.5, 1, 2, 4, 10)\n    \
+         words <- c(\"a tenth\", \"\\u00bc\", \"half\", \"same\", \"double\", \"4 times\", \"10 times\")\n    \
+         keep <- at >= 1 / end - 1e-9 & at <= end + 1e-9\n    \
+         at <- at[keep]\n    words <- words[keep]\n  \
+         }} else {{\n    \
+         e <- seq(-round(log10(end)), round(log10(end)))\n    \
+         at <- 10^e\n    \
+         big <- format(10^abs(e), big.mark = \",\", scientific = FALSE, trim = TRUE)\n    \
+         words <- ifelse(e == 0, \"same\", ifelse(e == -1, \"a tenth\", ifelse(e < 0, paste0(\"1/\", big), paste(big, \"times\"))))\n  \
+         }}\n  \
+         if (words[1] %in% c(\"\\u00bc\", \"half\")) words[1] <- paste(words[1], \"the odds\")\n  \
+         pct <- function(v) {{\n    \
+         v <- abs(v - 1) * 100\n    \
+         if (v < 1) sub(\"\\\\.?0+$\", \"\", sprintf(\"%.1f\", v)) else sprintf(\"%.0f\", v)\n  \
+         }}\n  \
+         tms <- function(v) sub(\"\\\\.?0+$\", \"\", sprintf(\"%.1f\", v))\n  \
+         said <- function(x) if (x >= 2) paste(tms(x), \"times the odds\") else if (x >= 1)\n    \
+         paste0(pct(x), \"% higher odds\") else paste0(pct(x), \"% lower odds\")\n  \
+         likely <- function(x, lo, hi) if (hi < 1) paste0(\"likely \", pct(hi), \"% to \", pct(lo), \"% lower\") else\n    \
+         if (lo > 1 && x >= 2) paste0(\"likely \", tms(lo), \" to \", tms(hi), \" times the odds\") else\n    \
+         if (lo > 1) paste0(\"likely \", pct(lo), \"% to \", pct(hi), \"% higher\") else\n    \
+         paste0(\"likely \", pct(lo), \"% lower to \", pct(hi), \"% higher\")\n  \
          left <- min(30, max(6, 0.55 * max(nchar(unlist(strsplit(labels, \"\\n\", fixed = TRUE)))) + 2))\n  \
-         op <- graphics::par(mar = c(5, left, 6, 2))\n  \
+         op <- graphics::par(mar = c(5, left, 6, 14))\n  \
          on.exit(graphics::par(op), add = TRUE)\n  \
-         graphics::plot(or, seq_along(or), log = \"x\", xlim = range(at), ylim = c(0.5, length(or) + 0.5),\n    \
-         pch = 19, xaxt = \"n\", yaxt = \"n\", xlab = \"Multiplies the odds by\", ylab = \"\")\n  \
-         graphics::axis(1, at = at, labels = format(at, scientific = FALSE, drop0trailing = TRUE, trim = TRUE))\n  \
+         graphics::plot(pmin(pmax(or, 1 / end), end), seq_along(or), log = \"x\", xlim = c(1 / end, end),\n    \
+         ylim = c(0.5, length(or) + 0.5), pch = 19, xaxt = \"n\", yaxt = \"n\",\n    \
+         xlab = \"How the odds change, per step\", ylab = \"\")\n  \
+         graphics::axis(1, at = at, labels = words)\n  \
          graphics::axis(2, at = seq_along(or), labels = labels[names(or)], las = 1, tick = FALSE)\n  \
-         graphics::segments(ci[, 1], seq_along(or), ci[, 2], seq_along(or))\n  \
+         graphics::segments(pmax(ci[, 1], 1 / end), seq_along(or), pmin(ci[, 2], end), seq_along(or))\n  \
          graphics::abline(v = 1, lty = 2)\n  \
          graphics::mtext(\"no change\", side = 3, at = 1, line = 0.3)\n  \
          graphics::mtext(\"lower odds   \", side = 3, at = 1, adj = 1, line = 1.4)\n  \
          graphics::mtext(\"   higher odds\", side = 3, at = 1, adj = 0, line = 1.4)\n  \
+         for (i in seq_along(or)) {{\n    \
+         graphics::mtext(said(or[[i]]), side = 4, at = i + 0.12, line = 0.8, las = 1, adj = 0)\n    \
+         graphics::mtext(likely(or[[i]], ci[i, 1], ci[i, 2]), side = 4, at = i - 0.18, line = 0.8,\n      \
+         las = 1, adj = 0, cex = 0.75, col = \"gray40\")\n  \
+         }}\n  \
          graphics::title(main = \"Odds ratios with 95% intervals\", line = 3.6)\n}})"
+
     ))
 }
 
 /// The line that predicts the chance at `new`: `p`, on the log-odds scale
 /// with its standard error.
 const PREDICT: &str = "p <- stats::predict(fit, new, type = \"link\", se.fit = TRUE)";
-/// A chance axis in percent, as the window draws it: up the side, and
-/// (calibration) across.
+/// A chance axis in percent, as the window draws it: up the side.
 const PERCENT_Y: &str =
     "graphics::axis(2, at = seq(0, 1, 0.25), labels = paste0(seq(0, 100, 25), \"%\"), las = 1)";
-const PERCENT_X: &str =
-    "graphics::axis(1, at = seq(0, 1, 0.25), labels = paste0(seq(0, 100, 25), \"%\"))";
 
 /// The chance of the outcome along `var`, the other predictors held at their
 /// means, with its 95% band.
@@ -208,68 +238,6 @@ pub fn levels_plot(
         r_string(x_label),
         r_string(y_label),
         r_string(key)
-    ))
-}
-
-/// The calibration picture: the rows in groups by their fitted chance (at
-/// most 10 groups of about 5 rows or more, cut at the fitted chances'
-/// quantiles, the rule the summary's numbers use), each group's average
-/// fitted chance against the share of it that was yes, the dashed line where
-/// the two agree. A dot's size grows with its group's rows.
-pub fn calibration_plot(fit: Fit, y_label: &str) -> Option<String> {
-    let line = fit.line()?;
-    Some(format!(
-        "local({{\n{line}  \
-         p <- stats::fitted(fit)\n  \
-         y <- fit$y\n  \
-         k <- max(2L, min(10L, length(p) %/% 5L))\n  \
-         br <- unique(stats::quantile(p, seq(0, 1, length.out = k + 1L), names = FALSE))\n  \
-         g <- cut(p, br, include.lowest = TRUE)\n  \
-         pred <- tapply(p, g, mean)\n  \
-         obs <- tapply(y, g, mean)\n  \
-         size <- tabulate(g, nbins = nlevels(g))\n  \
-         ok <- size > 0\n  \
-         graphics::plot(pred[ok], obs[ok], xlim = c(0, 1), ylim = c(0, 1), pch = 19, xaxt = \"n\", yaxt = \"n\",\n    \
-         cex = 0.8 + 1.5 * sqrt(size[ok] / max(size)), xlab = \"Predicted chance, the group's average\",\n    \
-         ylab = {}, main = \"Calibration: predicted against what happened\")\n  \
-         graphics::abline(0, 1, lty = 2)\n  \
-         z <- stats::qnorm(0.975)\n  \
-         d <- 1 + z^2 / size\n  \
-         mid <- (obs + z^2 / (2 * size)) / d\n  \
-         half <- z * sqrt(obs * (1 - obs) / size + z^2 / (4 * size^2)) / d\n  \
-         graphics::segments(pred[ok], pmax(0, mid - half)[ok], pred[ok], pmin(1, mid + half)[ok])\n  \
-         {PERCENT_X}\n  \
-         {PERCENT_Y}\n}})",
-        r_string(y_label)
-    ))
-}
-
-/// The binned residuals of a logistic model (Gelman and Hill 2007, 5.6): the
-/// rows sorted by fitted chance into k groups of nearly equal size (k = the
-/// square root of the rows, rounded down, 2 to 20, the rule the summary's
-/// numbers use), each group's average miss (y minus the fitted chance)
-/// against its average fitted chance, the gray lines its 95% bounds.
-pub fn misses_plot(fit: Fit) -> Option<String> {
-    let line = fit.line()?;
-    Some(format!(
-        "local({{\n{line}  \
-         p <- stats::fitted(fit)\n  \
-         y <- fit$y\n  \
-         n <- length(p)\n  \
-         k <- max(2L, min(20L, as.integer(floor(sqrt(n)))))\n  \
-         g <- integer(n)\n  \
-         g[order(p)] <- ceiling(seq_len(n) * k / n)\n  \
-         pb <- tapply(p, g, mean)\n  \
-         miss <- tapply(y - p, g, mean)\n  \
-         bound <- stats::qnorm(0.975) * sqrt(pb * (1 - pb) / tabulate(g, nbins = k))\n  \
-         top <- 1.15 * max(abs(miss), bound, 0.01)\n  \
-         graphics::plot(pb, miss, xlim = c(0, 1), ylim = c(-top, top), pch = 19, xaxt = \"n\",\n    \
-         xlab = \"Predicted chance, the group's average\", ylab = \"Average miss\",\n    \
-         main = \"Misses by group: average miss with 95% bounds\")\n  \
-         graphics::abline(h = 0, lty = 2)\n  \
-         graphics::lines(pb, bound, col = \"gray50\")\n  \
-         graphics::lines(pb, -bound, col = \"gray50\")\n  \
-         {PERCENT_X}\n}})"
     ))
 }
 
@@ -385,7 +353,7 @@ mod tests {
         call: "glm(formula = am ~ wt + hp, family = binomial, data = mtcars)",
         data: "mtcars",
     };
-    const LABELS: [(&str, &str); 2] = [("wt", "Weight (1,000 lb)"), ("hp", "Horsepower")];
+    const LABELS: [(&str, &str); 2] = [("wt", "Weight (1,000 lb)"), ("hp", "Horsepower (hp)")];
 
     #[test]
     fn the_odds_ratios_are_drawn_per_step_on_a_log_scale() {
@@ -393,7 +361,15 @@ mod tests {
         assert!(sd.starts_with("local({\n  fit <- fit\n"), "{sd}");
         assert!(sd.contains("apply(stats::model.matrix(fit)"), "{sd}");
         assert!(sd.contains("log = \"x\""));
-        assert!(sd.contains("xlab = \"Multiplies the odds by\""));
+        assert!(sd.contains("xlab = \"How the odds change, per step\""));
+        assert!(
+            sd.contains("\"half\", \"same\", \"double\", \"4 times\""),
+            "{sd}"
+        );
+        assert!(
+            sd.contains("\"% lower odds\"") && sd.contains("\"likely \""),
+            "{sd}"
+        );
         assert!(
             sd.contains("\"no change\"") && sd.contains("lower odds") && sd.contains("higher odds")
         );
@@ -439,15 +415,14 @@ mod tests {
             None
         );
         assert_eq!(levels_plot(FIT, "wt", "hp", &[], &[], ("", "", "")), None);
-        let cal = calibration_plot(FIT, "Share that was 1").unwrap_or_default();
-        assert!(cal.contains("k <- max(2L, min(10L, length(p) %/% 5L))"));
-        assert!(cal.contains("graphics::abline(0, 1, lty = 2)"));
     }
 
     #[test]
     fn the_table_and_the_chance_are_written_out() {
         let t = odds_table(FIT, &LABELS).unwrap_or_default();
-        assert!(t.contains("labels <- c(\"wt\" = \"Weight (1,000 lb)\", \"hp\" = \"Horsepower\")"));
+        assert!(
+            t.contains("labels <- c(\"wt\" = \"Weight (1,000 lb)\", \"hp\" = \"Horsepower (hp)\")")
+        );
         assert!(t.contains("names(out)[5] <- \"95% CI\""));
         assert!(t.contains("McFadden R\\u00b2"));
         let (before, after) = odds_file_parts(FIT, &LABELS, "csv").unwrap_or_default();

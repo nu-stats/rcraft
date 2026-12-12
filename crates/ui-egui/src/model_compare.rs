@@ -445,7 +445,7 @@ fn body(
     let common = open.common && compare::can_refit(kept);
     let code = compare::code(kept, common, true);
     if let Some(c) = &code {
-        code_block(ui, pal, c);
+        code_block(ui, pal, "compare", c);
     }
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
