@@ -90,6 +90,12 @@ pub(crate) fn is_large(path: &Path) -> bool {
     current::is_large(path)
 }
 
+/// The most bytes this edition unpacks from one packed file, all inner files
+/// together.
+pub(crate) fn unpack_limit() -> u64 {
+    current::unpack_limit()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::*;
@@ -134,6 +140,10 @@ mod desktop {
     pub(super) fn is_large(_path: &Path) -> bool {
         false
     }
+
+    pub(super) fn unpack_limit() -> u64 {
+        unpack::MAX_UNPACKED
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -144,7 +154,7 @@ mod web {
     use std::collections::{BTreeMap, VecDeque};
     use std::rc::Rc;
 
-    use eframe::web_sys::{File, HtmlInputElement};
+    use eframe::web_sys::{Blob, File, HtmlInputElement};
     use rcraft_rdata::{sniff, unpack};
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::JsFuture;
@@ -159,6 +169,11 @@ mod web {
     /// a 500 MB text table was read in about two minutes, so the note is a
     /// heads-up, never a refusal.
     const LARGE_FILE_BYTES: u64 = 200 * 1024 * 1024;
+
+    /// The most a packed file unpacks to here: R in webR has at most 4 GB of
+    /// memory, often less, and the unpacked bytes are held twice on the way
+    /// (RCraft's copy and the browser's). Desktop allows 4 GB.
+    const BROWSER_UNPACKED: u64 = 1_000_000_000;
 
     /// The start of a big file, and its size.
     type Head = (Rc<[u8]>, u64);
@@ -435,6 +450,10 @@ mod web {
         head_of(path).is_some_and(|(_, size)| size > LARGE_FILE_BYTES)
     }
 
+    pub(super) fn unpack_limit() -> u64 {
+        BROWSER_UNPACKED
+    }
+
     pub(super) fn open_packed(path: &Path, max: u64) -> Result<Option<Vec<Inner>>, UnpackError> {
         if let Some((head, _)) = head_of(path) {
             let name = path
@@ -456,12 +475,63 @@ mod web {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        unpack::open_bytes(&bytes, &name, max)
+        unpack::open_bytes(&bytes, &name, max).map_err(|e| match e {
+            UnpackError::TooLarge(max) => UnpackError::Io(format!(
+                "it unpacks to more than {} MB, more than the browser edition unpacks. \
+                 Unpack it on your computer first, or use the desktop edition",
+                max / 1_000_000
+            )),
+            other => other,
+        })
     }
 
     pub(super) fn take_out(_archive: &Path, inner: &Inner) -> Result<PathBuf, UnpackError> {
+        if inner.bytes.len() as u64 > MOUNT_ABOVE {
+            return mount_bytes(&inner.name, &inner.bytes).map(PathBuf::from);
+        }
         let path = send(&inner.name, inner.bytes.as_slice().into(), false);
         Ok(PathBuf::from(path))
+    }
+
+    /// Gives R a big unpacked file the way a big picked file goes: the bytes
+    /// become a browser `Blob`, mounted in R's file system in place (webR's
+    /// own copy fails past about 100 MB). RCraft keeps its first bytes.
+    fn mount_bytes(name: &str, bytes: &[u8]) -> Result<String, UnpackError> {
+        let size = bytes.len() as u64;
+        let head: Rc<[u8]> = bytes.get(..sniff::HEAD_BYTES + 1).unwrap_or(bytes).into();
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+        let blob = Blob::new_with_u8_array_sequence(&parts).map_err(|e| {
+            UnpackError::Io(format!("the browser could not hold it: {}", js_text(&e)))
+        })?;
+        let folder = bump(&MOUNTED, 1);
+        let path = format!(
+            "{}/big{folder}/{}",
+            rcraft_rweb::UPLOAD_FOLDER,
+            unpack::safe_file_name(name)
+        );
+        HEADS.with(|h| {
+            let mut heads = h.take();
+            heads.insert(path.clone(), (head, size));
+            h.set(heads);
+        });
+        bump(&MOUNTING, 1);
+        let to = path.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let got = rcraft_rweb::mount(&to, &blob.into(), size).await;
+            bump(&MOUNTING, -1);
+            match got {
+                Ok(()) => wake(),
+                Err(why) => {
+                    HEADS.with(|h| {
+                        let mut heads = h.take();
+                        heads.remove(&to);
+                        h.set(heads);
+                    });
+                    arrived(Err(format!("The file could not be given to R: {why}")));
+                }
+            }
+        });
+        Ok(path)
     }
 
     pub(super) fn sniff(path: &Path) -> Result<Sniffed, SniffError> {

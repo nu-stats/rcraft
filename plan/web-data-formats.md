@@ -154,6 +154,12 @@ rest of Phase 3) and add about **3 to 4 sessions** for formats.
    the archive?" step run on the bytes. Packed files then open exactly as on desktop, with the same
    `# unpacked by RCraft` line. Lower the unpack cap for the browser (4 GB is more than the
    browser has; a first proposal is 1 GB, to be measured with the memory check below).
+   **Built 2026-12-12** (`plan/status.d/P8.5.3d.md`): step 1 already gave the bytes twins and the
+   archive step; step 3 adds the browser's cap, **1,000 MB unpacked** (a packed file past it gets
+   a plain message pointing to the desktop edition), and hands an unpacked file over 64 MB to R
+   as a mounted browser `Blob`, the way big picked files go. Measured in webR 0.6.1: packed csv
+   files that unpack to 300 MB and 900 MB opened, with R's preview and the same
+   `# unpacked by RCraft` line; a full import of the 300 MB one took about 70 seconds.
 4. **Excel, Stata, SPSS, SAS, R files** (1 to 2 sessions). The same `rcodegen` code, a file
    already in webR's file system. The "package missing, install on a yes" card must reach webR's
    installer (shared with Phase 5, Packages and Help); Phase 3 needs only the one-package install.
