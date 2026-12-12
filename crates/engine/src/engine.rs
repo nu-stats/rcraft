@@ -83,6 +83,10 @@ pub struct Engine {
     last_command: Option<CommandId>,
     /// A hidden query in flight (the workspace listing, a table fetch).
     internal: Option<InternalRun>,
+    /// A command sent while a hidden query was still running, where R's
+    /// answers cannot be waited for (the browser): it runs as soon as the
+    /// query ends, before any other hidden query, as desktop's short wait does.
+    waiting: Option<(CommandId, String)>,
     workspace: Vec<WorkspaceItem>,
     /// The folder R is working in, as of the last listing.
     working_dir: Option<String>,
@@ -155,6 +159,7 @@ impl Engine {
             current: None,
             last_command: None,
             internal: None,
+            waiting: None,
             workspace: Vec::new(),
             working_dir: None,
             stale: true,
@@ -190,8 +195,9 @@ impl Engine {
             .map(|p| p.to_string_lossy().replace('\\', "/"))
     }
 
+    /// A command is running, or waiting its turn behind a hidden query.
     pub fn is_busy(&self) -> bool {
-        self.current.is_some()
+        self.current.is_some() || self.waiting.is_some()
     }
 
     pub fn is_running(&self) -> bool {
@@ -231,13 +237,27 @@ impl Engine {
         }
         // a hidden query is short; let it end rather than refuse the command.
         // A browser cannot wait (R's answer arrives only after this returns):
-        // there it takes what has come, and a query still going refuses it.
+        // there it takes what has come, and a query still going keeps the
+        // command waiting its turn.
         let limit = Instant::now() + INTERNAL_WAIT;
         while self.internal.is_some() && Instant::now() < limit {
             self.drain(Duration::from_millis(50));
             if !self.session.can_wait() {
                 break;
             }
+        }
+        if self.internal.is_some()
+            && !self.session.can_wait()
+            && self.current.is_none()
+            && self.waiting.is_none()
+            && self.session.is_running()
+        {
+            let id = self.history.push(source, code);
+            self.results.begin(id);
+            self.transcript.command(code);
+            self.waiting = Some((id, code.to_string()));
+            self.last_command = Some(id);
+            return Ok(id);
         }
         // ask R first, so a refused command (busy, not running) leaves no trace
         let run = self.session.run(code)?;
@@ -407,6 +427,7 @@ impl Engine {
     /// True while R runs a command or a hidden query, or one is waiting.
     pub fn is_working(&self) -> bool {
         self.current.is_some()
+            || self.waiting.is_some()
             || self.internal.is_some()
             || self.stale
             || !self.fetch_queue.is_empty()
@@ -431,10 +452,23 @@ impl Engine {
         }
     }
 
-    /// Starts the next hidden query if R is free.
+    /// Starts the command waiting its turn, or else the next hidden query,
+    /// if R is free.
     fn start_internal(&mut self) {
         if self.deferred && self.refreshed.is_none_or(|t| t.elapsed() >= SCRIPT_REFRESH) {
             self.after_command();
+        }
+        if self.current.is_none() && self.internal.is_none() {
+            if let Some((id, code)) = self.waiting.take() {
+                match self.session.run(&code) {
+                    Ok(run) => self.current = Some((run, id)),
+                    Err(e) => {
+                        self.add(id, Item::Notice(e.to_string()));
+                        self.finish(id, Outcome::Error);
+                    }
+                }
+                return;
+            }
         }
         if self.current.is_some() || self.internal.is_some() || !self.session.is_running() {
             return;
@@ -548,6 +582,14 @@ impl Engine {
     /// Stops the command in flight. See [`InterruptOutcome`]; on Windows the
     /// session is stopped and [`Engine::restart`] is needed.
     pub fn interrupt(&mut self) -> InterruptOutcome {
+        // a command still waiting its turn is simply not started
+        if self.current.is_none() {
+            if let Some((id, _)) = self.waiting.take() {
+                self.add(id, Item::Notice("stopped before it started".into()));
+                self.finish(id, Outcome::Interrupted);
+                return InterruptOutcome::Signalled;
+            }
+        }
         self.session.interrupt()
     }
 
@@ -556,6 +598,9 @@ impl Engine {
     pub fn restart(&mut self) -> Result<(), SessionError> {
         self.session.restart()?;
         self.current = None;
+        if let Some((id, _)) = self.waiting.take() {
+            self.finish(id, Outcome::Interrupted);
+        }
         self.drop_internal();
         self.workspace.clear();
         self.tables.clear();
@@ -760,4 +805,120 @@ impl Engine {
 fn next_table_number() -> u64 {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     COUNTER.fetch_add(1, Ordering::SeqCst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+    /// A stand-in for webR: R's answers cannot be waited for, one run at a
+    /// time, and the test says when each run ends.
+    #[derive(Default)]
+    struct Fake {
+        ran: Vec<String>,
+        busy: bool,
+        events: VecDeque<Event>,
+    }
+
+    struct BrowserR(Arc<Mutex<Fake>>);
+
+    fn lock(fake: &Mutex<Fake>) -> MutexGuard<'_, Fake> {
+        fake.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    impl RSession for BrowserR {
+        fn r_version(&self) -> &str {
+            "R version 4.6.0"
+        }
+        fn library(&self) -> Option<&Path> {
+            None
+        }
+        fn is_running(&self) -> bool {
+            true
+        }
+        fn can_wait(&self) -> bool {
+            false
+        }
+        fn run(&mut self, code: &str) -> Result<RunId, SessionError> {
+            let mut fake = lock(&self.0);
+            if fake.busy {
+                return Err(SessionError::Busy);
+            }
+            fake.busy = true;
+            fake.ran.push(code.to_string());
+            Ok(fake.ran.len() as RunId)
+        }
+        fn next_event(&mut self, _wait: Duration) -> Option<Event> {
+            lock(&self.0).events.pop_front()
+        }
+        fn set_working_dir(&mut self, _dir: Option<PathBuf>) {}
+        fn interrupt(&mut self) -> InterruptOutcome {
+            InterruptOutcome::Idle
+        }
+        fn restart(&mut self) -> Result<(), SessionError> {
+            Ok(())
+        }
+    }
+
+    fn end_run(fake: &Mutex<Fake>, run: RunId) {
+        let mut f = lock(fake);
+        f.busy = false;
+        f.events.push_back(Event::Finished {
+            run,
+            status: RunStatus::Ok,
+        });
+    }
+
+    #[test]
+    fn a_command_waits_its_turn_behind_a_hidden_query_in_the_browser() {
+        let fake = Arc::new(Mutex::new(Fake::default()));
+        let mut engine = Engine::with_session(Box::new(BrowserR(Arc::clone(&fake))));
+        // the first poll lists the workspace, out of sight
+        engine.poll(Duration::ZERO);
+        assert_eq!(lock(&fake).ran.len(), 1);
+
+        // a command while that is going: kept, not refused
+        let submitted = engine.submit(Source::Typed, "1 + 1");
+        assert!(submitted.is_ok(), "{submitted:?}");
+        let id = submitted.unwrap_or_default();
+        assert!(engine.is_busy());
+        assert_eq!(engine.history().get(id).map(|e| e.outcome), Some(None));
+        assert_eq!(lock(&fake).ran.len(), 1);
+
+        // a second one while the first waits is refused, as on desktop
+        assert!(engine.submit(Source::Typed, "2 + 2").is_err());
+
+        // the listing ends: the command runs next, before any other query
+        engine.query("cat(3)");
+        end_run(&fake, 1);
+        engine.poll(Duration::ZERO);
+        assert_eq!(lock(&fake).ran.get(1).map(String::as_str), Some("1 + 1"));
+
+        end_run(&fake, 2);
+        engine.poll(Duration::ZERO);
+        assert_eq!(
+            engine.history().get(id).and_then(|e| e.outcome),
+            Some(Outcome::Ok)
+        );
+        assert!(!engine.is_busy());
+    }
+
+    #[test]
+    fn stop_drops_a_command_still_waiting_its_turn() {
+        let fake = Arc::new(Mutex::new(Fake::default()));
+        let mut engine = Engine::with_session(Box::new(BrowserR(Arc::clone(&fake))));
+        engine.poll(Duration::ZERO);
+        let id = engine.submit(Source::Typed, "1 + 1").unwrap_or_default();
+        assert_eq!(engine.interrupt(), InterruptOutcome::Signalled);
+        assert_eq!(
+            engine.history().get(id).and_then(|e| e.outcome),
+            Some(Outcome::Interrupted)
+        );
+        assert!(!engine.is_busy());
+        end_run(&fake, 1);
+        engine.poll(Duration::ZERO);
+        // it never reached R
+        assert!(!lock(&fake).ran.iter().any(|c| c == "1 + 1"));
+    }
 }

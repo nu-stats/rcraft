@@ -148,9 +148,12 @@ impl Link for ProcessLink {
     /// Asks R to quit (and, when it is idle, gives it a moment to), then
     /// makes sure it is gone and cleans up.
     fn stop(&mut self, idle: bool) {
-        if let Some(mut stdin) = self.stdin.take() {
-            let asked = stdin.write_all(QUIT).and_then(|()| stdin.flush()).is_ok();
-            drop(stdin);
+        if let Some(stdin) = self.stdin.take() {
+            // the pipe closes at the block's end, so R reads the end of its input
+            let asked = {
+                let mut stdin = stdin;
+                stdin.write_all(QUIT).and_then(|()| stdin.flush()).is_ok()
+            };
             if asked && idle {
                 let deadline = Instant::now() + QUIT_GRACE;
                 while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {

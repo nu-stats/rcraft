@@ -639,7 +639,7 @@ fn write_into(folder: &Path, inner: &Inner) -> Result<PathBuf, UnpackError> {
             }
             continue;
         }
-        let mut file = match std::fs::OpenOptions::new()
+        let file = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
@@ -652,11 +652,15 @@ fn write_into(folder: &Path, inner: &Inner) -> Result<PathBuf, UnpackError> {
                 break;
             }
         };
-        match file.write_all(&inner.bytes) {
+        // the file is closed at the block's end, before it may be removed
+        let written = {
+            let mut file = file;
+            file.write_all(&inner.bytes)
+        };
+        match written {
             Ok(()) => return Ok(path),
             Err(e) => {
                 // only the file made here is removed, never one that was there
-                drop(file);
                 let _ = std::fs::remove_file(&path);
                 last_error = e.to_string();
                 break;

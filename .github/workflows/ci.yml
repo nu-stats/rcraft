@@ -135,6 +135,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       # the same wasm-bindgen as Cargo.lock's, or its output does not load
       - uses: taiki-e/install-action@v2
@@ -142,5 +143,7 @@ jobs:
           tool: wasm-bindgen@0.2.129
       - name: brotli, for the size check
         run: command -v brotli || { sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli; }
+      - name: Clippy on the browser edition, as built for browsers
+        run: cargo xtask web-clippy
       - name: Build the browser edition and check its size
         run: cargo xtask web --program-only

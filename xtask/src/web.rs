@@ -157,6 +157,47 @@ fn copy_dir(from: &Path, to: &Path) -> Result {
     Ok(())
 }
 
+/// Whether this toolchain can build for browsers
+/// (`rustup target add wasm32-unknown-unknown`).
+fn target_installed() -> bool {
+    Command::new("rustc")
+        .args(["--print", "target-libdir", "--target", TARGET])
+        .current_dir(root())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .is_some_and(|dir| Path::new(dir.trim()).is_dir())
+}
+
+/// `cargo xtask web-clippy [--if-installed]`: clippy, warnings as errors, on
+/// the browser edition and every workspace crate it uses, as built for
+/// browsers, where some lints differ from desktop's (P8.5.2). Without the
+/// wasm32 target it fails, or with `--if-installed` (`ci`) says it skipped.
+pub fn clippy(args: &[String]) -> Result {
+    if !target_installed() {
+        if args.iter().any(|a| a == "--if-installed") {
+            println!(
+                "web-clippy: skipped, the {TARGET} target is not installed (the web CI job runs it)"
+            );
+            return Ok(());
+        }
+        return Err(format!(
+            "the {TARGET} target is not installed: rustup target add {TARGET}"
+        ));
+    }
+    cargo(&[
+        "clippy",
+        "-p",
+        "rcraft-web",
+        "--target",
+        TARGET,
+        "--",
+        "-D",
+        "warnings",
+    ])
+}
+
 /// The most RCraft's program may weigh compressed (`plan/web-edition.md`,
 /// section 2): 8 MB, measured as brotli at its best setting, which is how
 /// the hosts the plan names send it.
