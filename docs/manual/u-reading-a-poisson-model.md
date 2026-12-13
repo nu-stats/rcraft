@@ -119,6 +119,19 @@ Under the model checks a **Visualizations** shelf shows the figures and the tabl
 
 Sources: Cameron and Trivedi (2013), Hilbe (2014), Gelman and Hill (2007), Gelman, Pasarica and Dodhia (2002), Kastellec and Leoni (2007), APA (2020).
 
+## Compare models
+
+Poisson models are pinned and compared as logistic ones are (see **Reading a logistic model**): press **Pin** on the **Poisson model** line of each model's summary, then **Compare models (2) ›**. The kinds are never mixed: while models of one kind are pinned, **Pin** on a model of another kind is grayed out, with the reason on hover. The card puts the models side by side and works out which fits better:
+
+- **The table**: each term's estimate in log expected counts (e raised to it is the rate ratio; with an offset the estimates are log rates) with R's stars and its standard error, then the deviance, Pearson's chi-square over its degrees of freedom, AIC, BIC and the rows used. The lowest AIC and BIC are in color; the deviance and the Pearson ratio name no best, since adding a term always lowers the first. The Pearson ratio is the spread of the counts: about 1 when they vary as much as the Poisson model expects.
+- **The likelihood-ratio test**: when each model is nested in the next, uses the same rows and has the same offset, the larger model's drop in deviance is a chi-square with as many degrees of freedom as the terms it adds, as `anova(m1, m2, test = "Chisq")` gives it. A small p says the added terms lower the misfit by more than chance would. Models with different offsets are not tested against each other.
+- **AIC and BIC**: lower is better, for any models fitted to the same rows and outcome, nested or not (Burnham and Anderson, 2002).
+- **When the counts vary more than Poisson expects** (Pearson's chi-square over df above 1.5 for any model) the card says so. The test and AIC take the Poisson spread as given, so with more spread their p-values are too small and they lean to the larger model; look at each model's Model checks first. This note shows only when a model's spread is over 1.5.
+
+The same checks as for linear models apply: models with different outcomes are not compared, and models that used different rows can be fitted again on the rows they share.
+
+Sources: Cameron and Trivedi (2013), Hilbe (2014), Burnham and Anderson (2002), Akaike (1974), Schwarz (1978).
+
 ## On hold
 
-Compare models for a Poisson model is on hold, as is a hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.
+A hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.

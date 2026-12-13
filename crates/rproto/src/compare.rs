@@ -7,14 +7,14 @@
 //! compare   <models> <1 when refit on the rows every model can use>
 //! rows      same|differ <rows every model used>
 //! response  same|differ
-//! kind      <each kind once, joined by " + ": "lm", or "binomial logit" for a
-//!           logistic model>
+//! kind      <each kind once, joined by " + ": "lm", "binomial logit" for a
+//!           logistic model, "poisson log" for a Poisson model>
 //! model     <i> <label> <formula> <outcome> <n> <rank> <df resid> <deviance>
-//!           <R²> <adjusted R²> <sigma> <logLik> <AIC> <BIC>
+//!           <R²> <adjusted R²> <sigma> <logLik> <AIC> <BIC> <Pearson χ² over df>
 //! coef      <i> <term> <estimate> <se> <p>
 //! nested    none | <model numbers, smallest model first>
 //! step      <from> <to> <df> <res df> <sum of squares> <F> <p>
-//!           (for logistic models: the drop in deviance, the likelihood-ratio
+//!           (for logistic and Poisson models: the drop in deviance, the likelihood-ratio
 //!           chi-square, in the F place, and NA for the sum of squares)
 //! ```
 //!
@@ -47,6 +47,9 @@ pub struct ModelRow {
     pub log_lik: Option<f64>,
     pub aic: Option<f64>,
     pub bic: Option<f64>,
+    /// Pearson's chi-square over the residual degrees of freedom (Poisson
+    /// models; `NA` for the others).
+    pub dispersion: Option<f64>,
     pub coefs: Vec<Coef>,
 }
 
@@ -83,8 +86,8 @@ pub struct CompareFacts {
     pub rows_common: Option<f64>,
     /// Whether every model has the same outcome.
     pub response_same: bool,
-    /// The kinds of model, each once, as R names them: "lm", "binomial logit"
-    /// (empty when R did not say, which reads as linear).
+    /// The kinds of model, each once, as R names them: "lm", "binomial logit",
+    /// "poisson log" (empty when R did not say, which reads as linear).
     pub kind: String,
     /// Whether the numbers are from models refit on the rows they share.
     pub refit: bool,
@@ -128,9 +131,19 @@ impl CompareFacts {
         self.kind == "binomial logit"
     }
 
-    /// Whether the models are of one kind (linear, or all logistic).
+    /// Whether every model is a Poisson regression: `glm(..., family =
+    /// poisson)` with the log link.
+    pub fn is_poisson(&self) -> bool {
+        self.kind == "poisson log"
+    }
+
+    /// Whether the models are of one kind (all linear, all logistic or all
+    /// Poisson).
     pub fn kind_same(&self) -> bool {
-        matches!(self.kind.as_str(), "" | "lm" | "binomial logit")
+        matches!(
+            self.kind.as_str(),
+            "" | "lm" | "binomial logit" | "poisson log"
+        )
     }
 }
 
@@ -166,7 +179,8 @@ pub fn parse_compare(text: &str) -> Option<CompareFacts> {
                 let response = words(next());
                 let mut n = || number(next());
                 let (nobs, rank, df_resid, deviance) = (n(), n(), n(), n());
-                let (r2, adj_r2, sigma, log_lik, aic, bic) = (n(), n(), n(), n(), n(), n());
+                let (r2, adj_r2, sigma, log_lik, aic, bic, dispersion) =
+                    (n(), n(), n(), n(), n(), n(), n());
                 facts.models.push(ModelRow {
                     label,
                     formula,
@@ -181,6 +195,7 @@ pub fn parse_compare(text: &str) -> Option<CompareFacts> {
                     log_lik,
                     aic,
                     bic,
+                    dispersion,
                     coefs: Vec::new(),
                 });
             }
@@ -348,5 +363,15 @@ mod tests {
         let mixed = parse_compare(&LOGIT.replace("binomial logit\n", "lm + binomial logit\n"))
             .unwrap_or_default();
         assert!(!mixed.is_logistic() && !mixed.kind_same());
+    }
+    #[test]
+    fn poisson_models_read_back_with_their_dispersion() {
+        let text = LOGIT
+            .replace("binomial logit\n", "poisson log\n")
+            .replace("20.4563181806662\n", "20.4563181806662\t1.2345\n");
+        let f = parse_compare(&text).unwrap_or_default();
+        assert!(f.is_poisson() && !f.is_logistic() && f.kind_same());
+        assert_eq!(f.models[1].dispersion, Some(1.2345));
+        assert_eq!(f.models[0].dispersion, None);
     }
 }
