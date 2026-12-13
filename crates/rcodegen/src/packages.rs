@@ -81,6 +81,15 @@ fn lib_argument(library: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
+/// R code that installs `packages` (and what they need) where R's own
+/// `install.packages` takes them from: in the browser edition, webR's package
+/// site (RCraft's `bootstrap.R` points it there), so no repository or library
+/// is named.
+pub fn install_here_code(packages: &[&str]) -> Result<String, String> {
+    check_names(packages)?;
+    Ok(format!("install.packages({})", names_vector(packages)))
+}
+
 /// R code that installs `packages` (and what they need) from the repository at
 /// `repo`, into `library` when given. R prefers binary packages where the
 /// platform has them; `from_how` can ask for source packages (built here, so
@@ -368,6 +377,20 @@ mod need_tests {
 
     fn one(message: &str) -> Option<(String, Need)> {
         package_to_install(message)
+    }
+
+    #[test]
+    fn an_install_here_names_no_repository() {
+        assert_eq!(
+            install_here_code(&["haven"]),
+            Ok("install.packages(\"haven\")".into())
+        );
+        assert_eq!(
+            install_here_code(&["readxl", "haven"]),
+            Ok("install.packages(c(\"readxl\", \"haven\"))".into())
+        );
+        assert!(install_here_code(&[]).is_err());
+        assert!(install_here_code(&["no way"]).is_err());
     }
 
     #[test]

@@ -164,6 +164,11 @@ rest of Phase 3) and add about **3 to 4 sessions** for formats.
    already in webR's file system. The "package missing, install on a yes" card must reach webR's
    installer (shared with Phase 5, Packages and Help); Phase 3 needs only the one-package install.
    The SAS catalogue becomes a second pick.
+   **Built 2026-12-13** (`plan/status.d/P8.5.3g.md`): the card offers `install.packages("…")`,
+   which `bootstrap.R` hands to webR's installer in the browser; the browser link drops the
+   terminal codes `cli` prints in webR, which had hidden R's answers; a `.sas7bcat` picked or
+   dropped while a SAS file is open goes into its catalogue box. Checked with Stata, Excel and
+   SAS files in a fresh page.
 5. **Parquet** (1 session, only if step 2 found `nanoparquet` in webR's repository). **Decision
    needed**: use `nanoparquet` in the browser only (the shown code then differs from desktop's
    `arrow::read_parquet`, so the dialog marks it), or on both builds (desktop then needs no

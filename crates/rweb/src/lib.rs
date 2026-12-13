@@ -82,11 +82,49 @@ pub(crate) enum Message {
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn forward(token: &str, message: Message) -> Vec<Raw> {
     match message {
-        Message::Stdout(line) => items_of_line(token, Stream::Stdout, &line),
-        Message::Stderr(line) => items_of_line(token, Stream::Stderr, &line),
+        Message::Stdout(line) => line_items(token, Stream::Stdout, &line),
+        Message::Stderr(line) => line_items(token, Stream::Stderr, &line),
         Message::Closed => vec![Raw::Closed(Stream::Stdout), Raw::Closed(Stream::Stderr)],
         Message::Prompt | Message::Other => Vec::new(),
     }
+}
+
+/// One line R printed as the session's items, without terminal control
+/// codes. webR tells R it runs in a terminal, so packages print them: once
+/// `cli` is loaded (haven loads it), every command's output starts with a
+/// "show the cursor" code, which would hide frames and answers from RCraft
+/// (a hidden query that should say `yes` says `ESC[?25hyes`). Desktop R
+/// prints into a pipe and never sends them.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn line_items(token: &str, stream: Stream, line: &str) -> Vec<Raw> {
+    items_of_line(token, stream, &without_terminal_codes(line))
+}
+
+/// `text` without terminal control sequences (`ESC [` … a final letter).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn without_terminal_codes(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\u{1b}') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        if chars.peek() != Some(&'[') {
+            continue; // a lone escape
+        }
+        chars.next();
+        // parameters and intermediates, then one final character
+        for c in chars.by_ref() {
+            if ('\u{40}'..='\u{7e}').contains(&c) {
+                break;
+            }
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 /// How much of R's standard error is kept for a start-up failure message.
@@ -126,6 +164,34 @@ mod tests {
         ));
         assert!(forward("tok", Message::Prompt).is_empty());
         assert!(forward("tok", Message::Other).is_empty());
+    }
+
+    #[test]
+    fn terminal_codes_are_dropped_from_what_r_prints() {
+        // what webR printed for a hidden query once cli was loaded
+        let items = forward("tok", Message::Stdout("\u{1b}[?25hyes".into()));
+        assert!(
+            matches!(items.as_slice(), [Raw::Text(Stream::Stdout, t)] if t == "yes\n"),
+            "{} items",
+            items.len()
+        );
+        assert_eq!(
+            without_terminal_codes("\u{1b}[1m\u{1b}[31mbold\u{1b}[0m é \u{1b}[?25l"),
+            "bold é "
+        );
+        assert_eq!(without_terminal_codes("plain"), "plain");
+        assert_eq!(without_terminal_codes("cut \u{1b}[12"), "cut ");
+        assert_eq!(without_terminal_codes("lone \u{1b}x"), "lone x");
+
+        // a frame behind the code is still a frame
+        let token = rcraft_rproto::new_token();
+        let line = format!("\u{1b}[?25h{}BEGIN\t3", rcraft_rproto::frame_marker(&token));
+        let items = forward(&token, Message::Stdout(line));
+        assert!(
+            matches!(items.as_slice(), [Raw::Frame(Frame::Begin { run: 3 })]),
+            "{} items",
+            items.len()
+        );
     }
 
     #[test]

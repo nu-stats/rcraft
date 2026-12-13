@@ -146,6 +146,25 @@ impl ImportDialog {
         self.look();
     }
 
+    /// Takes `path` as the format catalogue of the SAS file the open dialog
+    /// is about, when it is one (a browser picks it, or it is dropped, as a
+    /// second file). Returns whether it was taken.
+    pub fn take_catalog(&mut self, path: &Path) -> bool {
+        let is_catalog = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("sas7bcat"));
+        if !self.open || !is_catalog {
+            return false;
+        }
+        match &mut self.import {
+            Some(Import::Haven(h)) if h.kind.has_catalog() => {
+                h.catalog = path.to_string_lossy().into_owned();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Opens the dialog to say why a file could not be opened.
     pub fn open_failed(&mut self, why: String) {
         self.open = true;
@@ -769,14 +788,14 @@ impl ImportDialog {
                     .color(pal.warning),
                 );
                 let code = install_code(&[pkg], self.library.as_deref());
-                ui.label(
-                    RichText::new(
-                        "RCraft can install it for you. It is downloaded from CRAN (with the \
-                         packages it needs) into RCraft's own library, not into any other app's R:",
-                    )
-                    .small()
-                    .color(pal.dim),
-                );
+                let source = if crate::platform::installs_from_cran() {
+                    "RCraft can install it for you. It is downloaded from CRAN (with the \
+                     packages it needs) into RCraft's own library, not into any other app's R:"
+                } else {
+                    "RCraft can install it for you. It is downloaded from webR's package site \
+                     (with the packages it needs) and kept until this page is closed or reloaded:"
+                };
+                ui.label(RichText::new(source).small().color(pal.dim));
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.add(
                         egui::Label::new(RichText::new(&code).monospace().small())
@@ -1046,7 +1065,9 @@ fn haven_options(ui: &mut egui::Ui, spec: &mut HavenImport) {
                 if let Some(dir) = Path::new(&spec.path).parent() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(file) = chooser.pick_file() {
+                // in a browser the file comes on a later frame, through the
+                // window, which hands it to take_catalog
+                if let Some(file) = chooser.pick_file_or_later() {
                     spec.catalog = file.to_string_lossy().into_owned();
                 }
             }
@@ -1465,6 +1486,32 @@ mod tests {
         d.open_with(&data);
         let catalog = sas_of(&d).map(|h| h.catalog.clone()).unwrap_or_default();
         assert!(catalog.ends_with("Survey.sas7bcat"), "{catalog}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_catalogue_picked_later_goes_to_the_open_sas_file() {
+        let dir = own_folder("sas-catalogue-later");
+        let data = dir.join("survey.sas7bdat");
+        let _ = std::fs::write(&data, b"sas \0 data");
+        let catalog = Path::new("/home/web_user/uploads/formats.sas7bcat");
+        let mut d = ImportDialog::default();
+        assert!(!d.take_catalog(catalog), "no dialog open");
+        d.open_with(&data);
+        assert!(!d.take_catalog(&dir.join("other.sas7bdat")), "a data file");
+        assert!(d.take_catalog(catalog));
+        assert_eq!(
+            sas_of(&d).map(|h| h.catalog.as_str()),
+            Some("/home/web_user/uploads/formats.sas7bcat")
+        );
+        let code = d.import.as_ref().map(Import::code).unwrap_or_default();
+        assert!(code.contains("formats.sas7bcat"), "{code}");
+
+        // a Stata file has no catalogue: the file opens as usual
+        let dta = dir.join("survey.dta");
+        let _ = std::fs::write(&dta, b"dta");
+        d.open_with(&dta);
+        assert!(!d.take_catalog(catalog));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
