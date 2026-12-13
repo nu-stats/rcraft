@@ -2,7 +2,9 @@
 //! and one type, [`Import`], that stands for any of them.
 //!
 //! Excel files are read with `readxl`, Stata, SPSS and SAS files with `haven`,
-//! and Parquet and Feather files with `arrow`. None of these packages comes
+//! Parquet files with `nanoparquet` (small, with no dependencies, and in
+//! webR's repository, so the browser edition reads them too) and Feather
+//! files with `arrow`. None of these packages comes
 //! with R, so [`Import::package`] names what must be installed first.
 
 use crate::import::{r_bool, r_name, r_string, CsvImport};
@@ -22,7 +24,7 @@ pub enum FileKind {
     Rds,
     /// Saved R objects (`load`).
     RData,
-    /// Apache Parquet (`arrow::read_parquet`).
+    /// Apache Parquet (`nanoparquet::read_parquet`).
     Parquet,
     /// Feather and Arrow IPC files (`arrow::read_feather`).
     Feather,
@@ -354,16 +356,18 @@ pub enum ArrowFormat {
 }
 
 impl ArrowFormat {
-    fn function(self) -> &'static str {
+    /// The R package that reads this format.
+    pub fn package(self) -> &'static str {
         match self {
-            ArrowFormat::Parquet => "read_parquet",
-            ArrowFormat::Feather => "read_feather",
+            ArrowFormat::Parquet => "nanoparquet",
+            ArrowFormat::Feather => "arrow",
         }
     }
 }
 
-/// A Parquet or Feather file, read with `arrow`. Both keep each column's type,
-/// so there is nothing to choose: the file is read as it is.
+/// A Parquet file, read with `nanoparquet`, or a Feather file, read with
+/// `arrow`. Both keep each column's type, so there is nothing to choose: the
+/// file is read as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArrowImport {
     pub path: String,
@@ -381,27 +385,39 @@ impl ArrowImport {
         }
     }
 
-    fn read(&self, as_data_frame: bool) -> String {
-        let path = r_string(&self.path.replace('\\', "/"));
-        let function = self.format.function();
-        if as_data_frame {
-            format!("as.data.frame(arrow::{function}({path}))")
-        } else {
-            format!("arrow::{function}({path}, as_data_frame = FALSE)")
+    fn path(&self) -> String {
+        r_string(&self.path.replace('\\', "/"))
+    }
+
+    fn read(&self) -> String {
+        let path = self.path();
+        match self.format {
+            ArrowFormat::Parquet => format!("as.data.frame(nanoparquet::read_parquet({path}))"),
+            ArrowFormat::Feather => format!("as.data.frame(arrow::read_feather({path}))"),
         }
     }
 
-    /// R code that prints the size of the file and its first rows. The file
-    /// is read as an Arrow table (cheap for Feather, a full read for Parquet)
-    /// and only the first rows are turned into a data frame.
+    /// R code that prints the size of the file and its first rows. A Feather
+    /// file is read as an Arrow table (cheap) and only the first rows are
+    /// turned into a data frame; `nanoparquet` reads a Parquet file whole.
     pub fn preview_code(&self, rows: usize) -> String {
-        format!(
-            "local({{ op <- options(width = 150); on.exit(options(op)); \
-             t <- {}; n <- min({rows}L, as.integer(t$num_rows)); \
-             cat(t$num_columns, \"columns;\", t$num_rows, \"rows\\n\"); \
-             print(as.data.frame(t$Slice(0L, n))) }})",
-            self.read(false)
-        )
+        let path = self.path();
+        match self.format {
+            ArrowFormat::Parquet => format!(
+                "local({{ op <- options(width = 150); on.exit(options(op)); \
+                 t <- {}; \
+                 cat(ncol(t), \"columns;\", nrow(t), \"rows\\n\"); \
+                 print(utils::head(t, {rows}L)) }})",
+                self.read()
+            ),
+            ArrowFormat::Feather => format!(
+                "local({{ op <- options(width = 150); on.exit(options(op)); \
+                 t <- arrow::read_feather({path}, as_data_frame = FALSE); \
+                 n <- min({rows}L, as.integer(t$num_rows)); \
+                 cat(t$num_columns, \"columns;\", t$num_rows, \"rows\\n\"); \
+                 print(as.data.frame(t$Slice(0L, n))) }})"
+            ),
+        }
     }
 
     pub fn problem(&self) -> Option<&'static str> {
@@ -451,7 +467,7 @@ impl Import {
         match self {
             Import::Excel(_) => Some("readxl"),
             Import::Haven(_) => Some("haven"),
-            Import::Arrow(_) => Some("arrow"),
+            Import::Arrow(a) => Some(a.format.package()),
             Import::Csv(_) | Import::RObject(_) => None,
         }
     }
@@ -472,7 +488,7 @@ impl Import {
             Import::Csv(c) => c.code(),
             Import::Excel(e) => format!("{} <- {}", r_name(&e.name), e.read_expr(None)),
             Import::Haven(h) => format!("{} <- {}", r_name(&h.name), h.read_expr(None)),
-            Import::Arrow(a) => format!("{} <- {}", r_name(&a.name), a.read(true)),
+            Import::Arrow(a) => format!("{} <- {}", r_name(&a.name), a.read()),
             Import::RObject(r) => {
                 let path = r_string(&r.path.replace('\\', "/"));
                 if r.workspace {
@@ -558,18 +574,23 @@ mod tests {
     }
 
     #[test]
-    fn parquet_and_feather_are_read_with_arrow() {
+    fn parquet_is_read_with_nanoparquet_and_feather_with_arrow() {
         let p = Import::Arrow(ArrowImport::new(
             "C:\\data\\Big file.parquet",
             ArrowFormat::Parquet,
         ));
-        assert_eq!(p.package(), Some("arrow"));
+        assert_eq!(p.package(), Some("nanoparquet"));
         assert_eq!(p.result_name(), Some("Big_file"));
         assert_eq!(
             p.code(),
-            "Big_file <- as.data.frame(arrow::read_parquet(\"C:/data/Big file.parquet\"))"
+            "Big_file <- as.data.frame(nanoparquet::read_parquet(\"C:/data/Big file.parquet\"))"
         );
+        let preview = p.preview_code(8);
+        assert!(preview.contains("nanoparquet::read_parquet(\"C:/data/Big file.parquet\")"));
+        assert!(preview.contains("utils::head(t, 8L)"), "{preview}");
+        assert!(!preview.contains("arrow"), "{preview}");
         let f = Import::Arrow(ArrowImport::new("/d/x.feather", ArrowFormat::Feather));
+        assert_eq!(f.package(), Some("arrow"));
         assert_eq!(
             f.code(),
             "x <- as.data.frame(arrow::read_feather(\"/d/x.feather\"))"

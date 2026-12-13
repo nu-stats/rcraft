@@ -9,7 +9,7 @@
 - **Delimited text**: comma-separated (`.csv`), tab-separated (`.tsv`, `.tab`), pipe-separated (`.psv`) and other delimited text (`.txt`, `.dat`).
 - **Excel**: `.xlsx`, `.xlsm` and `.xls`, one sheet at a time. This needs the readxl package, which the dialog offers to install.
 - **Stata, SPSS and SAS**: `.dta`, `.sav`, `.zsav`, `.por`, `.sas7bdat` and `.xpt`, with their variable labels and value labels kept. This needs the haven package, which the dialog offers to install.
-- **Parquet and Feather**: `.parquet`, `.feather` and `.arrow`, through the arrow package.
+- **Parquet and Feather**: `.parquet` through the nanoparquet package, `.feather` and `.arrow` through the arrow package.
 - **R data**: `.rds` (one object, back exactly as it was saved), and `.RData` or `.rda` (every object in the file).
 - **Packed files**: any of these inside a `.zip`, `.gz`, `.bz2`, `.xz`, `.zst` or `.tar` file. The data file is unpacked next to the archive and R reads that copy.
 
