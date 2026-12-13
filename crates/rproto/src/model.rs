@@ -72,6 +72,10 @@
 //!
 //! The shelf's lines, as a logistic model's: `vcov`, `xrange` and `xq`.
 //!
+//! A negative binomial model (`MASS::glm.nb`, log link, P8.7o negative
+//! binomial) sends `kind negbin` with a Poisson model's lines and
+//! `theta <theta> <its SE> <LR chi-square against Poisson> <p, halved>`.
+//!
 //! Numbers are R's to 15 significant digits, `NA` when R had none. A term
 //! whose own numbers are missing is left out (it gets no card), and anything
 //! that does not read gives no facts at all: the table is then shown as
@@ -115,6 +119,22 @@ pub enum ModelKind {
     /// `kind poisson` lines, a term's `t` its z and its interval the Wald
     /// one, as for a logistic model.
     Poisson,
+    /// `MASS::glm.nb` with the log link (P8.7o negative binomial): the
+    /// `kind negbin` lines, a Poisson model's with `theta` besides.
+    NegBin,
+}
+
+/// A negative binomial model's theta (P8.7o negative binomial): the size
+/// parameter of the distribution, which sets how far the variance runs past
+/// the mean (variance = mean + mean² / theta), its standard error, and the
+/// likelihood-ratio test of the extra spread against the Poisson model of
+/// the same formula (its p halved, as the Poisson model sits on the edge).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Theta {
+    pub value: f64,
+    pub se: Option<f64>,
+    pub lr: Option<f64>,
+    pub lr_p: Option<f64>,
 }
 
 /// The counts a Poisson model's outcome holds, in the rows used (P8.7o
@@ -259,6 +279,8 @@ pub struct LmFacts {
     /// rows' order, for the counts seen as dots (step 3).
     pub obs_y: Vec<f64>,
     pub obs_x: Vec<(String, Vec<f64>)>,
+    /// A negative binomial model's theta (P8.7o negative binomial).
+    pub theta: Option<Theta>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -315,10 +337,13 @@ pub enum CheckKind {
     Zeros,
     /// A Poisson model: the offset or exposure, named and not judged.
     Offset,
+    /// A negative binomial model (P8.7o negative binomial): theta, and the
+    /// likelihood-ratio test of the extra spread against a Poisson model.
+    Theta,
 }
 
 impl CheckKind {
-    pub const ALL: [CheckKind; 13] = [
+    pub const ALL: [CheckKind; 14] = [
         CheckKind::Spread,
         CheckKind::Normal,
         CheckKind::Form,
@@ -332,6 +357,7 @@ impl CheckKind {
         CheckKind::Counts,
         CheckKind::Zeros,
         CheckKind::Offset,
+        CheckKind::Theta,
     ];
 
     fn from_word(word: &str) -> Option<CheckKind> {
@@ -349,6 +375,7 @@ impl CheckKind {
             "counts" => CheckKind::Counts,
             "zeros" => CheckKind::Zeros,
             "offset" => CheckKind::Offset,
+            "theta" => CheckKind::Theta,
             _ => return None,
         })
     }
@@ -463,6 +490,18 @@ impl LmFacts {
         self.kind == ModelKind::Poisson
     }
 
+    /// Whether these are a negative binomial model's numbers (P8.7o negative
+    /// binomial).
+    pub fn is_negbin(&self) -> bool {
+        self.kind == ModelKind::NegBin
+    }
+
+    /// Whether these are a model of counts, Poisson or negative binomial:
+    /// the same cards, each with its own words for the spread.
+    pub fn is_count(&self) -> bool {
+        self.is_poisson() || self.is_negbin()
+    }
+
     /// The residual deviance over the residual degrees of freedom.
     pub fn deviance_per_df(&self) -> Option<f64> {
         let (d, df) = (self.deviance?, self.df_resid?);
@@ -548,6 +587,7 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     Some("lm") => Some(ModelKind::Linear),
                     Some("logit") => Some(ModelKind::Logistic),
                     Some("poisson") => Some(ModelKind::Poisson),
+                    Some("negbin") => Some(ModelKind::NegBin),
                     _ => None,
                 }
             }
@@ -563,6 +603,18 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             }
             "r2mf" => facts.mcfadden = number(next()),
             "offset" => facts.offset = words(next()),
+            "theta" => {
+                let value = number(next()).filter(|t| *t > 0.0);
+                let se = number(next()).filter(|s| *s >= 0.0);
+                let lr = number(next()).filter(|x| *x >= 0.0);
+                let lr_p = number(next()).filter(|p| (0.0..=1.0).contains(p));
+                facts.theta = value.map(|value| Theta {
+                    value,
+                    se,
+                    lr,
+                    lr_p,
+                });
+            }
             "pearson" => facts.pearson = number(next()).filter(|x| *x >= 0.0),
             "counts" => {
                 let mut n = || number(next());
@@ -1098,5 +1150,33 @@ mod tests {
             .chain((0..1000).map(|i| format!("term\tx{i}\t1\t1\t1\t0.5\t0\t2\n")))
             .collect();
         assert_eq!(parse_lm(&many).unwrap_or_default().terms.len(), MAX_TERMS);
+    }
+
+    #[test]
+    fn a_negative_binomial_models_theta_is_read_and_a_bad_one_is_dropped() {
+        let base = "kind\tnegbin\nterm\tx\t1\t1\t1\t0.5\t0\t2\n";
+        let f = parse_lm(&format!("{base}theta\t2.5\t0.4\t30\t0.0001\n")).unwrap_or_default();
+        assert!(f.is_negbin() && f.is_count() && !f.is_poisson());
+        assert_eq!(
+            f.theta,
+            Some(Theta {
+                value: 2.5,
+                se: Some(0.4),
+                lr: Some(30.0),
+                lr_p: Some(0.0001)
+            })
+        );
+        // a theta that is not positive is no theta; a p above 1 is dropped
+        assert_eq!(
+            parse_lm(&format!("{base}theta\t0\t1\t1\t0.5\n"))
+                .unwrap_or_default()
+                .theta,
+            None
+        );
+        let g = parse_lm(&format!("{base}theta\t3\tNA\t1\t7\n")).unwrap_or_default();
+        assert_eq!(g.theta.map(|t| (t.se, t.lr_p)), Some((None, None)));
+        assert!(
+            parse_lm("kind\tpoisson\nterm\tx\t1\t1\t1\t0.5\t0\t2").is_some_and(|f| f.is_count())
+        );
     }
 }

@@ -11,6 +11,7 @@
 //! verdict on the model. The offset is named and not judged.
 
 use rcraft_catalog::logit_checks as logit_steps;
+use rcraft_catalog::negbin_checks as nb_steps;
 use rcraft_catalog::poisson_checks as steps;
 use rcraft_rproto::model::{Check, CheckStatus};
 
@@ -24,9 +25,13 @@ use crate::explain::{
 };
 use crate::logit::AGRESTI;
 use crate::logit_checks::{cooks_picture, COOK, PREGIBON};
-use crate::poisson::{CAMERON, EXAMPLE, HILBE, MANUAL_PAGE, OUTPUT};
+use crate::poisson::{CAMERON, EXAMPLE, HILBE, OUTPUT};
 
 const CAMERON_TRIVEDI_1990: &str = "Cameron, A. C., & Trivedi, P. K. (1990). Regression-based tests for overdispersion in the Poisson model. Journal of Econometrics, 46(3), 347–364.";
+pub(crate) const VENABLES_RIPLEY: &str =
+    "Venables, W. N., & Ripley, B. D. (2002). Modern Applied Statistics with S (4th ed.). Springer.";
+pub(crate) const HILBE_NB: &str =
+    "Hilbe, J. M. (2011). Negative Binomial Regression (2nd ed.). Cambridge University Press.";
 const VAN_DEN_BROEK: &str = "van den Broek, J. (1995). A score test for zero inflation in a Poisson distribution. Biometrics, 51(2), 738–743.";
 
 /// A Pearson χ² / df over this is worth a look; the test's p under
@@ -39,11 +44,8 @@ const UNDER: f64 = 1.0 / DISPERSION_CUT;
 /// Expected counts under this make a chi-square approximation rough.
 const SMALL: f64 = 5.0;
 
-fn manual() -> ManualLink {
-    ManualLink {
-        slug: MANUAL_PAGE,
-        label: "Reading a Poisson model › Model checks".into(),
-    }
+fn manual(f: &LmFacts) -> ManualLink {
+    crate::poisson::manual(f, "Model checks")
 }
 
 /// The order of a Poisson model's checks in the assumptions table.
@@ -54,6 +56,34 @@ const ORDER: [CheckKind; 5] = [
     CheckKind::Influence,
     CheckKind::Offset,
 ];
+
+/// The order of a negative binomial model's checks in the assumptions table.
+const NB_ORDER: [CheckKind; 6] = [
+    CheckKind::Theta,
+    CheckKind::Dispersion,
+    CheckKind::Counts,
+    CheckKind::Zeros,
+    CheckKind::Influence,
+    CheckKind::Offset,
+];
+
+/// "Poisson" or "negative binomial": the model the counts are read against.
+fn model_name(f: &LmFacts) -> &'static str {
+    if f.is_negbin() {
+        "negative binomial"
+    } else {
+        "Poisson"
+    }
+}
+
+/// The test a check runs, by the model's own name for it.
+fn test_of(f: &LmFacts, kind: CheckKind) -> &'static str {
+    match (f.is_negbin(), kind) {
+        (true, CheckKind::Dispersion) => "Pearson χ² / df",
+        (true, CheckKind::Zeros) => "Zero gap test",
+        _ => test(kind),
+    }
+}
 
 /// How often a p this size turns up, in words.
 fn how(p: f64) -> String {
@@ -83,6 +113,10 @@ pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
         CheckKind::Zeros => (
             "the model gave the right number of zeros",
             "a gap this big, either way,",
+        ),
+        CheckKind::Theta => (
+            "the counts varied just as a Poisson model expects, with no extra spread",
+            "a likelihood-ratio chi-square this large or larger",
         ),
         _ => return String::new(),
     };
@@ -155,10 +189,53 @@ fn counts_table(f: &LmFacts) -> Option<Remedy> {
 
 /// The "you could" steps of a Poisson model's check that is worth a look.
 pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
+    if f.is_negbin() {
+        return negbin_remedies(f, kind);
+    }
     let steps = match kind {
         CheckKind::Dispersion => vec![quasi(f), robust(f), negative_binomial(f)],
         CheckKind::Counts => vec![squares(f), quasi(f)],
         CheckKind::Zeros => vec![negative_binomial(f), counts_table(f)],
+        CheckKind::Influence => vec![refit(f), show_in_data(f)],
+        _ => Vec::new(),
+    };
+    steps.into_iter().flatten().collect()
+}
+
+/// The "you could" steps of a negative binomial model's check that is worth
+/// a look.
+fn negbin_remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
+    let robust = || {
+        run(
+            "Robust errors",
+            "The same coefficients with robust (sandwich) standard errors, written out in base R, with theta held at its estimate",
+            nb_steps::robust(fit(f)),
+        )
+    };
+    let squares = || {
+        let numeric: Vec<&str> = f
+            .slopes()
+            .filter(|t| t.sd.is_some())
+            .map(|t| t.name.as_str())
+            .collect();
+        run(
+            "Try a curve",
+            "Add a square of each numeric predictor and test the curve against the straight line in the log rate",
+            nb_steps::add_squares(fit(f), &numeric),
+        )
+    };
+    let steps = match kind {
+        CheckKind::Theta => vec![run(
+            "Poisson beside it",
+            "Fit a Poisson model of the same formula beside this one and test the extra spread",
+            nb_steps::poisson_beside(fit(f)),
+        )],
+        CheckKind::Dispersion | CheckKind::Counts => vec![squares(), robust()],
+        CheckKind::Zeros => vec![run(
+            "Counts seen and expected",
+            "Print the rows with each count, as the data show them and as the model expects them",
+            nb_steps::count_table(fit(f)),
+        )],
         CheckKind::Influence => vec![refit(f), show_in_data(f)],
         _ => Vec::new(),
     };
@@ -206,7 +283,7 @@ pub fn why(f: &LmFacts, kind: CheckKind) -> String {
             } else if look {
                 format!("{r}, and the test finds extra spread")
             } else if c.number < UNDER {
-                format!("not flagged: {r}, less spread than Poisson")
+                format!("not flagged: {r}, less spread than {}", model_name(f))
             } else {
                 format!("not flagged: {r}, near 1")
             }
@@ -234,6 +311,15 @@ pub fn why(f: &LmFacts, kind: CheckKind) -> String {
             None => String::new(),
         },
         CheckKind::Influence => crate::logit_checks::why(f, kind),
+        CheckKind::Theta => {
+            let theta = c.cut.map_or_else(|| "NA".into(), |t| num(t, 2));
+            let p = c.p.map_or_else(|| "NA".into(), crate::explain::p_value);
+            if look {
+                format!("theta {theta}: no clear extra spread over Poisson (p-value {p})")
+            } else {
+                format!("not flagged: theta {theta}, more spread than Poisson (p-value {p})")
+            }
+        }
         CheckKind::Offset => format!("named, not judged: {}", c.word),
         _ => String::new(),
     }
@@ -242,8 +328,14 @@ pub fn why(f: &LmFacts, kind: CheckKind) -> String {
 /// A Poisson model's card for a check, or `None` when R sent none of that
 /// kind.
 pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
+    card_of(f, kind, places).map(|c| crate::poisson::negbin_links(c, f))
+}
+
+fn card_of(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
     let c = f.check(kind)?;
     let look = c.status == CheckStatus::Look;
+    let m = model_name(f);
+    let nb = f.is_negbin();
     let mut notes = Vec::new();
     let mut readings = Vec::new();
     let mut picture = None;
@@ -267,7 +359,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                     value: num(ratio, places),
                     caption: "Pearson χ² / df".into(),
                     text: format!(
-                        "Pearson's chi-square{} over the {df} residual degrees of freedom. About 1 when the counts vary as a Poisson model expects; the usual cut for a look is {}.",
+                        "Pearson's chi-square{} over the {df} residual degrees of freedom. About 1 when the counts vary as a {m} model expects; the usual cut for a look is {}.",
                         f.pearson.map_or_else(String::new, |x| format!(", {},", num(x, places))),
                         num(cut, 1)
                     ),
@@ -294,13 +386,22 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                 notes.push(plain("In the picture:", text));
             }
             notes.push(plain(
-                    "What to look for:",
-                    format!(
-                        "dots well above the dashed line, or a Pearson χ² / df over {}. The test's p-value under {} is a second reason to look.",
-                        num(cut, 1),
-                        P_CUT
-                    ),
-                ));
+                "What to look for:",
+                format!(
+                    "{} a Pearson χ² / df over {}.{}",
+                    if nb {
+                        "dots well above the dashed curve, or"
+                    } else {
+                        "dots well above the dashed line, or"
+                    },
+                    num(cut, 1),
+                    if nb {
+                        String::new()
+                    } else {
+                        format!(" The test's p-value under {P_CUT} is a second reason to look.")
+                    }
+                ),
+            ));
             let root = ratio.max(0.0).sqrt();
             notes.push(plain(
                     "What a flag does:",
@@ -311,46 +412,62 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                         )
                     } else {
                         format!(
-                            "less spread than Poisson leaves the estimates about right and makes the standard errors too large, by about a factor of {} here, so p-values come out too large and intervals too wide.",
+                            "less spread than {m} leaves the estimates about right and makes the standard errors too large, by about a factor of {} here, so p-values come out too large and intervals too wide.",
                             num(if root > 0.0 { 1.0 / root } else { 0.0 }, places)
                         )
                     },
                 ));
-            if look {
+            if look && nb {
+                notes.push(try_note("a curve in a predictor or a missing term, or robust errors. A negative binomial model already lets the variance grow with the mean, so spread left over often means the mean is missing something."));
+            } else if look {
                 notes.push(try_note("a quasi-Poisson refit (standard errors scaled by √(Pearson χ² / df)), robust errors, or a negative binomial model, whose variance grows with the mean."));
             }
             (
-                    if look && ratio > cut {
-                        format!(
-                            "The counts vary more than a Poisson model expects: Pearson χ² / df is {}, over {}.",
+                if look && ratio > cut {
+                    format!(
+                            "The counts vary more than a {m} model expects: Pearson χ² / df is {}, over {}.",
                             num(ratio, places),
                             num(cut, 1)
                         )
-                    } else if look {
-                        format!(
-                            "The counts vary a little more than a Poisson model expects: Pearson χ² / df is {}, and the test picks it up.",
-                            num(ratio, places)
-                        )
-                    } else if ratio < UNDER {
-                        format!(
-                            "The counts vary less than a Poisson model expects: Pearson χ² / df is {}.",
-                            num(ratio, places)
-                        )
-                    } else {
-                        format!(
-                            "The counts vary about as a Poisson model expects: Pearson χ² / df is {}.",
-                            num(ratio, places)
-                        )
-                    },
+                } else if look {
                     format!(
-                        "Pearson χ² / df = {} on {df} df · usual cut {} · dispersion test: a = {}, p one-sided",
+                            "The counts vary a little more than a {m} model expects: Pearson χ² / df is {}, and the test picks it up.",
+                            num(ratio, places)
+                        )
+                } else if ratio < UNDER {
+                    format!(
+                        "The counts vary less than a {m} model expects: Pearson χ² / df is {}.",
+                        num(ratio, places)
+                    )
+                } else {
+                    format!(
+                        "The counts vary about as a {m} model expects: Pearson χ² / df is {}.",
+                        num(ratio, places)
+                    )
+                },
+                if nb {
+                    format!(
+                        "Pearson χ² / df = {} on {df} df · usual cut {} · theta {}",
                         num(ratio, places),
                         num(cut, 1),
-                        f.dispersion.map_or_else(|| "NA".into(), |d| num(d.alpha, places))
-                    ),
-                    EXAMPLE,
-                    vec![CAMERON_TRIVEDI_1990, CAMERON, HILBE, ASA],
-                )
+                        f.theta
+                            .map_or_else(|| "NA".into(), |t| num(t.value, places))
+                    )
+                } else {
+                    format!(
+                            "Pearson χ² / df = {} on {df} df · usual cut {} · dispersion test: a = {}, p one-sided",
+                            num(ratio, places),
+                            num(cut, 1),
+                            f.dispersion.map_or_else(|| "NA".into(), |d| num(d.alpha, places))
+                        )
+                },
+                EXAMPLE,
+                if nb {
+                    vec![HILBE_NB, VENABLES_RIPLEY, CAMERON, ASA]
+                } else {
+                    vec![CAMERON_TRIVEDI_1990, CAMERON, HILBE, ASA]
+                },
+            )
         }
         CheckKind::Counts => {
             let df = c.df1.map_or_else(|| "NA".into(), whole);
@@ -382,18 +499,22 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
             ));
             notes.push(plain(
                     "What a flag does:",
-                    "a poor fit says the log-linear form misses something: a curve, a term or an interaction, or spread beyond Poisson's. The estimates then average over what is missing, and the p-values can mislead. This test fails for extra spread too, so read it beside the spread of the counts.".into(),
+                    format!("a poor fit says the log-linear form misses something: a curve, a term or an interaction, or spread beyond the {m} model's. The estimates then average over what is missing, and the p-values can mislead. This test fails for extra spread too, so read it beside the spread of the counts."),
                 ));
             if look {
-                notes.push(try_note("a curve in a predictor, a missing term, or a quasi-Poisson refit if the spread is the cause."));
+                notes.push(try_note(if nb {
+                    "a curve in a predictor or a missing term, or robust errors."
+                } else {
+                    "a curve in a predictor, a missing term, or a quasi-Poisson refit if the spread is the cause."
+                }));
             }
             (
                 if look {
-                    "The log-linear model fits the counts less well than a Poisson model should."
-                        .to_string()
+                    format!(
+                        "The log-linear model fits the counts less well than a {m} model should."
+                    )
                 } else {
-                    "The log-linear model fits the counts about as a Poisson model should."
-                        .to_string()
+                    format!("The log-linear model fits the counts about as a {m} model should.")
                 },
                 format!(
                     "Deviance = {} on {df} df · usual cut: p-value under {P_CUT}",
@@ -417,8 +538,12 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                 });
             readings.push(Reading {
                     value: num(c.number, places),
-                    caption: "score χ²".into(),
-                    text: "van den Broek's score test for extra zeros in a Poisson model, on 1 degree of freedom. It counts a gap either way.".into(),
+                    caption: if nb { "gap χ²" } else { "score χ²" }.into(),
+                    text: if nb {
+                        "The squared gap between the zeros seen and the zeros expected, over the variance of the number of zeros (the sum, over the rows, of the chance of a zero times the chance of not), on 1 degree of freedom. It counts a gap either way. A rough test: it does not allow for the model's numbers having been estimated.".into()
+                    } else {
+                        "van den Broek's score test for extra zeros in a Poisson model, on 1 degree of freedom. It counts a gap either way.".into()
+                    },
                 });
             readings.push(p_reading(c));
             picture = zeros_picture(f, look);
@@ -437,7 +562,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
             }
             notes.push(plain(
                     "What to look for:",
-                    "a bar at 0 well over the line (more than 1.5 times the expected zeros, with a p-value under 0.05 on the score test).".into(),
+                    format!("a bar at 0 well over the line (more than 1.5 times the expected zeros, with a p-value under 0.05 on the {}).", if nb { "gap test" } else { "score test" }),
                 ));
             notes.push(plain(
                     "What a flag does:",
@@ -446,11 +571,15 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
             if how == Zeros::Fewer {
                 notes.push(plain(
                         "Fewer zeros:",
-                        "when the data hold no zeros at all, the counts may start at 1 (a zero-truncated count). A Poisson model still expects some zeros, so its expected counts run too low. This check does not flag it.".into(),
+                        format!("when the data hold no zeros at all, the counts may start at 1 (a zero-truncated count). A {m} model still expects some zeros, so its expected counts run too low. This check does not flag it."),
                     ));
             }
             if look {
-                notes.push(try_note("a negative binomial model if extra spread is behind the zeros. A zero-inflated or hurdle model (the pscl package, which RCraft would install only on your yes) separates the zeros."));
+                notes.push(try_note(if nb {
+                    "a zero-inflated or hurdle model (the pscl package, which RCraft would install only on your yes) separates the zeros. A negative binomial model already allows extra zeros through its spread."
+                } else {
+                    "a negative binomial model if extra spread is behind the zeros. A zero-inflated or hurdle model (the pscl package, which RCraft would install only on your yes) separates the zeros."
+                }));
             }
             (
                 match how {
@@ -470,13 +599,70 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
                         num(expected, 1)
                     ),
                 },
+                if nb {
+                    format!(
+                        "Gap χ²(1) = {} · zeros expected = the sum of the chance of a zero, from the negative binomial distribution = {}",
+                        num(c.number, places),
+                        num(expected, 2)
+                    )
+                } else {
+                    format!(
+                        "Score χ²(1) = {} · zeros expected = the sum of exp(−expected count) = {}",
+                        num(c.number, places),
+                        num(expected, 2)
+                    )
+                },
+                EXAMPLE,
+                if nb {
+                    vec![HILBE_NB, CAMERON, ASA]
+                } else {
+                    vec![VAN_DEN_BROEK, CAMERON, HILBE, ASA]
+                },
+            )
+        }
+        CheckKind::Theta => {
+            let theta = f.theta.map(|t| t.value).or(c.cut);
+            let shown = theta.map_or_else(|| "NA".into(), |t| num(t, places));
+            readings.push(Reading {
+                value: shown.clone(),
+                caption: "theta".into(),
+                text: format!(
+                    "How much the counts spread beyond Poisson: a row's variance is its expected {} plus the square of that over theta. A smaller theta means more spread; a very large one means the counts vary about as Poisson expects.{}",
+                    "count",
+                    f.theta
+                        .and_then(|t| t.se)
+                        .map_or_else(String::new, |se| format!(" Its standard error is {}.", num(se, places)))
+                ),
+            });
+            readings.push(Reading {
+                value: num(c.number, places),
+                caption: "LR χ²".into(),
+                text: "The likelihood-ratio test of the extra spread: twice the gap between the negative binomial model's log likelihood and the Poisson model's, on 1 degree of freedom, its p-value halved because Poisson sits on the edge of the negative binomial (theta at infinity).".into(),
+            });
+            readings.push(p_reading(c));
+            notes.push(plain(
+                "What to look for:",
+                "a p-value of 0.05 or more: the data show no clear extra spread, theta is then poorly pinned down, and a Poisson model may do as well.".into(),
+            ));
+            notes.push(plain(
+                "What a flag does:",
+                "the rate ratios barely change, but a negative binomial model with a theta the data cannot pin down gives wide, unsteady intervals. A Poisson model, read beside it, is simpler.".into(),
+            ));
+            if look {
+                notes.push(try_note("a Poisson model beside this one, to compare the estimates, the standard errors and the AIC."));
+            }
+            (
+                if look {
+                    format!("The data show no clear extra spread over Poisson: theta is {shown}, and the test does not set it apart.")
+                } else {
+                    format!("The counts spread more than a Poisson model allows: theta is {shown}, and the test sets it apart from Poisson.")
+                },
                 format!(
-                    "Score χ²(1) = {} · zeros expected = the sum of exp(−expected count) = {}",
-                    num(c.number, places),
-                    num(expected, 2)
+                    "theta = {shown} · LR χ²(1) = {} · p halved · usual cut: p-value under {P_CUT}",
+                    num(c.number, places)
                 ),
                 EXAMPLE,
-                vec![VAN_DEN_BROEK, CAMERON, HILBE, ASA],
+                vec![HILBE_NB, VENABLES_RIPLEY, CAMERON, ASA],
             )
         }
         CheckKind::Influence => {
@@ -569,6 +755,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
             !look && c.number < UNDER,
         ),
         CheckKind::Counts => crate::rocky::count_fit(look),
+        CheckKind::Theta => crate::rocky::extra_spread(!look),
         CheckKind::Zeros => {
             let how = zeros_of(c).map(|z| z.3);
             crate::rocky::count_zeros(how == Some(Zeros::More), how == Some(Zeros::Fewer))
@@ -581,13 +768,13 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
     };
     Some(Card {
         title: name(kind).into(),
-        context: format!("{} · {}", test(kind), in_model(f)),
+        context: format!("{} · {}", test_of(f, kind), in_model(f)),
         badge: Some(capital(status_words(c.status))),
         lead,
         readings,
         table: None,
         notes,
-        read_more: manual(),
+        read_more: manual(f),
         elsewhere,
         sources,
         actions: if look { remedies(f, kind) } else { Vec::new() },
@@ -620,9 +807,28 @@ fn yours() -> Note {
 /// with the line where the two are equal.
 fn spread_picture(f: &LmFacts) -> Option<Picture> {
     let points: Vec<[f64; 2]> = f.spread.iter().map(|g| [g[0], g[1]]).collect();
+    // a negative binomial model's variance is the mean plus its square over
+    // theta: a curve in place of the line
+    let curve = match f.theta {
+        Some(t) if f.is_negbin() && points.len() >= 3 => {
+            let hi = points.iter().map(|p| p[0]).fold(0.0_f64, f64::max);
+            (0..=40)
+                .map(|i| {
+                    let x = hi * f64::from(i) / 40.0;
+                    [x, x + x * x / t.value]
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
     (points.len() >= 3).then(|| Picture {
         points,
-        line: Some((0.0, 1.0)),
+        line: if f.is_negbin() {
+            None
+        } else {
+            Some((0.0, 1.0))
+        },
+        curve,
         x_label: "Average expected count".into(),
         y_label: "Average squared miss (the variance)".into(),
         ..Picture::default()
@@ -638,8 +844,15 @@ fn spread_seen(f: &LmFacts) -> Option<String> {
     }
     let above = f.spread.iter().filter(|g| g[1] > g[0]).count();
     Some(format!(
-        "each dot is a group of about {} rows with similar expected counts: its place across is the group's average expected count, its height the average squared miss, an estimate of the variance there. On the dashed line the two are equal, as a Poisson model assumes. {above} of the {k} dots sit above it. In the group with the highest expected counts the variance is {} times the mean ({} against {}).",
+        "each dot is a group of about {} rows with similar expected counts: its place across is the group's average expected count, its height the average squared miss, an estimate of the variance there. {} {above} of the {k} dots sit above it. In the group with the highest expected counts the variance is {} times the mean ({} against {}).",
         whole(first.get(2).copied().unwrap_or(0.0)),
+        match f.theta {
+            Some(t) if f.is_negbin() => format!(
+                "On the curve the variance is the mean plus its square over theta ({}), as the negative binomial model assumes.",
+                num(t.value, 2)
+            ),
+            _ => "On the dashed line the two are equal, as a Poisson model assumes.".to_string(),
+        },
         num(last.get(1).copied().unwrap_or(0.0) / last.first().copied().unwrap_or(1.0).max(f64::MIN_POSITIVE), 2),
         num(last.get(1).copied().unwrap_or(0.0), 2),
         num(last.first().copied().unwrap_or(0.0), 2),
@@ -712,17 +925,25 @@ fn zeros_picture(f: &LmFacts, look: bool) -> Option<Picture> {
 /// then independence, which comes from the design.
 pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
     let mut rows = Vec::new();
-    for kind in ORDER {
+    let order: &[CheckKind] = if f.is_negbin() { &NB_ORDER } else { &ORDER };
+    for &kind in order {
         let Some(c) = f.check(kind) else { continue };
         let w = words(kind);
+        let (assumption, p_values) = match (f.is_negbin(), kind) {
+            (true, CheckKind::Dispersion) => (
+                "Variance follows the model",
+                "Too small when the counts vary more than the model allows (too large when less)",
+            ),
+            _ => (w.assumption, w.p_values),
+        };
         rows.push(Assumption {
-            name: w.assumption,
+            name: assumption,
             kind: Some(kind),
             status: c.status,
-            result: format!("{} · {}", test(kind), verdict(c)),
+            result: format!("{} · {}", test_of(f, kind), verdict(c)),
             why: why(f, kind),
             estimates: w.estimates,
-            p_values: w.p_values,
+            p_values,
             try_it: if c.status == CheckStatus::Look {
                 try_it(f, kind)
             } else {
@@ -966,5 +1187,91 @@ mod tests {
             why(&f, CheckKind::Counts),
             "not flagged: the deviance fits its df"
         );
+    }
+
+    /// A negative binomial model's lines: theta, a spread check without the
+    /// regression test, and zeros expected by the negative binomial.
+    const NB: &str = "kind\tnegbin\n\
+        formula\tclaims ~ age + offset(log(years))\n\
+        response\tclaims\t\n\
+        data\tcl\n\
+        n\t40\n\
+        df\t1\t38\n\
+        pearson\t52\n\
+        offset\tlog(years)\n\
+        theta\t1.8\t0.5\t25\t0.00001\n\
+        object\tfit\n\
+        call\tMASS::glm.nb(formula = claims ~ age + offset(log(years)), data = cl)\n\
+        counts\t12\t40\t2.1\t9\t6.5\t0.6\n\
+        term\t(Intercept)\t-1\t0.2\t-5\t0.00001\t-1.4\t-0.6\tNA\tNA\tNA\t\n\
+        term\tage\t0.03\t0.01\t3\t0.003\t0.01\t0.05\tNA\t8\t40\t\n\
+        check\tdispersion\tlook\t1.8\tNA\t38\tNA\t1.5\t\n\
+        var\t0.8\t0.9\t10\n\
+        var\t1.5\t2.5\t10\n\
+        var\t2.5\t5\t10\n\
+        var\t4\t12\t10\n\
+        check\ttheta\tfine\t25\t0.00001\t1\tNA\t1.8\t\n\
+        check\tcounts\tfine\t40\t0.4\t38\tNA\tNA\t\n\
+        check\tzeros\tlook\t6\t0.014\t12\t40\t6.5\t\n\
+        cnt\t0\t12\t6.5\n\
+        cnt\t1\t8\t9.1\n\
+        cnt\t2\t6\t8\n\
+        check\toffset\tdesign\t0.5\tNA\t-0.7\t1.6\tNA\tlog(years)\n";
+
+    #[test]
+    fn a_negative_binomial_models_checks_speak_of_theta_and_the_negative_binomial() {
+        let f = parse_lm(NB).unwrap_or_default();
+        assert_eq!(f.checks.len(), 5);
+        let rows = assumptions(&f);
+        let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
+        assert_eq!(
+            names,
+            [
+                "Counts spread beyond Poisson",
+                "Variance follows the model",
+                "Log-linear form",
+                "No excess zeros",
+                "Exposure counted by the offset",
+                "Independent counts"
+            ]
+        );
+        assert_eq!(
+            why(&f, CheckKind::Theta),
+            "not flagged: theta 1.80, more spread than Poisson (p-value 0.00001)"
+        );
+        assert_eq!(why(&f, CheckKind::Zeros), "12 zeros against 6.5 expected");
+        let c = card(&f, CheckKind::Theta, 2).unwrap_or_else(|| panic!("no card"));
+        assert_eq!(c.read_more.slug, "u-reading-a-negative-binomial-model");
+        assert_eq!(c.elsewhere.url, crate::poisson::UCLA_NEGBIN_R);
+        assert!(
+            c.lead
+                .starts_with("The counts spread more than a Poisson model allows: theta is 1.80"),
+            "{}",
+            c.lead
+        );
+        let c = card(&f, CheckKind::Dispersion, 2).unwrap_or_else(|| panic!("no card"));
+        let t = all_text(&c);
+        assert!(
+            t.contains("vary more than a negative binomial model expects"),
+            "{t}"
+        );
+        assert!(
+            !t.contains("Cameron and Trivedi's test") && !t.contains("quasi-Poisson"),
+            "{t}"
+        );
+        assert_eq!(c.elsewhere.url, crate::poisson::UCLA_NEGBIN_R);
+        assert!(c
+            .picture
+            .is_some_and(|p| p.line.is_none() && p.curve.len() > 10));
+        let c = card(&f, CheckKind::Zeros, 2).unwrap_or_else(|| panic!("no card"));
+        let t = all_text(&c);
+        assert!(t.contains("gap χ²") && t.contains("rough test"), "{t}");
+        assert_eq!(c.elsewhere.url, crate::poisson::UCLA_NEGBIN_R);
+        // the steps a flagged zeros check offers are the negative binomial's
+        let labels: Vec<String> = remedies(&f, CheckKind::Zeros)
+            .into_iter()
+            .map(|r| r.label)
+            .collect();
+        assert_eq!(labels, ["Counts seen and expected"]);
     }
 }

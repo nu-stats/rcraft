@@ -378,7 +378,15 @@ local({
     identical(class(v), "summary.glm") && inherits(fam, "family") &&
       identical(fam$family, "poisson") && identical(fam$link, "log")
   }
-  glm_summary <- function(v) logit_summary(v) || poisson_summary(v)
+  # P8.7o negative binomial: the summary of `MASS::glm.nb` (negative binomial,
+  # log link); its call and family differ from glm()'s, its numbers do not.
+  negbin_summary <- function(v) {
+    fam <- v$family
+    inherits(v, "summary.negbin") && inherits(v, "summary.glm") &&
+      inherits(fam, "family") && identical(fam$link, "log") &&
+      is.numeric(v$theta) && length(v$theta) == 1L && is.finite(v$theta) && v$theta > 0
+  }
+  glm_summary <- function(v) logit_summary(v) || poisson_summary(v) || negbin_summary(v)
   # A logistic model's numbers (P8.7o), in the lines lm_facts() writes, with
   # `kind logit`: the term lines carry z in t's place and a Wald 95% interval
   # (estimate +/- qnorm(0.975) SE, the one z and p agree with), and the fit is
@@ -391,7 +399,8 @@ local({
   # `pearson` (Pearson's chi-square) and `counts` (see glm_poisson()).
   glm_facts <- function(v) {
     if (!glm_summary(v)) return("")
-    poisson <- poisson_summary(v)
+    negbin <- negbin_summary(v)
+    poisson <- poisson_summary(v) || negbin
     cf <- v$coefficients
     tt <- v$terms
     if (!is.matrix(cf) || ncol(cf) < 4L || nrow(cf) == 0L || nrow(cf) > 500L ||
@@ -424,7 +433,7 @@ local({
     found <- tryCatch(glm_model(v), error = function(e) NULL)
     m <- if (is.null(found)) NULL else found$m
     out <- c(
-      line("kind", if (poisson) "poisson" else "logit"),
+      line("kind", if (negbin) "negbin" else if (poisson) "poisson" else "logit"),
       line("formula", word(deparse(stats::formula(tt), width.cutoff = 500L, nlines = 1L))),
       line("response", y, label_of(y)),
       line("data", if (is.name(v$call$data)) word(as.character(v$call$data)) else ""),
@@ -440,7 +449,7 @@ local({
     # the outcome as 0/1 rows: McFadden's R-squared, and how many are yes
     mm <- NULL
     if (poisson) {
-      out <- c(out, tryCatch(glm_poisson(v, tt, found, num, word, line),
+      out <- c(out, tryCatch(glm_poisson(v, tt, found, num, word, line, negbin),
                              error = function(e) character()))
       if (!is.null(m)) mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
     } else if (!is.null(m)) {
@@ -504,7 +513,7 @@ local({
     # lm_facts() sends it: the coefficients' covariance and each numeric
     # predictor's range in the data frame; a Poisson model's shelf also
     # takes the counts' groups and points (P8.7o Poisson step 3)
-    if (poisson && !is.null(m)) {
+    if (poisson && !negbin && !is.null(m)) {
       out <- c(out, tryCatch(glm_poisson_shelf(m, mm, xnames, num, word, line),
                              error = function(e) character()))
     }
@@ -533,9 +542,30 @@ local({
   # counts of an unweighted outcome: how many are zero, their mean and largest,
   # and how many zeros the model expects (the sum of dpois(0, fitted)). The
   # dispersion the cards read is Pearson's chi-square over the residual df.
-  glm_poisson <- function(v, tt, found, num, word, line) {
+  # P8.7o negative binomial: the same for a `glm.nb` model, whose zeros are
+  # expected by dnbinom(0, size = theta, mu = fitted), and with a `theta` line
+  # (theta, its SE, and the likelihood-ratio test of the extra spread against
+  # the Poisson model of the same formula, its p halved).
+  glm_poisson <- function(v, tt, found, num, word, line, negbin = FALSE) {
     out <- character()
     m <- if (is.null(found)) NULL else found$m
+    theta <- if (negbin) v$theta else NA_real_
+    p0_of <- function(mu) {
+      if (negbin) stats::dnbinom(0, size = theta, mu = mu) else stats::dpois(0, mu)
+    }
+    if (negbin) {
+      lrp <- NA_real_
+      lrx <- NA_real_
+      if (!is.null(m)) {
+        pf <- tryCatch(stats::glm.fit(stats::model.matrix(m), m$y, offset = m$offset,
+                                      family = stats::poisson()), error = function(e) NULL)
+        if (!is.null(pf) && is.finite(pf$aic)) {
+          lrx <- max(0, 2 * (as.numeric(stats::logLik(m)) - (pf$rank - pf$aic / 2)))
+          lrp <- stats::pchisq(lrx, 1, lower.tail = FALSE) / 2
+        }
+      }
+      out <- c(out, line("theta", num(theta), num(v$SE.theta), num(lrx), num(lrp)))
+    }
     text <- function(e) paste(deparse(e, width.cutoff = 500L, nlines = 1L), collapse = " ")
     off <- character()
     oi <- attr(tt, "offset")
@@ -553,13 +583,14 @@ local({
       w <- m$prior.weights
       if (is.numeric(y) && length(y) > 0L && all(is.finite(y)) && (is.null(w) || all(w == 1))) {
         out <- c(out, line("counts", num(sum(y == 0)), num(length(y)), num(mean(y)),
-                           num(max(y)), num(sum(stats::dpois(0, stats::fitted(m)))),
+                           num(max(y)), num(sum(p0_of(stats::fitted(m)))),
                            num(mean(stats::fitted(m) < 5))))
       }
       # P8.7o Poisson step 2: the model's object or call (for the steps) and
       # the checks of an unweighted model
       out <- c(out, line("object", word(found$obj)), line("call", found$call))
-      out <- c(out, tryCatch(poisson_checks(m, paste(off, collapse = " + "), num, word, line),
+      out <- c(out, tryCatch(poisson_checks(m, paste(off, collapse = " + "), num, word, line,
+                                            if (negbin) list(theta = theta, lr = lrx, p = lrp) else NULL),
                              error = function(e) character()))
     }
     out
@@ -613,7 +644,18 @@ local({
   # fitted count, average squared miss, rows), `cnt` lines (a count from 0 to
   # 10, rows observed with it, rows expected with it) and `pt`/`smooth` lines
   # (linear predictor, standardized Pearson residual, Cook's distance, lowess).
-  poisson_checks <- function(m, offset_text, num, word, line) {
+  # P8.7o negative binomial: for a `glm.nb` model (`nb` = its theta and the
+  # likelihood-ratio test against the Poisson fit) the same lines, with
+  # - dispersion: Pearson's chi-square over the df against the negative
+  #   binomial's own variance, no test (only the cut of 1.5)
+  # - theta: number = the likelihood-ratio chi-square of the extra spread
+  #   against Poisson, p = its p halved, df1 = 1, cut = theta; worth a look
+  #   when p is 0.05 or more (Poisson may do)
+  # - zeros: expected by dnbinom; number = (zeros - expected)^2 over the sum
+  #   of p0 (1 - p0), p on 1 df (a rough gap test), worth a look when there
+  #   are more zeros than expected and p is under 0.05
+  # and `cnt` lines from dnbinom.
+  poisson_checks <- function(m, offset_text, num, word, line, nb = NULL) {
     out <- character()
     w <- m$prior.weights
     if (!(is.null(w) || all(w == 1)) || m$rank < 1L) return(out)
@@ -639,7 +681,9 @@ local({
       ratio <- sum(pe^2) / df
       aux <- ((y - mu)^2 - y) / mu
       sa <- stats::sd(aux)
-      if (is.finite(sa) && sa > 0) {
+      if (!is.null(nb)) {
+        out <- c(out, check("dispersion", ratio > 1.5, ratio, NA, df, NA, 1.5))
+      } else if (is.finite(sa) && sa > 0) {
         a <- mean(aux)
         se <- sa / sqrt(n)
         tv <- a / se
@@ -659,6 +703,11 @@ local({
         }, ""))
       }
     }
+    # the extra spread over Poisson, tested (negative binomial)
+    if (!is.null(nb) && is.finite(nb$lr)) {
+      out <- c(out, check("theta", is.finite(nb$p) && nb$p >= 0.05, nb$lr, nb$p, 1, NA,
+                          nb$theta))
+    }
     # the deviance goodness of fit
     dev <- m$deviance
     if (df >= 1L && is.finite(dev)) {
@@ -666,10 +715,17 @@ local({
       out <- c(out, check("counts", pv < 0.05, dev, pv, df))
     }
     # zeros: observed against expected, and van den Broek's score test
-    p0 <- exp(-mu)
+    p0 <- if (is.null(nb)) exp(-mu) else stats::dnbinom(0, size = nb$theta, mu = mu)
     zeros <- sum(y == 0)
     expected <- sum(p0)
-    if (has_int && all(p0 > 1e-300)) {
+    if (!is.null(nb)) {
+      v0 <- sum(p0 * (1 - p0))
+      if (is.finite(v0) && v0 > 0) {
+        s <- (zeros - expected)^2 / v0
+        pv <- stats::pchisq(s, 1, lower.tail = FALSE)
+        out <- c(out, check("zeros", zeros > expected && pv < 0.05, s, pv, zeros, n, expected))
+      }
+    } else if (has_int && all(p0 > 1e-300)) {
       u <- sum((y == 0) / p0 - 1)
       info <- sum((1 - p0) / p0) - sum(mu)
       if (is.finite(u) && is.finite(info) && info > 0) {
@@ -681,7 +737,8 @@ local({
     top <- min(10, max(y))
     if (all(y == round(y)) && top >= 1) {
       out <- c(out, vapply(0:top, function(v) {
-        line("cnt", num(v), num(sum(y == v)), num(sum(stats::dpois(v, mu))))
+        d <- if (is.null(nb)) stats::dpois(v, mu) else stats::dnbinom(v, size = nb$theta, mu = mu)
+        line("cnt", num(v), num(sum(y == v)), num(sum(d)))
       }, ""))
     }
     # cases that pull the fit: Cook's distance over 4/n
@@ -942,7 +999,8 @@ local({
     })
   }
   glm_model <- function(v) {
-    model_of(v, "glm", c("glm", "lm"), function(m) {
+    nb <- inherits(v, "summary.negbin")
+    model_of(v, if (nb) "glm.nb" else "glm", if (nb) c("negbin", "glm", "lm") else c("glm", "lm"), function(m) {
       isTRUE(all.equal(unname(stats::residuals(m, type = "deviance")),
                        unname(v$deviance.resid)))
     })
@@ -965,13 +1023,22 @@ local({
     }
     cl <- v$call
     constant <- function(a) is.name(a) || (is.atomic(a) && length(a) <= 1L)
-    plain <- is.call(cl) && stats_fn(cl[[1L]], fun) && all(vapply(as.list(cl)[-1L], function(a) {
+    # glm.nb: MASS's own, written `MASS::glm.nb`, or `glm.nb` once MASS is attached
+    mass_fn <- function(f, name) {
+      identical(f, call("::", quote(MASS), as.name(name))) ||
+        (identical(f, as.name(name)) &&
+           identical(get0(name, envir = globalenv()), get(name, envir = asNamespace("MASS"))))
+    }
+    is_glm <- fun %in% c("glm", "glm.nb")
+    fn_ok <- is.call(cl) &&
+      (if (identical(fun, "glm.nb")) mass_fn(cl[[1L]], fun) else stats_fn(cl[[1L]], fun))
+    plain <- fn_ok && all(vapply(as.list(cl)[-1L], function(a) {
       constant(a) || (is.call(a) && identical(a[[1L]], as.name("~"))) ||
         (identical(fun, "glm") && is.call(a) &&
            (stats_fn(a[[1L]], "binomial") || stats_fn(a[[1L]], "poisson")) &&
            all(vapply(as.list(a)[-1L], function(x) is.atomic(x) && length(x) <= 1L, TRUE))) ||
         # an offset of base R's log() of a name: `offset = log(days)`
-        (identical(fun, "glm") && is.call(a) && length(a) == 2L && is.name(a[[2L]]) &&
+        (is_glm && is.call(a) && length(a) == 2L && is.name(a[[2L]]) &&
            identical(a[[1L]], as.name("log")) &&
            identical(get0("log", envir = globalenv()), base::log))
     }, TRUE))
