@@ -20,7 +20,7 @@ use rcraft_rcodegen::{
 };
 use rcraft_rhost::{find_installs, Env, SessionConfig};
 
-const PACKAGES: &[&str] = &["readxl", "haven", "arrow"];
+const PACKAGES: &[&str] = &["readxl", "haven", "arrow", "nanoparquet"];
 
 /// The fingerprint function, shared with the browser check.
 const FINGERPRINT: &str = include_str!("../../rdata/fixtures/formats/fingerprint.R");
@@ -159,10 +159,6 @@ fn webr_check_script() {
         }
         let code = read_and_print(dir, file).unwrap_or_default();
         assert!(!code.is_empty(), "no import for {file}");
-        let code = code.replace(
-            "as.data.frame(arrow::read_parquet(",
-            "as.data.frame(nanoparquet::read_parquet(",
-        );
         script.push_str(&format!("cat(\"== {file}\\n\")\n{code}\ncat(\"\\n\")\n"));
     }
     assert!(std::fs::write(out, script).is_ok());

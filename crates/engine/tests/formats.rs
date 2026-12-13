@@ -493,6 +493,11 @@ fn parquet_and_feather_files_import_with_their_types() {
     let Some(mut e) = engine_with("arrow") else {
         return;
     };
+    let (_, nano) = ask(&mut e, &package_check_code("nanoparquet"));
+    if nano.trim() != "yes" {
+        eprintln!("skipped: the R package nanoparquet is not installed");
+        return;
+    }
     let d = dir();
     let (pq, ft) = (d.join("t.parquet"), d.join("t.feather"));
     let make = format!(
@@ -547,4 +552,4 @@ fn parquet_and_feather_files_import_with_their_types() {
 }
 
 /// The packages these checks use, recorded with R's version.
-const PACKAGES: &[&str] = &["readxl", "haven", "arrow"];
+const PACKAGES: &[&str] = &["readxl", "haven", "arrow", "nanoparquet"];

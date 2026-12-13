@@ -175,6 +175,8 @@ rest of Phase 3) and add about **3 to 4 sessions** for formats.
    `arrow`, which is a large compiled package that some locked-down machines refuse to load,
    per `plan/data-bridge.md`). If nanoparquet is not in the repository, Parquet is marked
    "desktop only", with the reason, as the web plan already says.
+   **Built 2026-12-13** (`plan/status.d/P8.5.3h.md`): nanoparquet in both editions; Feather and
+   saving as Parquet keep `arrow`.
 6. **Feather** (optional, later): desktop only for now. If wanted, a small Rust conversion with
    `arrow-ipc` to a Parquet or CSV that step 5 or text reading can open, with the cost in section 5.
 7. **Folders and several files at once** (1 session). A do-file's sibling data files, and a SAS

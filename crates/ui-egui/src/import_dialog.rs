@@ -1174,7 +1174,7 @@ mod tests {
             ("a.sav", "haven"),
             ("a.sas7bdat", "haven"),
             ("a.xpt", "haven"),
-            ("a.parquet", "arrow"),
+            ("a.parquet", "nanoparquet"),
             ("a.feather", "arrow"),
         ];
         for (file, package) in cases {
