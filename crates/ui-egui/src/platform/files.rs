@@ -84,6 +84,13 @@ pub(crate) fn reads_feather() -> bool {
     current::reads_feather()
 }
 
+/// Whether R installs packages from CRAN here. In a browser they come from
+/// webR's own package site, for this page only (`bootstrap.R` points
+/// `install.packages` there).
+pub(crate) fn installs_from_cran() -> bool {
+    current::installs_from_cran()
+}
+
 /// Whether the file at `path` is large for this edition: a browser gives R
 /// limited memory, so reading a file this big can take minutes or fail.
 pub(crate) fn is_large(path: &Path) -> bool {
@@ -134,6 +141,10 @@ mod desktop {
     pub(super) fn receive_dropped(_name: &str, _bytes: &[u8]) {}
 
     pub(super) fn reads_feather() -> bool {
+        true
+    }
+
+    pub(super) fn installs_from_cran() -> bool {
         true
     }
 
@@ -443,6 +454,10 @@ mod web {
     }
 
     pub(super) fn reads_feather() -> bool {
+        false
+    }
+
+    pub(super) fn installs_from_cran() -> bool {
         false
     }
 

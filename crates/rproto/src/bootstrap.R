@@ -1306,6 +1306,16 @@ local({
     where <- attach(NULL, name = "rcraft:session")
     assign(".rcraft_put", put, envir = where)
     assign(".rcraft_run", run, envir = where)
+    # In a browser (webR) packages come from webR's own package site, not
+    # from CRAN: install.packages() hands the names to webR's installer. Only
+    # this one function: webR's shim_install() also replaces library() and
+    # requireNamespace(), which then return NULL for a missing package.
+    if (requireNamespace("webr", quietly = TRUE)) {
+      assign("install.packages", function(pkgs, ...) {
+        webr::install(as.character(pkgs))
+        invisible()
+      }, envir = where)
+    }
     emit("READY", R.version.string, Sys.getpid())
     return(invisible())
   }

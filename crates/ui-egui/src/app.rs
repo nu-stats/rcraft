@@ -2339,7 +2339,12 @@ impl App {
             }
             None => None,
         };
-        if let Some(path) = dropped.or(received) {
+        // a SAS format catalogue picked or dropped while a SAS file is open
+        // belongs to that file
+        let arrived = dropped
+            .or(received)
+            .filter(|p| !self.import.take_catalog(p));
+        if let Some(path) = arrived {
             let ext = path
                 .extension()
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())

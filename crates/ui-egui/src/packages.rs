@@ -19,8 +19,13 @@ pub(crate) fn saved_mirror() -> String {
         .unwrap_or_else(|| rcraft_engine::package_index::saved_mirror(&env))
 }
 
-/// R code that installs `packages` into RCraft's library, from the saved mirror.
+/// R code that installs `packages` into RCraft's library, from the saved mirror
+/// (in a browser, from webR's package site).
 pub(crate) fn install_code(packages: &[&str], library: Option<&str>) -> String {
+    if !crate::platform::installs_from_cran() {
+        return rcraft_rcodegen::packages::install_here_code(packages)
+            .unwrap_or_else(|why| format!("stop({})", r_string(&why)));
+    }
     install_code_from(packages, library, &saved_mirror())
 }
 
