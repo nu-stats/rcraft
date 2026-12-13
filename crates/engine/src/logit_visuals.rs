@@ -273,7 +273,7 @@ pub fn or_tick(x: f64) -> String {
 
 /// A p value as APA writes it: three decimals without the leading zero,
 /// "< .001" below that.
-fn p_text(p: f64) -> String {
+pub(crate) fn p_text(p: f64) -> String {
     if !p.is_finite() {
         "NA".into()
     } else if p < 0.001 {
@@ -300,7 +300,7 @@ pub struct OddsRow {
 }
 
 /// The step of each slope, in [`LmFacts::slopes`]' order, and its words.
-fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String)> {
+pub(crate) fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String)> {
     let per = if c.per == Per::Sd && !sd_ok(f) {
         Per::Unit
     } else {
@@ -428,7 +428,7 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> String {
 }
 
 /// A divisor said roughly: 2723 → "2,700", 3.4 → "3.4".
-fn about(x: f64) -> String {
+pub(crate) fn about(x: f64) -> String {
     if x >= 100.0 && x.is_finite() {
         let unit = 10f64.powi(x.log10().floor() as i32 - 1);
         let digits = format!("{:.0}", (x / unit).round() * unit);
@@ -451,7 +451,7 @@ fn about(x: f64) -> String {
 pub const HOW: &str = "\n\nHow to read it: ";
 
 /// How many predictors a reading names before it points to the figure.
-const MAX_SAID: usize = 3;
+pub(crate) const MAX_SAID: usize = 3;
 
 /// "Weight (1,000 lb)" → "weight (1,000 lb)", for the middle of a sentence;
 /// a name that starts with two capitals (an abbreviation) is kept.
@@ -466,7 +466,7 @@ pub(crate) fn lower_first(label: &str) -> String {
 }
 
 /// "per 1 SD (0.98)" → "1 SD more (0.98)"; "per 10" → "10 more".
-fn step_more(per: &str) -> String {
+pub(crate) fn step_more(per: &str) -> String {
     let step = per.strip_prefix("per ").unwrap_or(per);
     match step.split_once(" (") {
         Some((a, b)) => format!("{a} more ({b}"),
@@ -581,7 +581,7 @@ pub struct ChanceChart {
     pub y_span: Option<(f64, f64)>,
 }
 
-fn setting<'a>(set: &'a [Setting], name: &str) -> Option<&'a Setting> {
+pub(crate) fn setting<'a>(set: &'a [Setting], name: &str) -> Option<&'a Setting> {
     set.iter().find(|s| s.name == name)
 }
 
@@ -631,7 +631,7 @@ pub fn chance_reading(f: &LmFacts, along: &str, places: usize) -> String {
 
 /// The decimals a value of predictor `name` is shown with: as many as its
 /// spread needs.
-fn spread_places(f: &LmFacts, name: &str) -> usize {
+pub(crate) fn spread_places(f: &LmFacts, name: &str) -> usize {
     match f.slopes().find(|t| t.name == name).and_then(|t| t.sd) {
         Some(s) if s >= 10.0 => 0,
         Some(s) if s >= 1.0 => 1,
@@ -641,7 +641,7 @@ fn spread_places(f: &LmFacts, name: &str) -> usize {
 
 /// ", with horsepower held at its mean (147)", or the same for several, or
 /// nothing when every predictor is in `moving`.
-fn held_at_means(f: &LmFacts, set: &[Setting], moving: &[&str]) -> String {
+pub(crate) fn held_at_means(f: &LmFacts, set: &[Setting], moving: &[&str]) -> String {
     let held: Vec<&Setting> = set
         .iter()
         .filter(|s| !moving.contains(&s.name.as_str()))
@@ -768,7 +768,7 @@ pub fn levels_reading(f: &LmFacts, c: &Choices) -> String {
 
 /// "Weight (1,000 lb)" → "weight": a predictor's name for a sentence,
 /// without its unit.
-fn plain_name(label: &str) -> String {
+pub(crate) fn plain_name(label: &str) -> String {
     let name = match label.split_once(" (") {
         Some((a, _)) if label.ends_with(')') && !a.is_empty() => a,
         _ => label,
@@ -776,7 +776,7 @@ fn plain_name(label: &str) -> String {
     lower_first(name)
 }
 
-fn upper_first(s: &str) -> String {
+pub(crate) fn upper_first(s: &str) -> String {
     let mut chars = s.chars();
     chars
         .next()
@@ -938,7 +938,7 @@ fn example_pct(p: f64) -> String {
 
 /// A coefficient or product with four significant digits: 18.87, 8.083,
 /// 0.03626.
-fn sig(x: f64) -> String {
+pub(crate) fn sig(x: f64) -> String {
     let a = x.abs();
     let d = if a > 0.0 && a.is_finite() {
         (3 - a.log10().floor() as i32).clamp(0, 6) as usize

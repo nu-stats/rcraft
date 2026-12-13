@@ -34,6 +34,13 @@ pub enum Viz {
     Misses,
     OddsTable,
     ChanceIf,
+    // a Poisson model's tiles (P8.7o Poisson step 3, [`crate::poisson_visuals`])
+    RateRatio,
+    Count,
+    CountAtLevels,
+    CountsSeen,
+    RateTable,
+    CountIf,
 }
 
 impl Viz {
@@ -55,14 +62,27 @@ impl Viz {
         Viz::OddsTable,
         Viz::ChanceIf,
     ];
+    /// A Poisson model's tiles.
+    pub const POISSON: [Viz; 6] = [
+        Viz::RateRatio,
+        Viz::Count,
+        Viz::CountAtLevels,
+        Viz::CountsSeen,
+        Viz::RateTable,
+        Viz::CountIf,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Viz::Coef => "Coefficient plot",
             Viz::Predicted => "Predicted outcome",
             Viz::Resid => "Residuals vs fitted",
-            Viz::Table | Viz::OddsTable => "Table for a paper",
-            Viz::WhatIf | Viz::ChanceIf => "What would it predict?",
+            Viz::Table | Viz::OddsTable | Viz::RateTable => "Table for a paper",
+            Viz::WhatIf | Viz::ChanceIf | Viz::CountIf => "What would it predict?",
+            Viz::RateRatio => "Rate ratios",
+            Viz::Count => "Expected count",
+            Viz::CountAtLevels => "Count at chosen levels",
+            Viz::CountsSeen => "Counts seen and expected",
             Viz::OddsRatio => "Odds ratios",
             Viz::Chance => "Predicted chance",
             Viz::AtLevels => "Chance at chosen levels",
@@ -86,6 +106,12 @@ impl Viz {
             Viz::Misses => "Average miss, 95% bounds",
             Viz::OddsTable => "APA style, odds ratios",
             Viz::ChanceIf => "Move a slider, read the chance",
+            Viz::RateRatio => "Multiplies the count, 95% intervals",
+            Viz::Count => "Others held at their means",
+            Viz::CountAtLevels => "A line per level of another predictor",
+            Viz::CountsSeen => "Groups of cases, rows per count",
+            Viz::RateTable => "APA style, rate ratios",
+            Viz::CountIf => "Move a slider, read the count",
         }
     }
 
@@ -101,12 +127,21 @@ impl Viz {
                 | Viz::AtLevels
                 | Viz::Calibration
                 | Viz::Misses
+                | Viz::RateRatio
+                | Viz::Count
+                | Viz::CountAtLevels
+                | Viz::CountsSeen
         )
     }
 
     /// Whether the tile is a logistic model's.
     pub fn is_logit(self) -> bool {
         Viz::LOGIT.contains(&self)
+    }
+
+    /// Whether the tile is a Poisson model's.
+    pub fn is_poisson(self) -> bool {
+        Viz::POISSON.contains(&self)
     }
 }
 
@@ -190,6 +225,9 @@ pub fn predictors(f: &LmFacts) -> Vec<&TermFacts> {
 pub fn offered(f: &LmFacts) -> Vec<Viz> {
     if f.is_logistic() {
         return crate::logit_visuals::offered(f);
+    }
+    if f.is_poisson() {
+        return crate::poisson_visuals::offered(f);
     }
     if fit_of(f).line().is_none() || f.slopes().next().is_none() {
         return Vec::new();
@@ -709,6 +747,7 @@ pub fn sources(viz: Viz) -> Vec<&'static str> {
         Viz::Predicted | Viz::WhatIf => vec![GELMAN_HILL],
         Viz::Resid => vec![crate::explain::FOX, GELMAN_HILL],
         Viz::Table => vec![APA_MANUAL, GELMAN_PASARICA],
+        _ if viz.is_poisson() => crate::poisson_visuals::sources(viz),
         _ => crate::logit_visuals::sources(viz),
     }
 }
@@ -726,8 +765,10 @@ pub const ELSEWHERE: Elsewhere = Elsewhere {
 /// What a tile cannot be drawn without, for the line under the shelf when
 /// the shelf is empty.
 pub fn why_none(f: &LmFacts) -> &'static str {
-    if fit_of(f).line().is_none() && f.is_logistic() {
+    if fit_of(f).line().is_none() && (f.is_logistic() || f.is_poisson()) {
         "The shelf needs the model saved as an object, as in fit <- glm(...) then summary(fit)."
+    } else if f.is_poisson() && f.counts.is_none() {
+        "The shelf is for a Poisson model without weights, whose fit RCraft could find again."
     } else if fit_of(f).line().is_none() {
         "The shelf needs the model saved as an object, as in fit <- lm(...) then summary(fit)."
     } else {

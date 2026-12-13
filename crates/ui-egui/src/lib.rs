@@ -23,6 +23,7 @@ mod model_results;
 mod model_shelf;
 mod plan_window;
 mod platform;
+mod poisson_shelf;
 pub(crate) use rcraft_engine::manual;
 mod package_window;
 mod packages;

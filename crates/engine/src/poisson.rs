@@ -90,6 +90,20 @@ pub fn exposure(f: &LmFacts) -> Option<String> {
 /// "expected number of carburetors" for a label that begins "Number of", or
 /// "expected rate of carb" when the model has an offset.
 fn quantity(f: &LmFacts) -> String {
+    quantity_of(f, !f.offset.is_empty())
+}
+
+/// "expected count of carb" whatever the offset.
+pub(crate) fn count_quantity(f: &LmFacts) -> String {
+    quantity_of(f, false)
+}
+
+/// "expected rate of carb" whatever the offset.
+pub(crate) fn rate_quantity(f: &LmFacts) -> String {
+    quantity_of(f, true)
+}
+
+fn quantity_of(f: &LmFacts, rate: bool) -> String {
     let y = response_words(f);
     let lower = y.to_lowercase();
     let core = ["number of ", "count of ", "counts of "]
@@ -97,11 +111,11 @@ fn quantity(f: &LmFacts) -> String {
         .find(|p| lower.starts_with(**p))
         .and_then(|p| y.get(p.len()..))
         .filter(|c| !c.trim().is_empty());
-    match (f.offset.is_empty(), core) {
-        (true, Some(c)) => format!("expected number of {c}"),
-        (true, None) => format!("expected count of {y}"),
-        (false, Some(c)) => format!("expected rate of {c}"),
-        (false, None) => format!("expected rate of {y}"),
+    match (rate, core) {
+        (false, Some(c)) => format!("expected number of {c}"),
+        (false, None) => format!("expected count of {y}"),
+        (true, Some(c)) => format!("expected rate of {c}"),
+        (true, None) => format!("expected rate of {y}"),
     }
 }
 

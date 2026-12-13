@@ -15,14 +15,15 @@ use rcraft_rcodegen::{is_syntactic, r_string};
 use crate::model_checks::Fit;
 
 /// Most predictors one picture or table names.
-const MAX_NAMES: usize = 30;
+pub(crate) const MAX_NAMES: usize = 30;
 /// Points along a curve, as in [`crate::model_shelf::CURVE_POINTS`].
 pub const CURVE_POINTS: usize = crate::model_shelf::CURVE_POINTS;
 /// The lines' colors in "Chance at chosen levels", in order.
-const LINE_COLORS: &str = "c(\"#257de0\", \"#f47230\", \"#00a888\", \"#6a4ce2\", \"#ec4647\")";
+pub(crate) const LINE_COLORS: &str =
+    "c(\"#257de0\", \"#f47230\", \"#00a888\", \"#6a4ce2\", \"#ec4647\")";
 
 /// A number as R code: up to six decimals, no trailing zeros.
-fn r_num(x: f64) -> String {
+pub(crate) fn r_num(x: f64) -> String {
     let text = format!("{x:.6}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text.is_empty() || text == "-" || text == "-0" {
@@ -33,7 +34,7 @@ fn r_num(x: f64) -> String {
 }
 
 /// A named character vector: `c("wt" = "Weight", ...)`.
-fn named_words(pairs: &[(&str, &str)]) -> Option<String> {
+pub(crate) fn named_words(pairs: &[(&str, &str)]) -> Option<String> {
     let items: Vec<String> = pairs
         .iter()
         .take(MAX_NAMES)
@@ -58,7 +59,44 @@ pub enum Scale<'a> {
 /// "no change", "lower odds" to its left and "higher odds" to its right.
 /// `labels` is each predictor's name and the words beside its row.
 pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<String> {
+    ratio_plot(
+        fit,
+        scale,
+        labels,
+        RatioWords {
+            axis: "Multiplies the odds by",
+            lower: "lower odds",
+            higher: "higher odds",
+            title: "Odds ratios with 95% intervals",
+        },
+    )
+}
+
+/// The words round a ratio plot: the axis, what either side of 1 means, the
+/// title.
+#[derive(Clone, Copy, Debug)]
+pub struct RatioWords<'a> {
+    pub axis: &'a str,
+    pub lower: &'a str,
+    pub higher: &'a str,
+    pub title: &'a str,
+}
+
+/// [`odds_plot`] with its own words, for the rate-ratio plot of a Poisson
+/// model: the same figure, the same log scale.
+pub fn ratio_plot(
+    fit: Fit,
+    scale: Scale,
+    labels: &[(&str, &str)],
+    words: RatioWords,
+) -> Option<String> {
     let line = fit.line()?;
+    let (axis, lower, higher, title) = (
+        r_string(words.axis),
+        r_string(&format!("{}   ", words.lower)),
+        r_string(&format!("   {}", words.higher)),
+        r_string(words.title),
+    );
     let labels = named_words(labels)?;
     let k = match scale {
         Scale::Sd => {
@@ -97,15 +135,15 @@ pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<Stri
          op <- graphics::par(mar = c(5, left, 6, 2))\n  \
          on.exit(graphics::par(op), add = TRUE)\n  \
          graphics::plot(or, seq_along(or), log = \"x\", xlim = range(at), ylim = c(0.5, length(or) + 0.5),\n    \
-         pch = 19, xaxt = \"n\", yaxt = \"n\", xlab = \"Multiplies the odds by\", ylab = \"\")\n  \
+         pch = 19, xaxt = \"n\", yaxt = \"n\", xlab = {axis}, ylab = \"\")\n  \
          graphics::axis(1, at = at, labels = format(at, scientific = FALSE, drop0trailing = TRUE, trim = TRUE))\n  \
          graphics::axis(2, at = seq_along(or), labels = labels[names(or)], las = 1, tick = FALSE)\n  \
          graphics::segments(ci[, 1], seq_along(or), ci[, 2], seq_along(or))\n  \
          graphics::abline(v = 1, lty = 2)\n  \
          graphics::mtext(\"no change\", side = 3, at = 1, line = 0.3)\n  \
-         graphics::mtext(\"lower odds   \", side = 3, at = 1, adj = 1, line = 1.4)\n  \
-         graphics::mtext(\"   higher odds\", side = 3, at = 1, adj = 0, line = 1.4)\n  \
-         graphics::title(main = \"Odds ratios with 95% intervals\", line = 3.6)\n}})"
+         graphics::mtext({lower}, side = 3, at = 1, adj = 1, line = 1.4)\n  \
+         graphics::mtext({higher}, side = 3, at = 1, adj = 0, line = 1.4)\n  \
+         graphics::title(main = {title}, line = 3.6)\n}})"
     ))
 }
 
@@ -321,8 +359,15 @@ pub fn odds_table(fit: Fit, labels: &[(&str, &str)]) -> Option<String> {
 /// after the file's path, which the window does not know until the file is
 /// chosen (see [`crate::model_shelf::with_path`]).
 pub fn odds_file_parts(fit: Fit, labels: &[(&str, &str)], ext: &str) -> Option<(String, String)> {
+    file_parts(fit, &table_build(labels)?, ext)
+}
+
+/// The R of a table written to a `csv` or `docx` file, in two halves with the
+/// file's path between them: `build` makes `out` (a data frame) and `note`,
+/// as [`odds_table`]'s does. A Poisson model's table writes its file the
+/// same way.
+pub fn file_parts(fit: Fit, build: &str, ext: &str) -> Option<(String, String)> {
     let line = fit.line()?;
-    let build = table_build(labels)?;
     let write = match ext {
         "csv" => "  utils::write.csv(out, path, row.names = FALSE, fileEncoding = \"UTF-8\")\n",
         "docx" => {
