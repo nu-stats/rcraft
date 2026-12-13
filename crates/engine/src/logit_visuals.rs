@@ -293,7 +293,7 @@ fn p_text(p: f64) -> String {
 pub struct OddsRow {
     pub name: String,
     pub label: String,
-    /// The step the odds ratio is for, in words: "per 1 SD (0.98)".
+    /// The step the odds ratio is for, in words: "per typical change (0.98)".
     pub per: String,
     /// The step in the predictor's own units (1 SD is its SD).
     pub step: f64,
@@ -324,7 +324,7 @@ fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String)> {
             }
             Per::Sd => {
                 let sd = t.sd.unwrap_or(1.0);
-                (sd, format!("per 1 SD ({})", num(sd, places)))
+                (sd, format!("per typical change ({})", num(sd, places)))
             }
             Per::Unit => match unit(&label_of(t)) {
                 Some(_) => (1.0, format!("per {}", in_units(&label_of(t), 1.0, places))),
@@ -515,8 +515,8 @@ pub fn odds_math(f: &LmFacts, c: &Choices, places: usize) -> Vec<[String; 6]> {
         .map(|r| {
             let k = trimmed(num(r.step, places.max(2)));
             let words = r.per.strip_prefix("per ").unwrap_or(&r.per);
-            let step = if words.starts_with("1 SD") {
-                format!("× {k} (1 SD)")
+            let step = if words.starts_with("typical change") {
+                format!("× {k} (typical change)")
             } else if words == k {
                 format!("× {k}")
             } else if words == "1 unit" {
@@ -564,7 +564,7 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     }
     let first = clear.first().copied();
     let lead = match first {
-        None => format!("No clear link with the chance of {yes} for any predictor."),
+        None => format!("No clear link with the chance of {yes} for anything in the model."),
         Some(r) if Some(&r.name) == top.as_ref() && rows.len() > 1 => format!(
             "{} matters most: more {}, {}.",
             upper_first(&plain_name(&r.label)),
@@ -604,14 +604,14 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
         "Right of \"same\" the odds go up; left of it they go down. A faded dot's line crosses \"same\", so the data can't tell up from down.",
     );
     if rows.len() > 1 {
-        how.push_str(" Each is with the other predictors held the same.");
+        how.push_str(" Each is with the other things in the model held the same.");
     }
     let round = c.per == Per::Round;
     if per_sd && round && rows.len() > 1 {
-        how.push_str(" Each dot is for a round step that's easy to picture; which matters most is judged per 1 standard deviation.");
+        how.push_str(" Each dot is for a round step that's easy to picture; which matters most is judged by a typical change in each.");
     } else if !per_sd && rows.len() > 1 {
         how.push_str(
-            " The steps differ in size, so the dots compare only per 1 standard deviation.",
+            " The steps differ in size, so the dots can't be compared; pick Typical change to compare them.",
         );
     }
     let raw = format!(
@@ -653,7 +653,7 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
 fn each_more(r: &OddsRow) -> String {
     let words = plain_name(&r.label);
     let step = r.per.strip_prefix("per ").unwrap_or(&r.per);
-    if let Some((_, sd)) = step.split_once(" SD (") {
+    if let Some(sd) = step.strip_prefix("typical change (") {
         format!(
             "Each {} more {words} (a typical step)",
             sd.trim_end_matches(')')
@@ -1008,7 +1008,7 @@ pub fn levels_of(f: &LmFacts, by: &str, levels: Levels, typed: [f64; 3]) -> Vec<
         Levels::Sd => match (t.mean, t.sd) {
             (Some(m), Some(s)) => vec![
                 (m - s, format!("low ({})", at(m - s))),
-                (m, format!("mean ({})", at(m))),
+                (m, format!("average ({})", at(m))),
                 (m + s, format!("high ({})", at(m + s))),
             ],
             _ => Vec::new(),
@@ -1143,7 +1143,7 @@ pub fn levels_reading(f: &LmFacts, c: &Choices) -> Plain {
         lead,
         text,
         how: format!(
-            "Each line is one level of {by_words}, with its 95% band. The lines sit furthest apart near 50%, where a chance moves most."
+            "Each line is one level of {by_words}; its shaded band shows how sure the line is. The lines sit furthest apart near 50%, where a chance moves most."
         ),
         raw,
         rocky,
@@ -1369,7 +1369,7 @@ pub fn chance_if_reading(f: &LmFacts, values: &[f64]) -> Option<Plain> {
     Some(Plain {
         lead: format!("A {} chance of {yes} at these settings.", pct_said(c.p)),
         text: format!(
-            "In about {} cases like this, the outcome is {yes}; any one case either is or isn't. The 95% interval runs from {} to {}.",
+            "In about {} cases like this, the outcome is {yes}; any one case either is or isn't. The chance itself is likely between {} and {}.",
             in_100(c.p),
             pct_said(c.low),
             pct_said(c.high)
@@ -1703,7 +1703,7 @@ mod tests {
         let sd = odds_rows(&f, &c, 2);
         assert!(sd.iter().any(|r| r.name == "hp"
             && (r.or - 12.0).abs() < 0.1
-            && r.per.starts_with("per 1 SD (68.56")));
+            && r.per.starts_with("per typical change (68.56")));
         // 1 unit is 1 unit: 0.00031 for weight, as R gives it
         c.per = Per::Unit;
         let unit = odds_rows(&f, &c, 2);
@@ -1862,7 +1862,11 @@ mod tests {
         );
         let read = chance_if_reading(&f, &[3.0, 150.0]).unwrap_or_default();
         assert!(read.lead.starts_with("A 51% chance of "), "{}", read.all());
-        assert!(read.text.contains("17% to 85%"), "{}", read.all());
+        assert!(
+            read.text.contains("likely between 17% and 85%"),
+            "{}",
+            read.all()
+        );
         assert!(read.rocky.contains("a 51% chance"), "{}", read.rocky);
         assert!(chance_notes(&f, &[3.0, 150.0])
             .iter()
@@ -1880,7 +1884,7 @@ mod tests {
         let sd = levels_of(&f, "hp", Levels::Sd, c.typed);
         assert_eq!(
             sd.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(),
-            ["low (78)", "mean (147)", "high (215)"]
+            ["low (78)", "average (147)", "high (215)"]
         );
         let read = levels_reading(&f, &c);
         assert!(
@@ -1898,7 +1902,7 @@ mod tests {
         assert!(read.rocky.contains("1% to 14% to 66%"), "{}", read.rocky);
         // R: predict(fit, data.frame(wt = mean(wt), hp = mean(hp)), type = "response")
         let t = levels_table(&f, &c).unwrap_or_default();
-        assert_eq!(t.columns, ["low (78)", "mean (147)", "high (215)"]);
+        assert_eq!(t.columns, ["low (78)", "average (147)", "high (215)"]);
         assert_eq!(t.rows.len(), 3);
         assert_eq!(
             t.rows.get(1).and_then(|r| r.1.get(1)).map(String::as_str),

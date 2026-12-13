@@ -322,7 +322,7 @@ fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choic
             pal,
             "Round step",
             c.per == Per::Round,
-            "A round step for each predictor, such as 100 lb or 10 horsepower, small enough that the change is easy to picture",
+            "A round step for each, such as 100 lb or 10 hp, small enough that the change is easy to picture",
         ) {
             c.per = Per::Round;
         }
@@ -330,9 +330,9 @@ fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choic
             && choice(
                 ui,
                 pal,
-                "1 standard deviation",
+                "Typical change",
                 c.per == Per::Sd,
-                "One standard deviation more of each predictor: the dots can be compared",
+                "A typical change in each (one standard deviation): the dots can be compared",
             )
         {
             c.per = Per::Sd;
@@ -351,7 +351,7 @@ fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choic
             pal,
             "A step I choose",
             c.per == Per::Step,
-            "Type a step for each predictor, such as 10 horsepower",
+            "Type a step for each, such as 10 hp",
         ) {
             c.per = Per::Step;
         }
@@ -396,9 +396,9 @@ fn along_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Cho
                 c.along == s.name
             };
             let hover = if by {
-                "Draw a line at each level of this predictor"
+                "Draw a line at each level of this one"
             } else {
-                "Draw the chance along this predictor"
+                "Draw the chance along this one"
             };
             if choice(ui, pal, &s.label, on, hover) {
                 if by {
@@ -422,14 +422,14 @@ fn level_controls(ui: &mut egui::Ui, pal: &Palette, c: &mut Choices) {
         ui.label(RichText::new("Levels").color(pal.dim));
         for (text, levels, hover) in [
             (
-                "Low, mean, high",
+                "Low, average, high",
                 Levels::Sd,
-                "The mean and one standard deviation either side",
+                "The average, and a typical change below and above it",
             ),
             (
-                "Quartiles",
+                "Quarter points",
                 Levels::Quartiles,
-                "The 25th percentile, the median and the 75th percentile",
+                "The values a quarter, half and three quarters of the way up the data (the quartiles)",
             ),
             (
                 "Values I type",
@@ -595,7 +595,14 @@ fn odds_math_grid(ui: &mut egui::Ui, pal: &Palette, rows: &[[String; 6]]) {
                 .num_columns(6)
                 .spacing([20.0, 4.0])
                 .show(ui, |ui| {
-                    for head in ["", "Coefficient", "× step", "e^", "Odds ratio", "In words"] {
+                    for head in [
+                        "",
+                        "From R (log odds)",
+                        "Times the step",
+                        "Exponentiate",
+                        "Odds ratio",
+                        "In words",
+                    ] {
                         ui.label(RichText::new(head).italics().color(pal.dim));
                     }
                     ui.end_row();

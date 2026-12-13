@@ -174,7 +174,7 @@ pub fn chance_plot(
          {PREDICT}\n  \
          z <- stats::qnorm(0.975)\n  \
          graphics::plot(new${var}, stats::plogis(p$fit), type = \"l\", lwd = 2, ylim = c(0, 1), yaxt = \"n\",\n    \
-         xlab = {}, ylab = {}, main = \"The chance, the other predictors at their means\")\n  \
+         xlab = {}, ylab = {}, main = \"The chance, the other things in the model at their averages\")\n  \
          graphics::lines(new${var}, stats::plogis(p$fit - z * p$se.fit), lty = 2)\n  \
          graphics::lines(new${var}, stats::plogis(p$fit + z * p$se.fit), lty = 2)\n  \
          {PERCENT_Y}\n}})",
@@ -222,7 +222,7 @@ pub fn levels_plot(
          cols <- {LINE_COLORS}[seq_along(at)]\n  \
          z <- stats::qnorm(0.975)\n  \
          graphics::plot(range(x), c(0, 1), type = \"n\", yaxt = \"n\", xlab = {}, ylab = {},\n    \
-         main = \"The chance at chosen levels, the other predictors at their means\")\n  \
+         main = \"The chance at chosen levels, the other things in the model at their averages\")\n  \
          for (i in seq_along(at)) {{\n    \
          new <- data.frame({along} = x, {by} = at[i]{held})\n    \
          {PREDICT}\n    \

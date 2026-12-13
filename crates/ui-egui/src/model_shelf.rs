@@ -581,9 +581,9 @@ fn body(
                     if choice(
                         ui,
                         pal,
-                        "Standardized β",
+                        "Slopes on one scale",
                         open.standardized,
-                        "Slopes in standard deviations: the lengths can be compared",
+                        "Each slope per typical change: the lengths can be compared",
                     ) {
                         open.standardized = true;
                     }
@@ -620,7 +620,7 @@ fn body(
                         pal,
                         &s.label,
                         open.predictor == s.name,
-                        "Draw the outcome along this predictor",
+                        "Draw the outcome along this one",
                     ) {
                         open.predictor = s.name.clone();
                     }
@@ -867,9 +867,9 @@ fn draw_coef(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, standardized: bo
         egui::pos2(plot.center().x, outer.bottom() - 4.0),
         egui::Align2::CENTER_BOTTOM,
         if standardized {
-            "standard deviations of the outcome per standard deviation of the predictor"
+            "typical changes in the outcome, per typical change in each"
         } else {
-            "change in the outcome per unit of the predictor"
+            "change in the outcome per 1 unit of each"
         },
         egui::FontId::proportional(10.0),
         pal.dim,

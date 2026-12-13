@@ -68,14 +68,14 @@ impl Viz {
     /// The line under a tile's title.
     pub fn about(self) -> &'static str {
         match self {
-            Viz::Coef => "Standardized β with 95% intervals",
-            Viz::Predicted => "Others held at their means",
+            Viz::Coef => "Slopes on one scale, with likely ranges",
+            Viz::Predicted => "Others held at their averages",
             Viz::Resid => "Checks the straight line",
             Viz::Table => "APA style, with stars",
             Viz::WhatIf => "Move a slider, read the outcome",
-            Viz::OddsRatio => "Multiplies the odds, 95% intervals",
-            Viz::Chance => "Others held at their means",
-            Viz::AtLevels => "A line per level of another predictor",
+            Viz::OddsRatio => "Multiplies the odds, with likely ranges",
+            Viz::Chance => "Others held at their averages",
+            Viz::AtLevels => "A line per level of another thing in the model",
             Viz::OddsTable => "APA style, odds ratios",
             Viz::ChanceIf => "Move a slider, read the chance",
         }
@@ -312,7 +312,7 @@ pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
     };
     let first = rows.iter().position(|r| !r.null);
     let lead = match first.and_then(|i| rows.get(i).map(|r| (i, r))) {
-        None => format!("No clear link with {y} for any predictor."),
+        None => format!("No clear link with {y} for anything in the model."),
         Some((0, r)) if standardized && rows.len() > 1 => format!(
             "{} matters most: more {}, {}.",
             capital(&words(r)),
@@ -345,7 +345,7 @@ pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
             None => format!("Each 1 more {}", words(r)),
         };
         said.push(format!(
-            "{step} goes with {} {}. The units differ from dot to dot, so the sizes can't be compared; Standardized β puts them on one scale.",
+            "{step} goes with {} {}. The units differ from dot to dot, so the sizes can't be compared; pick Slopes on one scale to compare them.",
             num(r.est.abs(), places),
             higher_lower(f, r.est < 0.0)
         ));
@@ -358,7 +358,7 @@ pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
         ));
     }
     let how = if rows.len() > 1 {
-        "Each dot is with the other predictors held the same. A faded dot's line crosses 0, so the data can't tell up from down.".to_string()
+        "Each dot is with the other things in the model held the same. A faded dot's line crosses 0, so the data can't tell up from down.".to_string()
     } else {
         "A faded dot's line crosses 0, so the data can't tell up from down.".to_string()
     };
@@ -558,7 +558,7 @@ pub fn curve_reading(f: &LmFacts, var: &str, places: usize) -> Plain {
     Plain {
         lead,
         text,
-        how: "The line is the model's prediction at each value; the shaded band is its 95% interval. The “What would it predict?” tile shows how far one single case can land.".into(),
+        how: "The line is the model's prediction at each value; the shaded band shows how sure the line is. The “What would it predict?” tile shows how far one single case can land.".into(),
         raw,
         rocky,
     }
@@ -823,7 +823,7 @@ pub fn residuals_reading(f: &LmFacts) -> Plain {
     Plain {
         lead: "Look for an even cloud around 0.".into(),
         text,
-        how: "Each point is one row: across, what the model predicts; up, how far the real value lands from it. The curve is a smooth through the points; it should stay near 0.".into(),
+        how: "Each point is one row: across, what the model predicts; up, how far the real value lands from it. The curve follows the middle of the points; it should stay near 0.".into(),
         raw: format!("Standardized residuals against fitted values · {rows} rows · lowess smooth"),
         rocky: crate::rocky::cloud(names.len()),
     }
