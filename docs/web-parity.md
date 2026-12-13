@@ -26,7 +26,7 @@ installs them) and stay until the page is closed or reloaded.
 | R: rds, RData, rda | base R | same | Same | |
 | Parquet | `nanoparquet` | same | Same | Flat tables; nested columns are not read (in either edition) |
 | Feather, Arrow IPC | `arrow` | none | Desktop only | `arrow` is not on webR's package site. A Rust reader is on hold |
-| A do-file and the data it reads | files on the disk | Run do-file… with several files, a whole folder (File > Open a folder…), or a zip of the folder | Limited | In the browser, a data file over 64 MB in the folder is not found beside the do-file, and the R packages a do-file needs are installed by typing `install.packages(...)` |
+| A do-file and the data it reads | files on the disk | Run do-file… with several files, a whole folder (File > Open a folder…), or a zip of the folder | Limited | In the browser, a data file over 64 MB in the folder is not found beside the do-file. The do-file window offers to install the R packages the do-file needs, from webR's package site |
 | Big files | limited by the computer's memory | R runs out near 2 GB: a text table up to about 300 MB opens and shows; at 500 MB R reads it but cannot show it in the Data view | Limited | See "Big files, measured" below. Above 200 MB the dialog notes the browser's limited memory and points to the desktop app; it never refuses |
 
 ## Saving data (File > Save data as)
