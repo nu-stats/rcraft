@@ -36,7 +36,6 @@ pub enum Viz {
     RateRatio,
     Count,
     CountAtLevels,
-    CountsSeen,
     RateTable,
     CountIf,
 }
@@ -59,11 +58,10 @@ impl Viz {
         Viz::ChanceIf,
     ];
     /// A Poisson model's tiles.
-    pub const POISSON: [Viz; 6] = [
+    pub const POISSON: [Viz; 5] = [
         Viz::RateRatio,
         Viz::Count,
         Viz::CountAtLevels,
-        Viz::CountsSeen,
         Viz::RateTable,
         Viz::CountIf,
     ];
@@ -78,7 +76,6 @@ impl Viz {
             Viz::RateRatio => "Rate ratios",
             Viz::Count => "Expected count",
             Viz::CountAtLevels => "Count at chosen levels",
-            Viz::CountsSeen => "Counts seen and expected",
             Viz::OddsRatio => "Odds ratios",
             Viz::Chance => "Predicted chance",
             Viz::AtLevels => "Chance at chosen levels",
@@ -101,7 +98,6 @@ impl Viz {
             Viz::RateRatio => "Multiplies the count, with likely ranges",
             Viz::Count => "Others held at their averages",
             Viz::CountAtLevels => "A line per level of another thing in the model",
-            Viz::CountsSeen => "Groups of cases, rows per count",
             Viz::RateTable => "APA style, rate ratios",
             Viz::CountIf => "Move a slider, read the count",
         }
@@ -120,7 +116,6 @@ impl Viz {
                 | Viz::RateRatio
                 | Viz::Count
                 | Viz::CountAtLevels
-                | Viz::CountsSeen
         )
     }
 
