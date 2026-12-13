@@ -183,6 +183,8 @@ rest of Phase 3) and add about **3 to 4 sessions** for formats.
    catalogue, need more than one file in one folder: a multi-file pick, a `.zip` of the folder
    (unpacked into webR's file system), or on Chrome and Edge the folder picker. Stata mode's
    `use` and `import` read relative to the do-file's folder, so this is what makes them work.
+   **Built 2026-12-13 (`plan/status.d/P8.5.3i.md`):** several files picked or dropped, File > Open a
+   folder…, and a packed folder with a do-file in it; the do-file opens and runs where its data is.
 8. **Size and memory checks, and the parity rows**. Measure the program after each step against
    the 8 MB limit (the `web` CI job does). Measure memory with a few large files: a browser
    holds the bytes in the page, in webR's file system and in R's own copy, so up to three

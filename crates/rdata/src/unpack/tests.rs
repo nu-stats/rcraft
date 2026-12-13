@@ -551,3 +551,40 @@ fn the_start_of_a_file_tells_whether_it_is_packed_without_unpacking() {
     );
     assert_eq!(is_packed("empty", b""), Ok(false));
 }
+
+#[test]
+fn a_packed_folder_keeps_its_paths_and_its_packed_files() {
+    let inner = gzip(SMALL.as_bytes());
+    let z = zip(&[
+        ("proj/run.do", b"use data\n", false),
+        ("proj/data/a.csv.gz", &inner, false),
+        ("proj/", b"", false),
+    ]);
+    let files = open_folder(&z, "proj.zip", MAX_UNPACKED).unwrap().unwrap();
+    let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    // the .gz inside stays packed: the do-file names it so
+    assert_eq!(names, ["proj/run.do", "proj/data/a.csv.gz"]);
+    assert_eq!(files[1].bytes, inner);
+    let t = tar(&[("run.do", "use data\n"), ("one.csv", SMALL)]);
+    for (bytes, name) in [(t.clone(), "x.tar"), (gzip(&t), "x.tgz")] {
+        let names: Vec<String> = open_folder(&bytes, name, MAX_UNPACKED)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(names, ["run.do", "one.csv"], "{name}");
+    }
+    // a plain file, a packed single file and an Office file are not folders
+    assert_eq!(
+        open_folder(SMALL.as_bytes(), "a.csv", MAX_UNPACKED),
+        Ok(None)
+    );
+    assert_eq!(open_folder(&inner, "a.csv.gz", MAX_UNPACKED), Ok(None));
+    let xlsx = zip(&[("[Content_Types].xml", b"<Types/>", false)]);
+    assert_eq!(open_folder(&xlsx, "book.xlsx", MAX_UNPACKED), Ok(None));
+    assert_eq!(
+        open_folder(&z, "proj.zip", 4),
+        Err(UnpackError::TooLarge(4))
+    );
+}

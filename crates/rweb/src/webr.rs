@@ -202,6 +202,24 @@ pub(crate) fn uploaded(path: &str) -> Option<Rc<[u8]>> {
     })
 }
 
+/// Whether the user gave R files in `folder` (or in folders under it).
+pub(crate) fn has_folder(folder: &str) -> bool {
+    let under = format!("{}/", folder.trim_end_matches('/'));
+    let files = UPLOADS.with(|u| {
+        let files = u.take();
+        let any = files.keys().any(|p| p.starts_with(&under));
+        u.set(files);
+        any
+    });
+    files
+        || MOUNTS.with(|m| {
+            let mounts = m.take();
+            let any = mounts.iter().any(|(p, _, _)| p.starts_with(&under));
+            m.set(mounts);
+            any
+        })
+}
+
 /// Reads a file R wrote, then deletes it there.
 pub(crate) async fn take_file(path: &str) -> Result<Vec<u8>, String> {
     let webr = current().ok_or("R is not running")?;

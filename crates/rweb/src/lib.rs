@@ -53,6 +53,13 @@ pub fn uploaded(path: &str) -> Option<std::rc::Rc<[u8]>> {
     webr::uploaded(path)
 }
 
+/// P8.5.3: whether the user gave R files in `folder` (or in folders under
+/// it) in webR's file system: a do-file's `cd` there finds it.
+#[cfg(target_arch = "wasm32")]
+pub fn has_folder(folder: &str) -> bool {
+    webr::has_folder(folder)
+}
+
 /// On desktop there is no webR: R is a child process ([`Session::start`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn start(_config: SessionConfig) -> Result<Session, SessionError> {

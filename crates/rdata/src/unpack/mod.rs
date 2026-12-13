@@ -597,6 +597,49 @@ pub fn open_bytes(bytes: &[u8], name: &str, max: u64) -> Result<Option<Vec<Inner
     Ok(Some(files))
 }
 
+/// The files of a packed folder (a zip, or a tar, packed or not) as they are
+/// inside it, with their paths there (P8.5.3, step 7: a do-file and the data
+/// it reads, given to the browser edition in one file). The files in it are
+/// left as they are: a `data.csv.gz` stays packed, as the do-file names it.
+/// `None` when `bytes` is not such a folder (a plain file, an Office file, a
+/// packed single file). `max` caps the unpacked bytes, all files together.
+pub fn open_folder(bytes: &[u8], name: &str, max: u64) -> Result<Option<Vec<Inner>>, UnpackError> {
+    if keep_packed(name) {
+        return Ok(None);
+    }
+    let mut budget = Budget { left: max, max };
+    // as in `unpack`: a panic in a decoder is an error here, never a crash
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        folder_files(bytes, &mut budget)
+    }))
+    .unwrap_or_else(|_| Err(damaged("the decoder stopped")))
+}
+
+fn folder_files(bytes: &[u8], budget: &mut Budget) -> Result<Option<Vec<Inner>>, UnpackError> {
+    match kind_of(bytes.get(..512).unwrap_or(bytes)) {
+        Kind::Zip => read_zip(bytes, budget),
+        Kind::Tar => read_tar(bytes).map(Some),
+        Kind::SevenZip => Err(UnpackError::Unsupported("7-Zip")),
+        Kind::Rar => Err(UnpackError::Unsupported("RAR")),
+        Kind::Plain => Ok(None),
+        // a packed tar (`.tar.gz` and the like); any other packed single
+        // file is not a folder
+        Kind::Gzip | Kind::Bzip2 | Kind::Xz | Kind::Zstd => {
+            let one = match kind_of(bytes.get(..512).unwrap_or(bytes)) {
+                Kind::Gzip => budget.read_all(flate2::read::MultiGzDecoder::new(bytes), "gzip")?,
+                Kind::Bzip2 => bunzip::bunzip2(bytes, budget)?,
+                Kind::Xz => budget.read_all(lzma_rust2::XzReader::new(bytes, true), "xz")?,
+                _ => unzstd(bytes, budget)?,
+            };
+            if kind_of(one.get(..512).unwrap_or(&one)) == Kind::Tar {
+                read_tar(&one).map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
 /// The files worth offering for a box that takes these endings (without the
 /// dot, any case): those that match, or all of them when none do, so a file
 /// with an unusual name can still be picked.

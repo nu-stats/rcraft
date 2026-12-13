@@ -32,6 +32,7 @@ use crate::import_dialog::{DialogAction, ImportDialog};
 use crate::look::{self, Accent, Palette, Panel};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
 use crate::plan_window::{PlanData, PlanOut, PlanWindow};
+use crate::platform::PickLater;
 use crate::plugins_window::{PluginsOut, PluginsWindow};
 use crate::portable_offer::PortableOffer;
 use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
@@ -233,6 +234,8 @@ enum Action {
     OpenImport,
     /// Ask for a do-file and open the do-file window on it (P2C).
     OpenDoFile,
+    /// Give R a whole folder, in a browser (P8.5.3, step 7).
+    OpenFolder,
     /// A typed `rc` command, with the line as typed.
     Rc(Rc, String),
     /// A typed `rc` line that is wrong, with what is wrong.
@@ -1114,10 +1117,13 @@ impl App {
                 if let Some(dir) = self.engine().and_then(|e| e.working_dir()) {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.pick_file() {
+                // in a browser the chooser takes the data files with the
+                // do-file, and they arrive through take_received
+                if let Some(path) = chooser.pick_files_or_later() {
                     self.dofile.open_file(&path);
                 }
             }
+            Action::OpenFolder => crate::platform::open_folder_later(),
             Action::OpenImport => {
                 self.import.set_recent(self.recent.paths());
                 self.import.open_empty();
@@ -2321,21 +2327,30 @@ impl App {
         // a file dropped on the window opens the dialog on it (a do-file, the do-file window)
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         // a browser gives a dropped file's bytes, not a path: they go to R
-        // first and come back through take_received
+        // first and come back through take_received (several dropped
+        // together go to one folder: a do-file and the data it reads)
         if dropped.is_none() {
             ctx.input(|i| {
-                if let Some(f) = i.raw.dropped_files.first() {
-                    if let Some(bytes) = &f.bytes {
-                        crate::platform::receive_dropped(&f.name, bytes);
-                    }
-                }
+                let files: Vec<(&str, &[u8])> = i
+                    .raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.bytes.as_deref().map(|b| (f.name.as_str(), b)))
+                    .collect();
+                crate::platform::receive_dropped(&files);
             });
         }
         let received = match crate::platform::take_received() {
-            Some(Ok(path)) => Some(path),
-            Some(Err(why)) => {
-                self.import.open_failed(why);
-                None
+            Some(got) => {
+                // files given together arrive one a frame: look again soon
+                ctx.request_repaint();
+                match got {
+                    Ok(path) => Some(path),
+                    Err(why) => {
+                        self.import.open_failed(why);
+                        None
+                    }
+                }
             }
             None => None,
         };
@@ -2776,6 +2791,18 @@ impl App {
                     .clicked()
                 {
                     out.push(Action::OpenDoFile);
+                    ui.close_menu();
+                }
+                if crate::platform::opens_folders()
+                    && ui
+                        .button("Open a folder…")
+                        .on_hover_text(
+                            "Give R a whole folder (a do-file and the data it reads); \
+                             its do-file opens",
+                        )
+                        .clicked()
+                {
+                    out.push(Action::OpenFolder);
                     ui.close_menu();
                 }
                 if ui.button("Open script…").clicked() {
