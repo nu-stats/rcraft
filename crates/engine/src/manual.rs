@@ -198,6 +198,8 @@ pub const PICTURES: &[Picture] = &[
     picture!("logit-levels.png"),
     picture!("poisson-table.png"),
     picture!("poisson-card.png"),
+    picture!("poisson-shelf.png"),
+    picture!("poisson-rates.png"),
     picture!("dialog-histogram.png"),
     picture!("graph-histogram.png"),
     picture!("data-tab.png"),

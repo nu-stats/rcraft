@@ -72,7 +72,7 @@ pub fn coef_plot(fit: Fit, standardized: bool, outcome: &str) -> Option<String> 
          o <- order(abs(b))\n  \
          b <- b[o]\n  ci <- ci[o, , drop = FALSE]\n  \
          graphics::dotchart(b, xlim = range(ci, 0), pch = 19, xlab = {},\n    \
-         main = \"Coefficients with 95% intervals\")\n  \
+         main = \"Which things matter most, with likely ranges\")\n  \
          graphics::abline(v = 0, lty = 2)\n  \
          graphics::segments(ci[, 1], seq_along(b), ci[, 2], seq_along(b))\n}})",
         r_string(&xlab)
@@ -112,8 +112,8 @@ pub fn residuals_plot(fit: Fit) -> Option<String> {
         "local({{\n{line}  \
          x <- stats::fitted(fit)\n  \
          r <- stats::rstandard(fit)\n  \
-         graphics::plot(x, r, pch = 19, xlab = \"Fitted values\", ylab = \"Standardized residuals\",\n    \
-         main = \"Residuals vs fitted\")\n  \
+         graphics::plot(x, r, pch = 19, xlab = \"What the model predicts\", ylab = \"How far off, in typical misses\",\n    \
+         main = \"How far off the predictions are\")\n  \
          graphics::abline(h = 0, lty = 2)\n  \
          graphics::lines(stats::lowess(x, r), col = \"red\")\n}})"
     ))

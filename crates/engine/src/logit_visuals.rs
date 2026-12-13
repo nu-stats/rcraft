@@ -471,6 +471,16 @@ pub(crate) fn about(x: f64) -> String {
     }
 }
 
+/// The words for a ratio above and below 1: "higher" and "lower" for odds,
+/// "more" and "fewer" for a count.
+fn direction(noun: &str) -> (&'static str, &'static str) {
+    if noun == "count" {
+        ("more", "fewer")
+    } else {
+        ("higher", "lower")
+    }
+}
+
 /// An odds ratio's 95% interval in words: "likely 19% to 76% lower",
 /// "likely 2% to 103% higher", "likely 1.3 to 4.8 times the odds", "likely
 /// 1/7,600 to 1/9 the odds", or "likely 20% lower to 30% higher" when it
@@ -490,6 +500,7 @@ pub fn ratio_range(or: f64, low: f64, high: f64, noun: &str) -> String {
             format!("{v:.0}")
         }
     };
+    let (up, down) = direction(noun);
     if high < 0.2 {
         format!(
             "likely 1/{} to 1/{} the {noun}",
@@ -497,13 +508,13 @@ pub fn ratio_range(or: f64, low: f64, high: f64, noun: &str) -> String {
             about(1.0 / high)
         )
     } else if high < 1.0 {
-        format!("likely {}% to {}% lower", pct(high), pct(low))
+        format!("likely {}% to {}% {down}", pct(high), pct(low))
     } else if low > 1.0 && or >= 2.0 {
         format!("likely {} to {} times the {noun}", about(low), about(high))
     } else if low > 1.0 {
-        format!("likely {}% to {}% higher", pct(low), pct(high))
+        format!("likely {}% to {}% {up}", pct(low), pct(high))
     } else {
-        format!("likely {}% lower to {}% higher", pct(low), pct(high))
+        format!("likely {}% {down} to {}% {up}", pct(low), pct(high))
     }
 }
 
@@ -516,6 +527,11 @@ pub fn row_name(r: &OddsRow) -> String {
 /// model's coefficient, the step it is multiplied by, e raised to the
 /// product, the odds ratio, and the odds ratio in words.
 pub fn odds_math(f: &LmFacts, c: &Choices, places: usize) -> Vec<[String; 6]> {
+    ratio_math(f, c, places, "odds")
+}
+
+/// [`odds_math`] for any ratio: `noun` is what it multiplies ("odds", "count").
+pub fn ratio_math(f: &LmFacts, c: &Choices, places: usize, noun: &str) -> Vec<[String; 6]> {
     odds_rows(f, c, places)
         .iter()
         .map(|r| {
@@ -539,7 +555,7 @@ pub fn odds_math(f: &LmFacts, c: &Choices, places: usize) -> Vec<[String; 6]> {
                 step,
                 format!("e^({})", fixed(r.estimate * r.step, 2)),
                 or_short(r.or),
-                odds_change(r.or),
+                ratio_change(r.or, noun),
             ]
         })
         .collect()
@@ -656,7 +672,7 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
 
 /// The start of a sentence on a row's step: "Each 0.98 more weight (a
 /// typical step)", "Each 1,000 lb more weight", "Each 10 more horsepower".
-fn each_more(r: &OddsRow) -> String {
+pub(crate) fn each_more(r: &OddsRow) -> String {
     let words = plain_name(&r.label);
     let step = r.per.strip_prefix("per ").unwrap_or(&r.per);
     if let Some(sd) = step.strip_prefix("typical change (") {
@@ -675,7 +691,7 @@ fn each_more(r: &OddsRow) -> String {
 }
 
 /// How far one slope moves the outcome per 1 SD, on the log-odds scale.
-fn sd_effect(t: &TermFacts) -> f64 {
+pub(crate) fn sd_effect(t: &TermFacts) -> f64 {
     (t.estimate * t.sd.unwrap_or(0.0)).abs()
 }
 
@@ -762,14 +778,20 @@ pub fn ratio_change(or: f64, noun: &str) -> String {
             format!("{x:.0}")
         }
     };
+    let (up, down) = direction(noun);
+    let tail = if noun == "count" {
+        String::new()
+    } else {
+        format!(" {noun}")
+    };
     if or >= 2.0 {
         format!("{} times the {noun}", times(or))
     } else if or < 0.2 {
         format!("1/{} the {noun}", times(1.0 / or))
     } else if or >= 1.0 {
-        format!("{}% higher {noun}", percent((or - 1.0) * 100.0))
+        format!("{}% {up}{tail}", percent((or - 1.0) * 100.0))
     } else {
-        format!("{}% lower {noun}", percent((1.0 - or) * 100.0))
+        format!("{}% {down}{tail}", percent((1.0 - or) * 100.0))
     }
 }
 
@@ -785,19 +807,6 @@ pub(crate) fn lower_first(label: &str) -> String {
             a.to_lowercase().chain(label.chars().skip(1)).collect()
         }
         _ => label.to_string(),
-    }
-}
-
-/// "per typical change (0.98)" → "0.98 more (a typical change)"; "per 10
-/// hp" → "10 hp more"; "per 1 unit" → "1 unit more".
-pub(crate) fn step_more(per: &str) -> String {
-    let step = per.strip_prefix("per ").unwrap_or(per);
-    if let Some(k) = step.strip_prefix("typical change (") {
-        return format!("{} more (a typical change)", k.trim_end_matches(')'));
-    }
-    match step.split_once(" (") {
-        Some((a, b)) => format!("{a} more ({b}"),
-        None => format!("{step} more"),
     }
 }
 
@@ -1837,6 +1846,23 @@ mod tests {
         assert_eq!(odds_change(1.004), "0.4% higher odds");
         assert_eq!(odds_change(0.00037), "1/2,700 the odds");
         assert_eq!(odds_change(12.04), "12 times the odds");
+        // a count says "fewer" and "more", never "lower count"
+        assert_eq!(ratio_change(0.45, "count"), "55% fewer");
+        assert_eq!(ratio_change(1.437, "count"), "44% more");
+        assert_eq!(ratio_change(2.5, "count"), "2.5 times the count");
+        assert_eq!(ratio_change(0.00037, "count"), "1/2,700 the count");
+        assert_eq!(
+            ratio_range(0.45, 0.24, 0.81, "count"),
+            "likely 19% to 76% fewer"
+        );
+        assert_eq!(
+            ratio_range(1.0, 0.8, 1.3, "count"),
+            "likely 20% fewer to 30% more"
+        );
+        assert_eq!(
+            ratio_range(0.45, 0.24, 0.81, "odds"),
+            "likely 19% to 76% lower"
+        );
         assert_eq!(
             odds_range(0.00037, 0.000001, 0.13),
             "likely 1/1,000,000 to 1/7.7 the odds"

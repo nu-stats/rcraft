@@ -175,7 +175,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     };
     let step = match (numeric, unit(&t.label)) {
         (true, Some(u)) => format!("Each extra {u}"),
-        (true, None) => format!("Each extra 1 unit of {x}"),
+        (true, None) => format!("Each extra {x}"),
         (false, _) => "This group, against the first,".to_string(),
     };
     let mut readings = Vec::new();
@@ -776,9 +776,7 @@ mod tests {
         let t = text(&card_of(&f, Topic::Term("hp".into())));
         assert!(t.contains("More hp, a higher chance of am = 1."), "{t}");
         assert!(
-            t.contains(
-                "1.04 | Odds ratio | Each extra 1 unit of hp gives 4% higher odds of am = 1."
-            ),
+            t.contains("1.04 | Odds ratio | Each extra hp gives 4% higher odds of am = 1."),
             "{t}"
         );
         assert!(

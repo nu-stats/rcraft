@@ -2,9 +2,11 @@
 //! the counterpart of [`crate::logit_shelf`], whose controls, lines and
 //! ratio plot it shares: [`crate::model_shelf`] keeps the shelf, the card and
 //! its buttons, and here are the tiles' small pictures and the card's
-//! pictures. The rate ratios run on a log scale with plain numbers, the axis
-//! "Multiplies the expected count by", the line at 1 "no change" with "lower
-//! count" and "higher count" either side; counts run up from 0. The numbers
+//! pictures. The rate ratios run on a log scale with its ticks in words (as the
+//! odds ratios do), the axis "How the expected count changes, per step", the
+//! line at 1 "no change" with "fewer" and "more" either side and, at the right
+//! of each row, the change in words ("55% fewer") with its likely range;
+//! counts run up from 0. The numbers
 //! come from [`rcraft_engine::poisson_visuals`]; nothing is run until a
 //! button is.
 
@@ -15,12 +17,12 @@ use rcraft_engine::poisson_visuals::{self as pv, CountChart};
 use rcraft_engine::visuals::Viz;
 
 use crate::logit_shelf::{
-    along_controls, draw_odds, level_controls, levels_grid, line_color, per_controls, ratio_thumb,
-    styled_line, Words,
+    along_controls, draw_odds, level_controls, levels_grid, line_color, odds_math_grid,
+    per_controls, ratio_thumb, styled_line, Words,
 };
 use crate::look::{self, Palette};
 use crate::model_results::note;
-use crate::model_shelf::{apa_table, cut};
+use crate::model_shelf::{apa_table, cut, plain, plain_rest, plain_top};
 
 /// The top of a count axis: 1, 2 or 5 times a power of ten that holds `y`.
 fn nice_top(y: f64) -> f64 {
@@ -189,28 +191,17 @@ pub(crate) fn body(
     viz: Viz,
     places: usize,
 ) -> Option<(String, &'static str)> {
-    // the result first, then "How to read it" under its own heading
-    let reading = |ui: &mut egui::Ui, text: String, table: Option<lv::LevelsTable>| {
-        let (result, how) = match text.split_once(pv::HOW) {
-            Some((a, b)) => (a.to_string(), Some(b.to_string())),
-            None => (text, None),
+    // the answer and its numbers, a table if any, then how to read it, the
+    // raw numbers and the Rocky box
+    let reading =
+        |ui: &mut egui::Ui, p: rcraft_engine::visuals::Plain, table: Option<lv::LevelsTable>| {
+            plain_top(ui, pal, &p);
+            if let Some(t) = table {
+                ui.add_space(6.0);
+                levels_grid(ui, pal, &t);
+            }
+            plain_rest(ui, pal, &p);
         };
-        ui.add(egui::Label::new(RichText::new(result).color(pal.text).strong()).wrap());
-        if let Some(t) = table {
-            ui.add_space(6.0);
-            levels_grid(ui, pal, &t);
-        }
-        if let Some(how) = how {
-            ui.add_space(6.0);
-            ui.label(RichText::new("How to read it").color(pal.dim).strong());
-            let mut chars = how.chars();
-            let how: String = chars
-                .next()
-                .map(|a| a.to_uppercase().chain(chars).collect())
-                .unwrap_or_default();
-            ui.add(egui::Label::new(RichText::new(how).color(pal.text)).wrap());
-        }
-    };
     let noun = if facts.offset.is_empty() {
         "expected count"
     } else {
@@ -224,13 +215,29 @@ pub(crate) fn body(
                 pal,
                 &lv::odds_rows(facts, c, places),
                 Words {
-                    lower: "lower count",
-                    higher: "higher count",
-                    axis: "Multiplies the expected count by",
+                    lower: "fewer",
+                    higher: "more",
+                    axis: "How the expected count changes, per step",
                     noun: "count",
                 },
             );
-            reading(ui, pv::rate_reading(facts, c, places), None);
+            let p = pv::rate_reading(facts, c, places);
+            plain_top(ui, pal, &p);
+            ui.add_space(6.0);
+            odds_math_grid(
+                ui,
+                pal,
+                &lv::ratio_math(facts, c, places, "count"),
+                [
+                    "",
+                    "From R (log count)",
+                    "Times the step",
+                    "Exponentiate",
+                    "Rate ratio",
+                    "In words",
+                ],
+            );
+            plain_rest(ui, pal, &p);
             None
         }
         Viz::Count => {
@@ -523,13 +530,13 @@ fn count_if(
             );
         }
         let text = format!(
-            "{}: {} (95% interval of the average {} to {}{})",
+            "{}: {} (likely range of the average {} to {}{})",
             label,
             pv::count_text(p.mu),
             pv::count_text(p.low),
             pv::count_text(p.high),
             single.map_or(String::new(), |r| format!(
-                "; a single case {} to {}, if the counts spread as a Poisson model says",
+                "; a single case {} to {}, if the counts vary as much as the model expects",
                 r.0, r.1
             ))
         );
@@ -537,6 +544,9 @@ fn count_if(
     }
     for n in pv::count_notes(facts, &c.values) {
         note(ui, pal, &n);
+    }
+    if let Some(p) = pv::count_if_reading(facts, &c.values) {
+        plain(ui, pal, &p);
     }
     copy
 }

@@ -335,6 +335,36 @@ pub fn tonight(pct: &str, of_100: &str) -> String {
     format!("Mickey gives Rocky a {pct} chance of going the distance tonight: in {of_100} fights like this one, he would. But tonight there's only one fight.")
 }
 
+// ---- the Poisson shelf (batch 4) ----
+
+/// The expected count along a predictor, from `from` to `to`.
+pub fn count_slide(from: &str, to: &str, down: bool) -> String {
+    if down {
+        format!("As Rocky's nights out with Paulie pile up, the punches he lands in a round slide from {from} to {to}.")
+    } else {
+        format!("As Rocky's mornings of roadwork pile up, the punches he lands in a round climb from {from} to {to}.")
+    }
+}
+
+/// The expected count at three levels of a second predictor, the first held
+/// the same: `counts` in the levels' order.
+pub fn count_levels(counts: &str, down: bool) -> String {
+    if down {
+        format!("Same roadwork every morning, but more nights out with Paulie: the punches Rocky lands in a round slide from {counts}.")
+    } else {
+        format!("Same roadwork every morning, but more rounds in the ring with Mickey: the punches Rocky lands in a round climb from {counts}.")
+    }
+}
+
+/// A Poisson prediction: `mu` punches in a round like this one, and when
+/// there is one the `range` a single round could bring.
+pub fn count_tonight(mu: &str, range: Option<&str>) -> String {
+    match range {
+        Some(r) => format!("Mickey figures Rocky lands about {mu} punches in a round like this one. Any single round could bring anywhere from {r}."),
+        None => format!("Mickey figures Rocky lands about {mu} punches in a round like this one."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,5 +400,13 @@ mod tests {
         assert!(t.contains("about 3.9 fewer punches"), "{t}");
         assert!(t.contains("however hard he works the sides of beef"));
         assert!(slope("2", false, false).contains("about 2 more punches"));
+    }
+
+    #[test]
+    fn the_count_scenes_carry_the_numbers() {
+        assert!(count_slide("1.2", "4.8", false).contains("climb from 1.2 to 4.8"));
+        assert!(count_levels("2 to 3 to 5", true).contains("slide from 2 to 3 to 5"));
+        assert!(count_tonight("2.65", Some("0 to 6")).contains("anywhere from 0 to 6"));
+        assert!(!count_tonight("2.65", None).contains("anywhere"));
     }
 }

@@ -156,12 +156,16 @@ pub fn ratio_plot(
          if (v < 1) sub(\"\\\\.?0+$\", \"\", sprintf(\"%.1f\", v)) else sprintf(\"%.0f\", v)\n  \
          }}\n  \
          tms <- function(v) sub(\"\\\\.?0+$\", \"\", sprintf(\"%.1f\", v))\n  \
+         counts <- identical(noun, \"count\")\n  \
+         hg <- if (counts) \"more\" else \"higher\"\n  \
+         lw <- if (counts) \"fewer\" else \"lower\"\n  \
+         tail <- if (counts) \"\" else paste0(\" \", noun)\n  \
          said <- function(x) if (x >= 2) paste(tms(x), \"times the\", noun) else if (x >= 1)\n    \
-         paste0(pct(x), \"% higher \", noun) else paste0(pct(x), \"% lower \", noun)\n  \
-         likely <- function(x, lo, hi) if (hi < 1) paste0(\"likely \", pct(hi), \"% to \", pct(lo), \"% lower\") else\n    \
+         paste0(pct(x), \"% \", hg, tail) else paste0(pct(x), \"% \", lw, tail)\n  \
+         likely <- function(x, lo, hi) if (hi < 1) paste0(\"likely \", pct(hi), \"% to \", pct(lo), \"% \", lw) else\n    \
          if (lo > 1 && x >= 2) paste0(\"likely \", tms(lo), \" to \", tms(hi), \" times the \", noun) else\n    \
-         if (lo > 1) paste0(\"likely \", pct(lo), \"% to \", pct(hi), \"% higher\") else\n    \
-         paste0(\"likely \", pct(lo), \"% lower to \", pct(hi), \"% higher\")\n  \
+         if (lo > 1) paste0(\"likely \", pct(lo), \"% to \", pct(hi), \"% \", hg) else\n    \
+         paste0(\"likely \", pct(lo), \"% \", lw, \" to \", pct(hi), \"% \", hg)\n  \
          left <- min(30, max(6, 0.55 * max(nchar(unlist(strsplit(labels, \"\\n\", fixed = TRUE)))) + 2))\n  \
          op <- graphics::par(mar = c(5, left, 6, 14))\n  \
          on.exit(graphics::par(op), add = TRUE)\n  \
@@ -417,7 +421,7 @@ mod tests {
         );
         assert!(
             sd.contains("noun <- \"odds\"")
-                && sd.contains("\"% lower \"")
+                && sd.contains("lw <- if (counts) \"fewer\" else \"lower\"")
                 && sd.contains("\"likely \""),
             "{sd}"
         );

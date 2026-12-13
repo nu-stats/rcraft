@@ -28,7 +28,6 @@
 //! Everything else on standard output is the run's printed output; standard
 //! error carries messages and is kept separate by the pipe itself.
 
-pub mod compare;
 pub mod model;
 pub mod table;
 

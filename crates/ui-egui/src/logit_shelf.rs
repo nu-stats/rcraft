@@ -273,7 +273,19 @@ pub(crate) fn body(
             let p = lv::odds_reading(facts, c, places);
             plain_top(ui, pal, &p);
             ui.add_space(6.0);
-            odds_math_grid(ui, pal, &lv::odds_math(facts, c, places));
+            odds_math_grid(
+                ui,
+                pal,
+                &lv::odds_math(facts, c, places),
+                [
+                    "",
+                    "From R (log odds)",
+                    "Times the step",
+                    "Exponentiate",
+                    "Odds ratio",
+                    "In words",
+                ],
+            );
             plain_rest(ui, pal, &p);
             None
         }
@@ -624,7 +636,12 @@ pub(crate) fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow], word
 
 /// Where the odds ratios come from: each predictor's coefficient, times its
 /// step, e raised to that, the odds ratio and the change in words.
-fn odds_math_grid(ui: &mut egui::Ui, pal: &Palette, rows: &[[String; 6]]) {
+pub(crate) fn odds_math_grid(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    rows: &[[String; 6]],
+    heads: [&str; 6],
+) {
     if rows.is_empty() {
         return;
     }
@@ -643,14 +660,7 @@ fn odds_math_grid(ui: &mut egui::Ui, pal: &Palette, rows: &[[String; 6]]) {
                 .num_columns(6)
                 .spacing([20.0, 4.0])
                 .show(ui, |ui| {
-                    for head in [
-                        "",
-                        "From R (log odds)",
-                        "Times the step",
-                        "Exponentiate",
-                        "Odds ratio",
-                        "In words",
-                    ] {
+                    for head in heads {
                         ui.label(RichText::new(head).italics().color(pal.dim));
                     }
                     ui.end_row();

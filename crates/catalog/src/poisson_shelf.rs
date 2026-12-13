@@ -26,19 +26,20 @@ use crate::logit_shelf::{
 use crate::model_checks::Fit;
 
 /// The rate-ratio plot: each predictor's rate ratio for one step of it, with
-/// its 95% interval, on a log scale with plain numbers, the line at 1 marked
-/// "no change", "lower count" to its left and "higher count" to its right.
+/// its likely range, on a log scale balanced about 1 with its ticks in words, the line at 1 marked
+/// "no change", "fewer" to its left and "more" to its right, and at the right
+/// of each row the change in words ("55% fewer") with its likely range.
 pub fn rate_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<String> {
     ratio_plot(
         fit,
         scale,
         labels,
         RatioWords {
-            axis: "Multiplies the expected count by",
+            axis: "How the expected count changes, per step",
             noun: "count",
-            lower: "lower count",
-            higher: "higher count",
-            title: "Rate ratios with 95% intervals",
+            lower: "fewer",
+            higher: "more",
+            title: "How the expected count changes, with likely ranges",
         },
     )
 }
@@ -93,7 +94,7 @@ pub fn count_plot(
          hi <- exp(p$fit + z * p$se)\n  \
          seen <- if (is.null(fit$offset)) fit$y else fit$y / exp(fit$offset)\n  \
          graphics::plot(new${var}, mu, type = \"l\", lwd = 2, ylim = c(0, {top}),\n    \
-         xlab = {}, ylab = {}, main = \"The expected count, the other predictors at their means\")\n  \
+         xlab = {}, ylab = {}, main = \"The expected count, the other things in the model at their averages\")\n  \
          graphics::lines(new${var}, lo, lty = 2)\n  \
          graphics::lines(new${var}, hi, lty = 2)\n\
          {seen}}})",
@@ -144,7 +145,7 @@ pub fn levels_plot(
          p <- expect(data.frame({along} = x, {by} = v{held}))\n    \
          list(mu = exp(p$fit), lo = exp(p$fit - z * p$se), hi = exp(p$fit + z * p$se))\n  }})\n  \
          graphics::plot(range(x), c(0, max(vapply(lines, function(l) max(l$hi), 0))), type = \"n\",\n    \
-         xlab = {}, ylab = {}, main = \"The expected count at chosen levels, the other predictors at their means\")\n  \
+         xlab = {}, ylab = {}, main = \"The expected count at chosen levels, the other things in the model at their averages\")\n  \
          for (i in seq_along(at)) {{\n    \
          l <- lines[[i]]\n    \
          graphics::polygon(c(x, rev(x)), c(l$lo, rev(l$hi)), col = grDevices::adjustcolor(cols[i], 0.15), border = NA)\n    \
@@ -270,10 +271,10 @@ mod tests {
     fn the_rate_ratios_are_drawn_per_step_on_a_log_scale() {
         let sd = rate_plot(FIT, Scale::Sd, &LABELS).unwrap_or_default();
         assert!(sd.starts_with("local({\n  fit <- fit\n"), "{sd}");
-        assert!(sd.contains("xlab = \"Multiplies the expected count by\""));
-        assert!(sd.contains("lower count   ") && sd.contains("   higher count"));
+        assert!(sd.contains("xlab = \"How the expected count changes, per step\""));
+        assert!(sd.contains("fewer   ") && sd.contains("   more"));
         assert!(sd.contains("log = \"x\"") && sd.contains("\"no change\""));
-        assert!(sd.contains("Rate ratios with 95% intervals"));
+        assert!(sd.contains("How the expected count changes, with likely ranges"));
         assert_eq!(rate_plot(FIT, Scale::Sd, &[]), None);
         assert_eq!(rate_plot(Fit::default(), Scale::Unit, &LABELS), None);
     }
