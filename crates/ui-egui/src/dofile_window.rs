@@ -23,6 +23,7 @@ use rcraft_statatr::dofile::{
 };
 
 use crate::look::Palette;
+use crate::packages::PackageCheck;
 
 /// Do-files read from disk (`do`, `run`, `include`); in a browser, from the
 /// files the user gave.
@@ -52,6 +53,9 @@ pub enum DoFileOut {
     Guide(String),
     /// The run left this data frame in memory: show it.
     Follow(String),
+    /// Install the R packages the do-file needs (an ordinary command, so it
+    /// shows in Results and in the log).
+    Install(String),
 }
 
 /// What the run waits for.
@@ -116,6 +120,9 @@ pub struct DoFileWindow {
     running: Option<Running>,
     selected: Option<usize>,
     message: Option<String>,
+    /// Whether R has the packages the translation calls, and the card that
+    /// offers to install the missing ones.
+    packages: PackageCheck,
 }
 
 fn slashes(p: &Path) -> String {
@@ -149,6 +156,7 @@ impl DoFileWindow {
                     .unwrap_or_default();
                 self.folder = self.path.parent().map(slashes).unwrap_or_default();
                 self.map.clear();
+                self.packages = PackageCheck::for_asker("do-file");
                 self.running = None;
                 self.selected = None;
                 self.message = None;
@@ -202,6 +210,12 @@ impl DoFileWindow {
     /// every frame. Each line R runs is a short trip, so waiting a frame for
     /// each made a long do-file take minutes where R needed seconds.
     pub fn poll(&mut self, engine: &mut Engine, session: &str) -> Option<DoFileOut> {
+        // R is asked about the packages while the window is open and no run
+        // is going (an install from the card is a run of its own)
+        if self.open && !self.is_running() {
+            let needed = self.scan.packages.clone();
+            self.packages.service(engine, &needed);
+        }
         let until = Instant::now() + FRAME_BUDGET;
         loop {
             let out = self.step(engine, session);
@@ -503,6 +517,12 @@ impl DoFileWindow {
             }
         });
         self.missing_files(ui, pal, running);
+        if !running {
+            let needed = self.scan.packages.clone();
+            if let Some(code) = self.packages.panel(ui, pal, &needed, &|_| None) {
+                out = Some(DoFileOut::Install(code));
+            }
+        }
         egui::CollapsingHeader::new("What it holds")
             .default_open(self.running.is_none())
             .show(ui, |ui| {
@@ -834,6 +854,12 @@ impl DoFileWindow {
     #[cfg(test)]
     pub fn scan(&self) -> &Scan {
         &self.scan
+    }
+
+    /// Whether R said it has every package the do-file needs (tests).
+    #[cfg(test)]
+    pub fn packages_ready(&self) -> bool {
+        self.packages.ready(&self.scan.packages)
     }
 
     /// The run's state, for tests: whether it is done and how each line went.

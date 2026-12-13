@@ -85,12 +85,25 @@ pub struct PackageCheck {
     tried: bool,
     /// RCraft's own library for the session's R version (where installs go).
     library: Option<String>,
+    /// What needs the packages, in the card ("dialog" when not set).
+    asker: Option<&'static str>,
 }
 
 impl PackageCheck {
+    /// A check whose card names what needs the packages ("do-file").
+    pub fn for_asker(asker: &'static str) -> Self {
+        PackageCheck {
+            asker: Some(asker),
+            ..PackageCheck::default()
+        }
+    }
+
     /// Forgets what was learned (a dialog opened afresh).
     pub fn reset(&mut self) {
-        *self = PackageCheck::default();
+        *self = PackageCheck {
+            asker: self.asker,
+            ..PackageCheck::default()
+        };
     }
 
     /// Asks R, and takes in its answer. Call it every frame while the dialog is
@@ -189,12 +202,13 @@ impl PackageCheck {
         };
         let list: Vec<&str> = missing.iter().map(String::as_str).collect();
         let names = list.join(", ");
-        ui.label(
-            RichText::new(format!(
-                "This dialog needs the R package {names}, which is not installed."
-            ))
-            .color(pal.warning),
-        );
+        let asker = self.asker.unwrap_or("dialog");
+        let needs = if list.len() > 1 {
+            format!("This {asker} needs the R packages {names}, which are not installed.")
+        } else {
+            format!("This {asker} needs the R package {names}, which is not installed.")
+        };
+        ui.label(RichText::new(needs).color(pal.warning));
         if self.tried {
             ui.label(
                 RichText::new(
@@ -205,17 +219,21 @@ impl PackageCheck {
             );
         }
         let code = install_checked_code(&list, self.library.as_deref());
-        ui.label(
-            RichText::new(format!(
+        let source = if crate::platform::installs_from_cran() {
+            format!(
                 "Provider: CRAN, from {} (version: {}). It is installed with the packages it \
                  needs into RCraft's own library, not into any other app's R. Nothing is \
                  downloaded until you press Install:",
                 saved_mirror(),
                 version_text(&list, cran)
-            ))
-            .small()
-            .color(pal.dim),
-        );
+            )
+        } else {
+            "It is downloaded from webR's package site (with the packages it needs) and kept \
+             until this page is closed or reloaded. Nothing is downloaded until you press \
+             Install:"
+                .to_string()
+        };
+        ui.label(RichText::new(source).small().color(pal.dim));
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.add(
                 egui::Label::new(RichText::new(&code).monospace().small())
