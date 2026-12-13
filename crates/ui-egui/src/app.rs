@@ -2330,15 +2330,19 @@ impl App {
         // first and come back through take_received (several dropped
         // together go to one folder: a do-file and the data it reads)
         if dropped.is_none() {
-            ctx.input(|i| {
-                let files: Vec<(&str, &[u8])> = i
-                    .raw
+            // taken out of the input first: handing them on may wake the
+            // window, which must not happen while its input is held (in a
+            // browser that is a crash, not a wait)
+            let files: Vec<(String, std::sync::Arc<[u8]>)> = ctx.input(|i| {
+                i.raw
                     .dropped_files
                     .iter()
-                    .filter_map(|f| f.bytes.as_deref().map(|b| (f.name.as_str(), b)))
-                    .collect();
-                crate::platform::receive_dropped(&files);
+                    .filter_map(|f| f.bytes.clone().map(|b| (f.name.clone(), b)))
+                    .collect()
             });
+            let files: Vec<(&str, &[u8])> =
+                files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+            crate::platform::receive_dropped(&files);
         }
         let received = match crate::platform::take_received() {
             Some(got) => {

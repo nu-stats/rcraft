@@ -193,6 +193,8 @@ rest of Phase 3) and add about **3 to 4 sessions** for formats.
    **Built 2026-12-12 (`plan/status.d/P8.5.3f.md`):** a very big table is decoded in pieces
    across frames, with a progress note, so the page keeps moving (it froze for 7 to 12 seconds
    at 8.3 million rows before, `plan/status.d/P8.5.3e.md`).
+   **Built 2026-12-13 (`plan/status.d/P8.5.3j.md`):** memory measured with 100, 300 and 500 MB files
+   (section 12), and one row per format in `docs/web-parity.md`.
 
 ## 8. Decisions for the owner
 
@@ -275,3 +277,28 @@ wrote is the truer test.
 - **How to run the browser half again:** run the test with `RCRAFT_WEBR_SCRIPT=<file>` to write
   the webR script, copy the fixtures and the script into the built site, and run it in webR
   with `haven`, `readxl` and `nanoparquet` installed. It is a manual check: CI has no browser.
+
+## 12. Memory with big files, measured (2026-12-13)
+
+Step 8. In Chrome with webR 0.6.1, a four-column csv (3.8, 11.2 and 18.3 million rows) was
+imported through File > Use my file in a fresh page each time, and memory was read from R's own
+`gc()` (peak and after) and from RCraft's program memory in the page. The page-wide measure
+(`performance.measureUserAgentSpecificMemory`) is not available in the app's browser pane.
+
+| File | Import with the Data view | R peak | R after | RCraft in the page |
+|---|---|---|---|---|
+| 100 MB | under 30 s | 455 MB | 115 MB | 419 MB |
+| 300 MB | about 2 min | 1,262 MB | 332 MB | 1,021 MB |
+| 500 MB | R read it in about 3 min, then ran out of memory sending it to the Data view | 1,858 MB | 497 MB | not reached |
+
+- **R in webR runs out near 2 GB**, not 4 GB. R kept working after it ran out; the table stayed
+  in R. The Data view now says so in plain words (`engine::fetch_failed`) instead of R's
+  "'R_Calloc' could not allocate memory".
+- **Copies:** a mounted file is read in place, so R's copy is the big one: R's peak is about four
+  times the file. RCraft's own copy for the Data view is about four times the table's size in R:
+  a later improvement, on hold.
+- **The note stays at 200 MB:** below 300 MB everything worked.
+- **Found and fixed:** a file over 64 MB dropped on the window (rather than picked) was copied
+  into R's file system, which fails past about 100 MB. It is now mounted like a picked one.
+  Handing dropped files on while egui's input was held panicked in the browser once a drop woke
+  the window; they are now taken out of the input first.
