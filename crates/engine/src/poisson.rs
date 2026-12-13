@@ -90,6 +90,20 @@ pub fn exposure(f: &LmFacts) -> Option<String> {
 /// "expected number of carburetors" for a label that begins "Number of", or
 /// "expected rate of carb" when the model has an offset.
 fn quantity(f: &LmFacts) -> String {
+    quantity_of(f, !f.offset.is_empty())
+}
+
+/// "expected count of carb" whatever the offset.
+pub(crate) fn count_quantity(f: &LmFacts) -> String {
+    quantity_of(f, false)
+}
+
+/// "expected rate of carb" whatever the offset.
+pub(crate) fn rate_quantity(f: &LmFacts) -> String {
+    quantity_of(f, true)
+}
+
+fn quantity_of(f: &LmFacts, rate: bool) -> String {
     let y = response_words(f);
     let lower = y.to_lowercase();
     let core = ["number of ", "count of ", "counts of "]
@@ -97,11 +111,11 @@ fn quantity(f: &LmFacts) -> String {
         .find(|p| lower.starts_with(**p))
         .and_then(|p| y.get(p.len()..))
         .filter(|c| !c.trim().is_empty());
-    match (f.offset.is_empty(), core) {
-        (true, Some(c)) => format!("expected number of {c}"),
-        (true, None) => format!("expected count of {y}"),
-        (false, Some(c)) => format!("expected rate of {c}"),
-        (false, None) => format!("expected rate of {y}"),
+    match (rate, core) {
+        (false, Some(c)) => format!("expected number of {c}"),
+        (false, None) => format!("expected count of {y}"),
+        (true, Some(c)) => format!("expected rate of {c}"),
+        (true, None) => format!("expected rate of {y}"),
     }
 }
 
@@ -316,7 +330,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         actions: Vec::new(),
         picture: None,
         raw,
-        rocky: String::new(),
+        rocky: term_scene(t, null, down, places),
     }
 }
 
@@ -398,7 +412,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             num(t.t, places),
             p_label(t.p)
         ),
-        rocky: String::new(),
+        rocky: crate::rocky::count_start(),
     }
 }
 
@@ -707,8 +721,29 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         actions: Vec::new(),
         picture: None,
         raw: String::new(),
-        rocky: String::new(),
+        rocky: match m {
+            Measure::Deviance => crate::rocky::misfit(),
+            Measure::Aic => crate::rocky::simplest(),
+            Measure::Lr => crate::rocky::whole_plan(f.lr_p.is_some_and(|p| p < 0.05)),
+            Measure::Dispersion => match f.pearson_per_df() {
+                Some(r) => crate::rocky::count_spread(r > 1.5, r < 1.0 / 1.5),
+                None => String::new(),
+            },
+            _ => crate::rocky::sessions(&rows(f)),
+        },
     })
+}
+
+/// The scene for a term: the rate ratio at work, or no link when it is null.
+fn term_scene(t: &TermFacts, null: bool, down: bool, places: usize) -> String {
+    match t.rate_ratio() {
+        Some((r, _, _)) if !null => format!(
+            "{} {}",
+            crate::rocky::count_slope(&ratio(r, places), down),
+            crate::rocky::luck(t.p)
+        ),
+        _ => crate::rocky::no_link(),
+    }
 }
 
 #[cfg(test)]
@@ -820,7 +855,7 @@ mod tests {
         );
         assert_eq!(c.read_more.slug, MANUAL_PAGE);
         assert_eq!(c.elsewhere.url, UCLA_POISSON_R);
-        assert!(c.rocky.is_empty());
+        assert!(c.rocky.contains("Rocky"));
         // counts, not odds or chances
         assert!(!t.to_lowercase().contains("odds"), "{t}");
         assert!(!t.contains("chance of"), "{t}");

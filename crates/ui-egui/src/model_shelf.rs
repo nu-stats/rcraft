@@ -11,6 +11,7 @@
 use eframe::egui::{self, RichText};
 use rcraft_engine::explain::{self, LmFacts, Step};
 use rcraft_engine::logit_visuals;
+use rcraft_engine::poisson_visuals;
 use rcraft_engine::visuals::{self, Viz};
 
 use crate::look::{self, Palette};
@@ -68,10 +69,6 @@ fn open(ui: &egui::Ui, facts: &LmFacts, viz: Viz, anchor: egui::Rect) {
 
 /// The shelf: a heading and a tile for each figure the model can draw.
 pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id) {
-    // a Poisson model has no shelf yet (on hold, P8.7o Poisson)
-    if facts.is_poisson() {
-        return;
-    }
     let tiles = visuals::offered(facts);
     ui.add_space(14.0);
     ui.horizontal_wrapped(|ui| {
@@ -83,6 +80,8 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id
         );
         let words = if tiles.is_empty() {
             visuals::why_none(facts)
+        } else if facts.is_poisson() {
+            "tables and figures usually shown with a count model · drawn from this model · click one to look, then add it"
         } else if facts.is_logistic() {
             "tables and figures usually shown with a logistic model · drawn from this model · click one to look, then add it"
         } else {
@@ -112,6 +111,12 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id
             }
         });
         ui.add_space(12.0);
+    }
+    // what a Poisson model's shelf leaves out, and why
+    if facts.is_poisson() {
+        for line in poisson_visuals::gate_notes(facts) {
+            ui.add(egui::Label::new(RichText::new(line).small().color(pal.dim)).wrap());
+        }
     }
     ui.add_space(-6.0);
 }
@@ -343,6 +348,8 @@ fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz, rect: egui
                 );
             }
         }
+        // a Poisson model's tiles
+        _ if viz.is_poisson() => crate::poisson_shelf::thumbnail(ui, pal, facts, viz, rect),
         // a logistic model's tiles
         _ => crate::logit_shelf::thumbnail(ui, pal, facts, viz, rect),
     }
@@ -650,6 +657,10 @@ fn body(
         Viz::WhatIf => {
             copy = what_if(ui, pal, open, places);
         }
+        // a Poisson model's tiles (they share the logistic model's controls)
+        _ if viz.is_poisson() => {
+            copy = crate::poisson_shelf::body(ui, pal, &open.facts, &mut open.logit, viz, places);
+        }
         // a logistic model's tiles
         _ => {
             copy = crate::logit_shelf::body(ui, pal, &open.facts, &mut open.logit, viz, places);
@@ -664,7 +675,9 @@ fn body(
             .strong()
             .color(pal.dim),
     );
-    let code = if viz.is_logit() {
+    let code = if viz.is_poisson() {
+        poisson_visuals::code(&open.facts, viz, &open.logit)
+    } else if viz.is_logit() {
         logit_visuals::code(&open.facts, viz, &open.logit)
     } else {
         visuals::code(
@@ -727,7 +740,7 @@ fn body(
                 }
             }
         }
-        if viz == Viz::Table || viz == Viz::OddsTable {
+        if viz == Viz::Table || viz == Viz::OddsTable || viz == Viz::RateTable {
             let p_hover = if viz == Viz::Table {
                 "Choose a file; the table is written to it as a CSV, with the exact p of each slope"
             } else {
@@ -741,7 +754,9 @@ fn body(
                 ),
                 ("Save as CSV", "csv", p_hover),
             ] {
-                let parts = if viz == Viz::OddsTable {
+                let parts = if viz == Viz::RateTable {
+                    poisson_visuals::table_file(&open.facts, ext)
+                } else if viz == Viz::OddsTable {
                     logit_visuals::table_file(&open.facts, ext)
                 } else {
                     visuals::table_file(&open.facts, ext)
@@ -784,7 +799,10 @@ fn body(
 
     ui.add_space(6.0);
     let logistic = open.facts.is_logistic();
-    let more = if logistic {
+    let poisson = open.facts.is_poisson();
+    let more = if poisson {
+        poisson_visuals::read_more()
+    } else if logistic {
         logit_visuals::read_more()
     } else {
         visuals::read_more()
@@ -798,7 +816,9 @@ fn body(
     });
     ui.horizontal(|ui| {
         ui.label(RichText::new("Elsewhere").color(pal.dim));
-        let e = if logistic {
+        let e = if poisson {
+            poisson_visuals::ELSEWHERE
+        } else if logistic {
             logit_visuals::ELSEWHERE
         } else {
             visuals::ELSEWHERE

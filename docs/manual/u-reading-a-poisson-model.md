@@ -21,7 +21,7 @@ A term whose interval includes 1 (no change in the expected count) is drawn fade
 
 ![The card for a term: its rate ratio, with this model's numbers filled in](images/poisson-card.png)
 
-A card has the same parts as a logistic model's: the answer in one bold line ("More horsepower, a higher expected count of carburetors."), a few numbers with one plain sentence each, the raw numbers (log rate, SE, z) in one gray line, notes after a dot, **Read more** (this page), **Elsewhere** (a page of UCLA's statistics consulting site, opened in your browser only when you click it; see [What RCraft sends](u-privacy)), and **Sources** with **Copy citations**. An exact p is a plain decimal, "p-value: 0.00085", or "p-value: < .00001" below that.
+A card has the same parts as a logistic model's: the answer in one bold line ("More horsepower, a higher expected count of carburetors."), a few numbers with one plain sentence each, the raw numbers (log rate, SE, z) in one gray line, notes after a dot, a **Let's ask Rocky** box (the card's numbers in a made-up scene from *Rocky* (1976)), **Read more** (this page), **Elsewhere** (a page of UCLA's statistics consulting site, opened in your browser only when you click it; see [What RCraft sends](u-privacy)), and **Sources** with **Copy citations**. An exact p is a plain decimal, "p-value: 0.00085", or "p-value: < .00001" below that.
 
 ## Coefficients and rate ratios
 
@@ -93,7 +93,7 @@ A check reads a number against a usual cut and says so. It is a tool for you to 
 - **Cases that pull the fit** (Cook's D). Worth a look for any case over 4 divided by the number of rows. The card names up to 20 cases, the largest first.
 - **Offset**, when the model has one. It is named and not judged: the card gives the offset, and the exposure it implies (its exponential: days, people, miles), from the smallest to the largest. No check can tell whether it is the right exposure.
 
-The **Assumptions** table gives, for each assumption, the check and its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and a **Try** link to the usual remedy. The assumptions are the mean equal to the variance, a log-linear form, no excess zeros, no case that pulls the fit, an exposure counted by the offset, and independent counts (which comes from the design: how the rows were collected, so it is never tested).
+The **Assumptions** table gives, for each assumption, the check and its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and, for a check that is worth a look, a **Try** link to the usual remedy. The assumptions are the mean equal to the variance, a log-linear form, no excess zeros, no case that pulls the fit, an exposure counted by the offset, and independent counts (which comes from the design: how the rows were collected, so it is never tested).
 
 A chip that is worth a look offers **You could** steps. Each runs as a command, with its R shown in Results, in base R:
 
@@ -105,6 +105,21 @@ A chip that is worth a look offers **You could** steps. Each runs as a command, 
 
 Sources: Cameron and Trivedi (1990, 2013), van den Broek (1995), Hilbe (2014), Agresti (2013), Cook (1977), Pregibon (1981), and the ASA statement on p-values (Wasserstein and Lazar, 2016).
 
+## Visualizations
+
+Under the model checks a **Visualizations** shelf shows the figures and the table usually shown with a count model, each drawn from the model you fitted. It needs what Model checks needs (a Poisson model RCraft can see, fitted without weights), and the tiles of expected counts also need every predictor to be a plain number; a tile that cannot be drawn says why under the shelf. Click a tile to open its card: the figure, what it shows for your model in a sentence or two, then **How to read it**, the R it adds to your Script, and **Add to Results**, **Save as PNG**, **Save as PDF** and **Copy R code**. The R is base R, so it runs in plain R as it stands. Intervals are 95% Wald intervals, the same as `confint.default()`; an expected count's interval is worked out on the log scale and exponentiated, as `predict(type = "link", se.fit = TRUE)` does.
+
+- **Rate ratios**: a dot for each predictor with its 95% interval, on a scale marked "Multiplies the expected count by". The line at 1 is no change; dots to its left lower the count and dots to its right raise it. The scale is logarithmic, so 2 and 0.5 sit the same distance from 1. **Per** picks the step: 1 standard deviation (the default), 1 unit, or a step you type for each predictor.
+- **Expected count**: the count the model expects along one predictor, with its 95% band, the other predictors held at their means. With up to 200 rows the counts seen are drawn as dots.
+- **Count at chosen levels**: the same curve drawn once for each level of a second predictor (low, mean and high; the quartiles; or values you type), with a table and a worked example of one number: the log count as the sum of the coefficients times the values, then the count as e to that power.
+- **Counts seen and expected**: the rows put into up to 10 groups by their expected count; each dot is a group's average expected count against its average count seen, with the exact 95% interval of that average (Garwood, 1936, the interval `poisson.test()` gives), and bars for the rows seen and the rows expected with each count 0, 1, 2 and so on. It shows how the model's counts sit against the data and does not judge them. It needs 20 rows.
+- **Table for a paper**: rate ratios, z, p and, in the last column, their 95% intervals, with a note giving N and the likelihood-ratio test. It has **Save as Word** and **Save as CSV**.
+- **What would it predict?**: a slider for each predictor; the card shows the expected count, the 95% interval of the average count, and the range 95% of single cases would fall in (`qpois()` at 0.025 and 0.975). That range assumes the model's own spread (the variance equal to the mean); a model with extra spread has a wider one.
+
+**With an offset or an exposure** the model describes rates, not numbers of events. Every picture and card then speaks of an **expected rate per unit of exposure** (the offset set to 0, so one day, one person, one mile), the dots are each row's count divided by its own exposure, and the table's note says the rate ratios compare rates. A model with the exposure as an offset in the formula, `offset(log(days))`, or as an `offset =` argument, is drawn the same.
+
+Sources: Cameron and Trivedi (2013), Hilbe (2014), Gelman and Hill (2007), Gelman, Pasarica and Dodhia (2002), Kastellec and Leoni (2007), Garwood (1936), APA (2020).
+
 ## On hold
 
-The Visualizations shelf and Compare models for a Poisson model are on hold, as is a hanging-rootogram picture of the counts; the **Poisson model** line has none of them yet.
+Compare models for a Poisson model is on hold, as is a hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.

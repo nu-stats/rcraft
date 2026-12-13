@@ -15,14 +15,15 @@ use rcraft_rcodegen::{is_syntactic, r_string};
 use crate::model_checks::Fit;
 
 /// Most predictors one picture or table names.
-const MAX_NAMES: usize = 30;
+pub(crate) const MAX_NAMES: usize = 30;
 /// Points along a curve, as in [`crate::model_shelf::CURVE_POINTS`].
 pub const CURVE_POINTS: usize = crate::model_shelf::CURVE_POINTS;
 /// The lines' colors in "Chance at chosen levels", in order.
-const LINE_COLORS: &str = "c(\"#257de0\", \"#f47230\", \"#00a888\", \"#6a4ce2\", \"#ec4647\")";
+pub(crate) const LINE_COLORS: &str =
+    "c(\"#257de0\", \"#f47230\", \"#00a888\", \"#6a4ce2\", \"#ec4647\")";
 
 /// A number as R code: up to six decimals, no trailing zeros.
-fn r_num(x: f64) -> String {
+pub(crate) fn r_num(x: f64) -> String {
     let text = format!("{x:.6}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text.is_empty() || text == "-" || text == "-0" {
@@ -33,7 +34,7 @@ fn r_num(x: f64) -> String {
 }
 
 /// A named character vector: `c("wt" = "Weight", ...)`.
-fn named_words(pairs: &[(&str, &str)]) -> Option<String> {
+pub(crate) fn named_words(pairs: &[(&str, &str)]) -> Option<String> {
     let items: Vec<String> = pairs
         .iter()
         .take(MAX_NAMES)
@@ -60,7 +61,48 @@ pub enum Scale<'a> {
 /// at the right of each row the change in words with its likely range.
 /// `labels` is each predictor's name and the words beside its row.
 pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<String> {
+    ratio_plot(
+        fit,
+        scale,
+        labels,
+        RatioWords {
+            axis: "How the odds change, per step",
+            noun: "odds",
+            lower: "lower odds",
+            higher: "higher odds",
+            title: "Odds ratios with 95% intervals",
+        },
+    )
+}
+
+/// The words round a ratio plot: the axis, what either side of 1 means, the
+/// title.
+#[derive(Clone, Copy, Debug)]
+pub struct RatioWords<'a> {
+    pub axis: &'a str,
+    /// What the ratio multiplies, in words: "odds", "count".
+    pub noun: &'a str,
+    pub lower: &'a str,
+    pub higher: &'a str,
+    pub title: &'a str,
+}
+
+/// [`odds_plot`] with its own words, for the rate-ratio plot of a Poisson
+/// model: the same figure, the same log scale.
+pub fn ratio_plot(
+    fit: Fit,
+    scale: Scale,
+    labels: &[(&str, &str)],
+    words: RatioWords,
+) -> Option<String> {
     let line = fit.line()?;
+    let noun = r_string(words.noun);
+    let (axis, lower, higher, title) = (
+        r_string(words.axis),
+        r_string(&format!("{}   ", words.lower)),
+        r_string(&format!("   {}", words.higher)),
+        r_string(words.title),
+    );
     let labels = named_words(labels)?;
     let k = match scale {
         Scale::Sd => {
@@ -90,6 +132,7 @@ pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<Stri
          or <- exp(b)\n  \
          ci <- pmax(exp(cbind(s[, 1] - z * s[, 2], s[, 1] + z * s[, 2]) * k), 1e-300)\n  \
          labels <- {labels}\n  \
+         noun <- {noun}\n  \
          o <- order(abs(b))\n  \
          or <- or[o]\n  ci <- ci[o, , drop = FALSE]\n  \
          reach <- max(abs(log(c(ci, or))))\n  \
@@ -107,16 +150,16 @@ pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<Stri
          big <- format(10^abs(e), big.mark = \",\", scientific = FALSE, trim = TRUE)\n    \
          words <- ifelse(e == 0, \"same\", ifelse(e == -1, \"a tenth\", ifelse(e < 0, paste0(\"1/\", big), paste(big, \"times\"))))\n  \
          }}\n  \
-         if (words[1] %in% c(\"\\u00bc\", \"half\")) words[1] <- paste(words[1], \"the odds\")\n  \
+         if (words[1] %in% c(\"\\u00bc\", \"half\")) words[1] <- paste(words[1], \"the\", noun)\n  \
          pct <- function(v) {{\n    \
          v <- abs(v - 1) * 100\n    \
          if (v < 1) sub(\"\\\\.?0+$\", \"\", sprintf(\"%.1f\", v)) else sprintf(\"%.0f\", v)\n  \
          }}\n  \
          tms <- function(v) sub(\"\\\\.?0+$\", \"\", sprintf(\"%.1f\", v))\n  \
-         said <- function(x) if (x >= 2) paste(tms(x), \"times the odds\") else if (x >= 1)\n    \
-         paste0(pct(x), \"% higher odds\") else paste0(pct(x), \"% lower odds\")\n  \
+         said <- function(x) if (x >= 2) paste(tms(x), \"times the\", noun) else if (x >= 1)\n    \
+         paste0(pct(x), \"% higher \", noun) else paste0(pct(x), \"% lower \", noun)\n  \
          likely <- function(x, lo, hi) if (hi < 1) paste0(\"likely \", pct(hi), \"% to \", pct(lo), \"% lower\") else\n    \
-         if (lo > 1 && x >= 2) paste0(\"likely \", tms(lo), \" to \", tms(hi), \" times the odds\") else\n    \
+         if (lo > 1 && x >= 2) paste0(\"likely \", tms(lo), \" to \", tms(hi), \" times the \", noun) else\n    \
          if (lo > 1) paste0(\"likely \", pct(lo), \"% to \", pct(hi), \"% higher\") else\n    \
          paste0(\"likely \", pct(lo), \"% lower to \", pct(hi), \"% higher\")\n  \
          left <- min(30, max(6, 0.55 * max(nchar(unlist(strsplit(labels, \"\\n\", fixed = TRUE)))) + 2))\n  \
@@ -124,21 +167,20 @@ pub fn odds_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<Stri
          on.exit(graphics::par(op), add = TRUE)\n  \
          graphics::plot(pmin(pmax(or, 1 / end), end), seq_along(or), log = \"x\", xlim = c(1 / end, end),\n    \
          ylim = c(0.5, length(or) + 0.5), pch = 19, xaxt = \"n\", yaxt = \"n\",\n    \
-         xlab = \"How the odds change, per step\", ylab = \"\")\n  \
+         xlab = {axis}, ylab = \"\")\n  \
          graphics::axis(1, at = at, labels = words)\n  \
          graphics::axis(2, at = seq_along(or), labels = labels[names(or)], las = 1, tick = FALSE)\n  \
          graphics::segments(pmax(ci[, 1], 1 / end), seq_along(or), pmin(ci[, 2], end), seq_along(or))\n  \
          graphics::abline(v = 1, lty = 2)\n  \
          graphics::mtext(\"no change\", side = 3, at = 1, line = 0.3)\n  \
-         graphics::mtext(\"lower odds   \", side = 3, at = 1, adj = 1, line = 1.4)\n  \
-         graphics::mtext(\"   higher odds\", side = 3, at = 1, adj = 0, line = 1.4)\n  \
+         graphics::mtext({lower}, side = 3, at = 1, adj = 1, line = 1.4)\n  \
+         graphics::mtext({higher}, side = 3, at = 1, adj = 0, line = 1.4)\n  \
          for (i in seq_along(or)) {{\n    \
          graphics::mtext(said(or[[i]]), side = 4, at = i + 0.12, line = 0.8, las = 1, adj = 0)\n    \
          graphics::mtext(likely(or[[i]], ci[i, 1], ci[i, 2]), side = 4, at = i - 0.18, line = 0.8,\n      \
          las = 1, adj = 0, cex = 0.75, col = \"gray40\")\n  \
          }}\n  \
-         graphics::title(main = \"Odds ratios with 95% intervals\", line = 3.6)\n}})"
-
+         graphics::title(main = {title}, line = 3.6)\n}})"
     ))
 }
 
@@ -289,8 +331,15 @@ pub fn odds_table(fit: Fit, labels: &[(&str, &str)]) -> Option<String> {
 /// after the file's path, which the window does not know until the file is
 /// chosen (see [`crate::model_shelf::with_path`]).
 pub fn odds_file_parts(fit: Fit, labels: &[(&str, &str)], ext: &str) -> Option<(String, String)> {
+    file_parts(fit, &table_build(labels)?, ext)
+}
+
+/// The R of a table written to a `csv` or `docx` file, in two halves with the
+/// file's path between them: `build` makes `out` (a data frame) and `note`,
+/// as [`odds_table`]'s does. A Poisson model's table writes its file the
+/// same way.
+pub fn file_parts(fit: Fit, build: &str, ext: &str) -> Option<(String, String)> {
     let line = fit.line()?;
-    let build = table_build(labels)?;
     let write = match ext {
         "csv" => "  utils::write.csv(out, path, row.names = FALSE, fileEncoding = \"UTF-8\")\n",
         "docx" => {
@@ -367,7 +416,9 @@ mod tests {
             "{sd}"
         );
         assert!(
-            sd.contains("\"% lower odds\"") && sd.contains("\"likely \""),
+            sd.contains("noun <- \"odds\"")
+                && sd.contains("\"% lower \"")
+                && sd.contains("\"likely \""),
             "{sd}"
         );
         assert!(

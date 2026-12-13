@@ -475,6 +475,7 @@ local({
       mm <- tryCatch(stats::model.matrix(m), error = function(e) NULL)
     }
     classes <- attr(tt, "dataClasses")
+    xnames <- character()
     for (i in seq_len(nrow(cf))) {
       name <- rownames(cf)[i]
       b <- cf[i, 1L]
@@ -487,21 +488,26 @@ local({
         x <- mm[, name]
         meanx <- mean(x)
         sdx <- stats::sd(x)
+        xnames <- c(xnames, name)
       }
       out <- c(out, line("term", word(name), num(b), num(se), num(cf[i, 3L]), num(cf[i, 4L]),
                          num(b - zcrit * se), num(b + zcrit * se), "NA", num(sdx),
                          num(meanx), label_of(name)))
       # P8.7o step 3: the quartiles of a numeric predictor in the rows used,
       # for the lines of "Chance at chosen levels"
-      if (!poisson && numeric_var && is.matrix(mm) && name %in% colnames(mm) && nrow(mm) > 1L) {
+      if (numeric_var && is.matrix(mm) && name %in% colnames(mm) && nrow(mm) > 1L) {
         q <- stats::quantile(mm[, name], c(0.25, 0.5, 0.75), names = FALSE)
         out <- c(out, line("xq", word(name), num(q[[1L]]), num(q[[2L]]), num(q[[3L]])))
       }
     }
     # P8.7o step 3: what the Visualizations shelf draws a chance from, as
     # lm_facts() sends it: the coefficients' covariance and each numeric
-    # predictor's range in the data frame
-    if (poisson) return(paste(out, collapse = "\n"))
+    # predictor's range in the data frame; a Poisson model's shelf also
+    # takes the counts' groups and points (P8.7o Poisson step 3)
+    if (poisson && !is.null(m)) {
+      out <- c(out, tryCatch(glm_poisson_shelf(m, mm, xnames, num, word, line),
+                             error = function(e) character()))
+    }
     vc <- v$cov.scaled
     if (nrow(cf) <= 30L && is.matrix(vc) && identical(rownames(vc), rownames(cf)) &&
         identical(colnames(vc), rownames(cf))) {
@@ -555,6 +561,55 @@ local({
       out <- c(out, line("object", word(found$obj)), line("call", found$call))
       out <- c(out, tryCatch(poisson_checks(m, paste(off, collapse = " + "), num, word, line),
                              error = function(e) character()))
+    }
+    out
+  }
+  # P8.7o Poisson step 3: what the Visualizations shelf draws beside the
+  # coefficients' covariance and the predictors' ranges, for an unweighted fit
+  # that was found (the shelf's R uses the same rules):
+  # - pcal: from 20 rows, the rows in groups by fitted count (at most 10, about
+  #   5 rows or more each, cut at the fitted counts' quantiles, as a logistic
+  #   model's calibration groups are): the group's average fitted count, the
+  #   average count seen, its rows and the exact (Garwood) 95% interval of the
+  #   average seen, qgamma(0.025, S) / n to qgamma(0.975, S + 1) / n for S the
+  #   group's total, which is poisson.test()'s interval
+  # - obsy and obsx: up to 200 rows' counts (each divided by its exposure, exp
+  #   of the offset, when the model has an offset, so a rate) and each numeric
+  #   predictor's values, to draw the counts or rates seen as dots
+  glm_poisson_shelf <- function(m, mm, xnames, num, word, line) {
+    out <- character()
+    w <- m$prior.weights
+    y <- m$y
+    mu <- stats::fitted(m)
+    n <- length(y)
+    if (!(is.null(w) || all(w == 1)) || !is.numeric(y) || n < 1L || length(mu) != n ||
+        !all(is.finite(y)) || !all(is.finite(mu))) {
+      return(out)
+    }
+    if (n >= 20L && all(y == round(y))) {
+      k <- max(2L, min(10L, n %/% 5L))
+      br <- unique(stats::quantile(mu, seq(0, 1, length.out = k + 1L), names = FALSE))
+      if (length(br) >= 3L) {
+        g <- cut(mu, br, include.lowest = TRUE)
+        size <- tabulate(g, nbins = nlevels(g))
+        pred <- tapply(mu, g, mean)
+        seen <- tapply(y, g, mean)
+        tot <- tapply(y, g, sum)
+        lo <- stats::qgamma(0.025, tot) / size
+        hi <- stats::qgamma(0.975, tot + 1) / size
+        out <- c(out, vapply(which(size > 0L), function(j) {
+          line("pcal", num(pred[[j]]), num(seen[[j]]), num(size[[j]]), num(lo[[j]]), num(hi[[j]]))
+        }, ""))
+      }
+    }
+    xnames <- xnames[xnames %in% colnames(mm)]
+    if (n <= 200L && is.matrix(mm) && nrow(mm) == n && length(xnames) > 0L) {
+      off <- m$offset
+      rate <- if (!is.null(off) && length(off) == n && all(is.finite(off))) y / exp(off) else y
+      out <- c(out, paste(c("obsy", vapply(rate, num, "")), collapse = "\t"))
+      for (name in xnames) {
+        out <- c(out, paste(c("obsx", word(name), vapply(mm[, name], num, "")), collapse = "\t"))
+      }
     }
     out
   }

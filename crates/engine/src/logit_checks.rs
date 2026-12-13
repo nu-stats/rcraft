@@ -12,8 +12,8 @@ use rcraft_catalog::logit_checks as steps;
 use rcraft_catalog::model_checks;
 
 use crate::checks::{
-    and_list, cases_count, clustered, correlations, fit, lm_card, name, p_meaning, pulling_rows,
-    run, show_in_data, status_words, test, verdict, words, Assumption,
+    and_list, cases_count, correlations, fit, lm_card, name, p_meaning, pulling_rows, run,
+    show_in_data, status_words, test, verdict, words, Assumption,
 };
 use crate::explain::{
     capital, in_model, num, whole, Card, CheckKind, Elsewhere, LmFacts, ManualLink, Note, Picture,
@@ -545,7 +545,11 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             why: why(f, kind),
             estimates: w.estimates,
             p_values: w.p_values,
-            try_it: try_it(f, kind),
+            try_it: if c.status == CheckStatus::Look {
+                try_it(f, kind)
+            } else {
+                None
+            },
         });
     }
     if !rows.is_empty() {
@@ -557,7 +561,7 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             why: "Not tested: rows from the same person, place or time".into(),
             estimates: "Usually unbiased",
             p_values: "Too small when rows are related",
-            try_it: clustered(f),
+            try_it: None,
         });
     }
     rows
@@ -642,19 +646,16 @@ mod tests {
             row(CheckKind::Separation).map(|r| r.why),
             Some("not flagged: no row at 0 or 1".into())
         );
-        // the Try links are the usual steps
+        // the Try links are the usual steps, for checks worth a look only
         assert_eq!(
             row(CheckKind::Events)
                 .and_then(|r| r.try_it)
                 .map(|t| t.label),
             Some("Firth logistic".into())
         );
-        assert_eq!(
-            row(CheckKind::Logit)
-                .and_then(|r| r.try_it)
-                .map(|t| t.label),
-            Some("Try a curve".into())
-        );
+        // a check that came out fine has no Try link
+        assert!(row(CheckKind::Logit).is_some_and(|r| r.try_it.is_none()));
+        assert!(row(CheckKind::Separation).is_some_and(|r| r.try_it.is_none()));
     }
 
     #[test]

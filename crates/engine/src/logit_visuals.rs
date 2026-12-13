@@ -276,7 +276,7 @@ pub fn or_tick(x: f64) -> String {
 
 /// A p value as APA writes it: three decimals without the leading zero,
 /// "< .001" below that.
-fn p_text(p: f64) -> String {
+pub(crate) fn p_text(p: f64) -> String {
     if !p.is_finite() {
         "NA".into()
     } else if p < 0.001 {
@@ -309,7 +309,7 @@ pub struct OddsRow {
 /// The step of each slope, in [`LmFacts::slopes`]' order, and its words, as
 /// the Per buttons choose it: a round step, 1 SD, 1 unit or the step typed.
 /// The figure, its R, the reading and Rocky all use these.
-fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String)> {
+pub(crate) fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String)> {
     let per = if c.per == Per::Sd && !sd_ok(f) {
         Per::Unit
     } else {
@@ -460,7 +460,7 @@ pub fn odds_axis(rows: &[OddsRow]) -> (f64, Vec<(f64, String)>) {
 }
 
 /// A ratio said roughly: 2723 is "2,700", 12.04 is "12", 2.53 is "2.5".
-fn about(x: f64) -> String {
+pub(crate) fn about(x: f64) -> String {
     if x >= 100.0 && x.is_finite() {
         let unit = 10f64.powi(x.log10().floor() as i32 - 1);
         commas(&format!("{:.0}", (x / unit).round() * unit))
@@ -476,6 +476,12 @@ fn about(x: f64) -> String {
 /// 1/7,600 to 1/9 the odds", or "likely 20% lower to 30% higher" when it
 /// reaches 1.
 pub fn odds_range(or: f64, low: f64, high: f64) -> String {
+    ratio_range(or, low, high, "odds")
+}
+
+/// [`odds_range`] for any ratio: `noun` is what it multiplies ("odds",
+/// "count").
+pub fn ratio_range(or: f64, low: f64, high: f64, noun: &str) -> String {
     let pct = |x: f64| {
         let v = (x - 1.0).abs() * 100.0;
         if v < 1.0 {
@@ -486,14 +492,14 @@ pub fn odds_range(or: f64, low: f64, high: f64) -> String {
     };
     if high < 0.2 {
         format!(
-            "likely 1/{} to 1/{} the odds",
+            "likely 1/{} to 1/{} the {noun}",
             about(1.0 / low),
             about(1.0 / high)
         )
     } else if high < 1.0 {
         format!("likely {}% to {}% lower", pct(high), pct(low))
     } else if low > 1.0 && or >= 2.0 {
-        format!("likely {} to {} times the odds", about(low), about(high))
+        format!("likely {} to {} times the {noun}", about(low), about(high))
     } else if low > 1.0 {
         format!("likely {}% to {}% higher", pct(low), pct(high))
     } else {
@@ -739,9 +745,15 @@ fn commas(digits: &str) -> String {
 /// An odds ratio as a change a reader can picture: "55% lower odds", "44%
 /// higher odds", "2.5 times the odds".
 pub fn odds_change(or: f64) -> String {
+    ratio_change(or, "odds")
+}
+
+/// [`odds_change`] for any ratio: `noun` is what it multiplies ("odds",
+/// "count").
+pub fn ratio_change(or: f64, noun: &str) -> String {
     let times = about;
     if !(or.is_finite() && or > 0.0) {
-        return "odds the data can't pin down".into();
+        return format!("{noun} the data can't pin down");
     }
     let percent = |x: f64| {
         if x < 1.0 {
@@ -751,18 +763,18 @@ pub fn odds_change(or: f64) -> String {
         }
     };
     if or >= 2.0 {
-        format!("{} times the odds", times(or))
+        format!("{} times the {noun}", times(or))
     } else if or < 0.2 {
-        format!("1/{} the odds", times(1.0 / or))
+        format!("1/{} the {noun}", times(1.0 / or))
     } else if or >= 1.0 {
-        format!("{}% higher odds", percent((or - 1.0) * 100.0))
+        format!("{}% higher {noun}", percent((or - 1.0) * 100.0))
     } else {
-        format!("{}% lower odds", percent((1.0 - or) * 100.0))
+        format!("{}% lower {noun}", percent((1.0 - or) * 100.0))
     }
 }
 
 /// How many predictors a reading names before it points to the figure.
-const MAX_SAID: usize = 2;
+pub(crate) const MAX_SAID: usize = 2;
 
 /// "Weight (1,000 lb)" → "weight (1,000 lb)", for the middle of a sentence;
 /// a name that starts with two capitals (an abbreviation) is kept.
@@ -773,6 +785,19 @@ pub(crate) fn lower_first(label: &str) -> String {
             a.to_lowercase().chain(label.chars().skip(1)).collect()
         }
         _ => label.to_string(),
+    }
+}
+
+/// "per typical change (0.98)" → "0.98 more (a typical change)"; "per 10
+/// hp" → "10 hp more"; "per 1 unit" → "1 unit more".
+pub(crate) fn step_more(per: &str) -> String {
+    let step = per.strip_prefix("per ").unwrap_or(per);
+    if let Some(k) = step.strip_prefix("typical change (") {
+        return format!("{} more (a typical change)", k.trim_end_matches(')'));
+    }
+    match step.split_once(" (") {
+        Some((a, b)) => format!("{a} more ({b}"),
+        None => format!("{step} more"),
     }
 }
 
@@ -871,7 +896,7 @@ pub struct ChanceChart {
     pub key: String,
 }
 
-fn setting<'a>(set: &'a [Setting], name: &str) -> Option<&'a Setting> {
+pub(crate) fn setting<'a>(set: &'a [Setting], name: &str) -> Option<&'a Setting> {
     set.iter().find(|s| s.name == name)
 }
 
@@ -970,7 +995,7 @@ pub fn chance_reading(f: &LmFacts, along: &str, places: usize) -> Plain {
 
 /// The decimals a value of predictor `name` is shown with: as many as its
 /// spread needs.
-fn spread_places(f: &LmFacts, name: &str) -> usize {
+pub(crate) fn spread_places(f: &LmFacts, name: &str) -> usize {
     match f.slopes().find(|t| t.name == name).and_then(|t| t.sd) {
         Some(s) if s >= 10.0 => 0,
         Some(s) if s >= 1.0 => 1,
@@ -980,7 +1005,7 @@ fn spread_places(f: &LmFacts, name: &str) -> usize {
 
 /// ", with horsepower held at its average (147)", or the same for several, or
 /// nothing when every predictor is in `moving`.
-fn held_at_means(f: &LmFacts, set: &[Setting], moving: &[&str]) -> String {
+pub(crate) fn held_at_means(f: &LmFacts, set: &[Setting], moving: &[&str]) -> String {
     let held: Vec<&Setting> = set
         .iter()
         .filter(|s| !moving.contains(&s.name.as_str()))
@@ -1152,7 +1177,7 @@ pub fn levels_reading(f: &LmFacts, c: &Choices) -> Plain {
 
 /// "Weight (1,000 lb)" → "weight": a predictor's name for a sentence,
 /// without its unit.
-fn plain_name(label: &str) -> String {
+pub(crate) fn plain_name(label: &str) -> String {
     let name = match label.split_once(" (") {
         Some((a, _)) if label.ends_with(')') && !a.is_empty() => a,
         _ => label,
@@ -1160,7 +1185,7 @@ fn plain_name(label: &str) -> String {
     lower_first(name)
 }
 
-fn upper_first(s: &str) -> String {
+pub(crate) fn upper_first(s: &str) -> String {
     let mut chars = s.chars();
     chars
         .next()
@@ -1322,7 +1347,7 @@ fn example_pct(p: f64) -> String {
 
 /// A coefficient or product with four significant digits: 18.87, 8.083,
 /// 0.03626.
-fn sig(x: f64) -> String {
+pub(crate) fn sig(x: f64) -> String {
     let a = x.abs();
     let d = if a > 0.0 && a.is_finite() {
         (3 - a.log10().floor() as i32).clamp(0, 6) as usize

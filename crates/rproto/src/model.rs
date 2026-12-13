@@ -66,7 +66,12 @@
 //! offset   <the offset as the call writes it, `log(days)`, when it has one>
 //! pearson  <Pearson's chi-square>        (over the residual df on `df`)
 //! counts   <zeros> <rows> <mean> <largest> <zeros the model expects>   (the outcome's counts)
+//! pcal     <average fitted> <average seen> <rows> <low> <high>          (step 3, from 20 rows)
+//! obsy     <count> ...                                                  (step 3, up to 200 rows)
+//! obsx     <predictor> <value> ...                                      (step 3)
 //! ```
+//!
+//! The shelf's lines, as a logistic model's: `vcov`, `xrange` and `xq`.
 //!
 //! Numbers are R's to 15 significant digits, `NA` when R had none. A term
 //! whose own numbers are missing is left out (it gets no card), and anything
@@ -94,6 +99,8 @@ pub const MAX_CAL: usize = 10;
 pub const MAX_BINS: usize = 20;
 /// Most groups or counts a Poisson model's pictures hold (P8.7o Poisson).
 pub const MAX_GROUPS: usize = 12;
+/// Most rows' counts read for the counts seen as dots (P8.7o Poisson).
+pub const MAX_OBS: usize = 200;
 
 /// Which kind of model the numbers are from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -248,6 +255,15 @@ pub struct LmFacts {
     /// A count from 0 up, the rows observed with it and the rows the model
     /// expects with it (step 2).
     pub count_table: Vec<[f64; 3]>,
+    /// The groups of "Counts seen and expected": each group's average fitted
+    /// count, average count seen, rows, and the exact 95% interval of the
+    /// average seen (step 3). R sends them from 20 rows.
+    pub groups: Vec<[f64; 5]>,
+    /// Up to 200 rows' counts (divided by each row's exposure when the model
+    /// has an offset, so rates) and each numeric predictor's values, in the
+    /// rows' order, for the counts seen as dots (step 3).
+    pub obs_y: Vec<f64>,
+    pub obs_x: Vec<(String, Vec<f64>)>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -592,6 +608,33 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     }
                 }
             }
+            "pcal" if facts.groups.len() < MAX_CAL => {
+                let mut n = || number(next());
+                let (pred, seen, rows, lo, hi) = (n(), n(), n(), n(), n());
+                if let (Some(pred), Some(seen), Some(rows), Some(lo), Some(hi)) =
+                    (pred, seen, rows, lo, hi)
+                {
+                    if pred >= 0.0 && seen >= 0.0 && rows > 0.0 && 0.0 <= lo && lo <= hi {
+                        facts.groups.push([pred, seen, rows, lo, hi]);
+                    }
+                }
+            }
+            "obsy" if facts.obs_y.is_empty() => {
+                facts.obs_y = std::iter::from_fn(&mut next)
+                    .map_while(|x| number(Some(x)))
+                    .take(MAX_OBS)
+                    .collect();
+            }
+            "obsx" if facts.obs_x.len() < MAX_COV => {
+                let name = words(next());
+                let values: Vec<f64> = std::iter::from_fn(&mut next)
+                    .map_while(|x| number(Some(x)))
+                    .take(MAX_OBS)
+                    .collect();
+                if !name.is_empty() {
+                    facts.obs_x.push((name, values));
+                }
+            }
             "iter" => facts.iter = number(next()),
             "events" => {
                 facts.events = number(next()).filter(|e| *e >= 0.0);
@@ -823,6 +866,16 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             .all(|((name, row), t)| *name == t.name && row.len() == facts.terms.len());
     if !square {
         facts.cov.clear();
+    }
+    // the counts' points are drawn only when every predictor has one for each
+    // count
+    if facts
+        .obs_x
+        .iter()
+        .any(|(_, v)| v.len() != facts.obs_y.len())
+    {
+        facts.obs_y.clear();
+        facts.obs_x.clear();
     }
     facts.kind = kind?;
     (!facts.terms.is_empty()).then_some(facts)

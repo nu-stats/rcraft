@@ -234,7 +234,7 @@ fn a_poisson_models_checks_equal_rs_own_numbers_and_their_steps_run() {
             "{kind:?}"
         );
         assert_eq!(c.read_more.slug, "u-reading-a-poisson-model");
-        assert!(c.rocky.is_empty());
+        assert!(c.rocky.contains("Rocky"), "{kind:?}");
         assert!(
             c.picture.is_some() || *kind == CheckKind::Influence,
             "{kind:?}"

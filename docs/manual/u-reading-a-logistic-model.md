@@ -80,7 +80,7 @@ Each check's card opens with the answer in one bold line, such as "2 cases pull 
 
 ![The card for cases that pull the fit: Cook's distance for each row, the cut at 4/n, and what you could do](images/logit-check-card.png)
 
-The assumptions table gives, for each check, its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and a **Try** link. Independent rows come from how the data were collected and are not tested.
+The assumptions table gives, for each check, its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and, for a check that is worth a look, a **Try** link. Independent rows come from how the data were collected and are not tested.
 
 **You could** steps run base R as a command, shown in Results with the code they ran:
 
@@ -89,7 +89,6 @@ The assumptions table gives, for each check, its result, why it was flagged or n
 - **Try a curve**: a square of each numeric predictor added, with the likelihood-ratio test of the curve.
 - **See how they correlate**: the correlations between the predictors.
 - **Refit without them**: the coefficients and odds ratios with and without the cases over 4/n, side by side.
-- **Clustered errors**: Objects > Model > Robust standard errors, where you name the variable whose groups hold related rows.
 
 ## Visualizations
 

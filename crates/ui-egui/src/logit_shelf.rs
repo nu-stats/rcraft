@@ -21,7 +21,7 @@ use crate::model_shelf::{apa_table, choice, cut, plain_rest, plain_top};
 const ORANGE: egui::Color32 = egui::Color32::from_rgb(244, 114, 48);
 const AQUA: egui::Color32 = egui::Color32::from_rgb(0, 168, 136);
 
-fn line_color(pal: &Palette, i: usize) -> egui::Color32 {
+pub(crate) fn line_color(pal: &Palette, i: usize) -> egui::Color32 {
     match i {
         0 => pal.accent,
         1 => ORANGE,
@@ -31,7 +31,12 @@ fn line_color(pal: &Palette, i: usize) -> egui::Color32 {
 
 /// A line drawn solid, dashed or dotted, so the lines tell apart without
 /// their colors.
-fn styled_line(painter: &egui::Painter, points: Vec<egui::Pos2>, color: egui::Color32, i: usize) {
+pub(crate) fn styled_line(
+    painter: &egui::Painter,
+    points: Vec<egui::Pos2>,
+    color: egui::Color32,
+    i: usize,
+) {
     let stroke = egui::Stroke::new(2.0_f32, color);
     match i {
         0 => {
@@ -54,39 +59,8 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
     painter.rect_filled(rect, egui::Rounding::same(8.0), pal.canvas);
     let inner = rect.shrink2(egui::vec2(12.0, 10.0));
     let c = lv::choices(facts);
-    let faint = egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 50));
     match viz {
-        Viz::OddsRatio => {
-            let rows = lv::odds_rows(facts, &c, 2);
-            let (end, _) = lv::odds_axis(&rows);
-            let span = end.ln().max(1e-9);
-            let x = |v: f64| {
-                let v = v.max(1e-300).ln().clamp(-span, span);
-                inner.left() + 40.0 + ((v + span) / (2.0 * span)) as f32 * (inner.width() - 42.0)
-            };
-            let step = inner.height() / rows.len().clamp(1, 6) as f32;
-            for (i, r) in rows.iter().take(6).enumerate() {
-                let y = inner.top() + step * (i as f32 + 0.5);
-                let ink = if r.null {
-                    look::mix(pal.text, pal.canvas, 40)
-                } else {
-                    pal.accent
-                };
-                painter.text(
-                    egui::pos2(inner.left(), y),
-                    egui::Align2::LEFT_CENTER,
-                    cut(&r.label, 7),
-                    egui::FontId::proportional(9.0),
-                    pal.dim,
-                );
-                painter.line_segment(
-                    [egui::pos2(x(r.low), y), egui::pos2(x(r.high), y)],
-                    egui::Stroke::new(1.5_f32, look::mix(ink, pal.canvas, 55)),
-                );
-                painter.circle_filled(egui::pos2(x(r.or), y), 3.0, ink);
-            }
-            painter.vline(x(1.0), inner.y_range(), faint);
-        }
+        Viz::OddsRatio => ratio_thumb(&painter, pal, &lv::odds_rows(facts, &c, 2), inner),
         Viz::Chance | Viz::AtLevels => {
             let chart = match viz {
                 Viz::Chance => lv::chance_chart(facts, &c.along),
@@ -169,6 +143,57 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
     }
 }
 
+/// What either side of 1 means, the axis, and what the ratio multiplies, in
+/// a ratio plot (odds ratios, rate ratios).
+#[derive(Clone, Copy)]
+pub(crate) struct Words<'a> {
+    pub lower: &'a str,
+    pub higher: &'a str,
+    pub axis: &'a str,
+    /// "odds", "count": the words at the right and on the axis say it.
+    pub noun: &'a str,
+}
+
+/// The small picture of a ratio plot: a dot and its interval for each of up
+/// to six predictors, on the balanced log scale of the card, with a line at
+/// 1.
+pub(crate) fn ratio_thumb(
+    painter: &egui::Painter,
+    pal: &Palette,
+    rows: &[OddsRow],
+    inner: egui::Rect,
+) {
+    let faint = egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 50));
+    let (end, _) = lv::odds_axis(rows);
+    let span = end.ln().max(1e-9);
+    let x = |v: f64| {
+        let v = v.max(1e-300).ln().clamp(-span, span);
+        inner.left() + 40.0 + ((v + span) / (2.0 * span)) as f32 * (inner.width() - 42.0)
+    };
+    let step = inner.height() / rows.len().clamp(1, 6) as f32;
+    for (i, r) in rows.iter().take(6).enumerate() {
+        let y = inner.top() + step * (i as f32 + 0.5);
+        let ink = if r.null {
+            look::mix(pal.text, pal.canvas, 40)
+        } else {
+            pal.accent
+        };
+        painter.text(
+            egui::pos2(inner.left(), y),
+            egui::Align2::LEFT_CENTER,
+            cut(&r.label, 7),
+            egui::FontId::proportional(9.0),
+            pal.dim,
+        );
+        painter.line_segment(
+            [egui::pos2(x(r.low), y), egui::pos2(x(r.high), y)],
+            egui::Stroke::new(1.5_f32, look::mix(ink, pal.canvas, 55)),
+        );
+        painter.circle_filled(egui::pos2(x(r.or), y), 3.0, ink);
+    }
+    painter.vline(x(1.0), inner.y_range(), faint);
+}
+
 /// A chance picture in a tile: no numbers, the lines only.
 fn small_chart(painter: &egui::Painter, pal: &Palette, chart: &ChanceChart, inner: egui::Rect) {
     let (x0, x1) = x_span(chart);
@@ -234,7 +259,17 @@ pub(crate) fn body(
     match viz {
         Viz::OddsRatio => {
             per_controls(ui, pal, facts, c, places);
-            draw_odds(ui, pal, &lv::odds_rows(facts, c, places));
+            draw_odds(
+                ui,
+                pal,
+                &lv::odds_rows(facts, c, places),
+                Words {
+                    lower: "lower odds",
+                    higher: "higher odds",
+                    axis: "How the odds change, per step",
+                    noun: "odds",
+                },
+            );
             let p = lv::odds_reading(facts, c, places);
             plain_top(ui, pal, &p);
             ui.add_space(6.0);
@@ -243,7 +278,7 @@ pub(crate) fn body(
             None
         }
         Viz::Chance => {
-            along_controls(ui, pal, facts, c, "");
+            along_controls(ui, pal, facts, c, "", "chance");
             if let Some(chart) = lv::chance_chart(facts, &c.along) {
                 draw_chance(ui, pal, &chart);
             }
@@ -251,8 +286,8 @@ pub(crate) fn body(
             None
         }
         Viz::AtLevels => {
-            along_controls(ui, pal, facts, c, "");
-            along_controls(ui, pal, facts, c, "by");
+            along_controls(ui, pal, facts, c, "", "chance");
+            along_controls(ui, pal, facts, c, "by", "chance");
             level_controls(ui, pal, c);
             if let Some(chart) = lv::levels_chart(facts, c) {
                 draw_chance(ui, pal, &chart);
@@ -272,7 +307,7 @@ pub(crate) fn body(
 
 /// The chances under "Chance at chosen levels": a row for low, mean and
 /// high values of the predictor along the bottom, a column for each line.
-fn levels_grid(ui: &mut egui::Ui, pal: &Palette, t: &lv::LevelsTable) {
+pub(crate) fn levels_grid(ui: &mut egui::Ui, pal: &Palette, t: &lv::LevelsTable) {
     egui::Frame::none()
         .fill(pal.field)
         .rounding(egui::Rounding::same(8.0))
@@ -314,7 +349,13 @@ fn levels_grid(ui: &mut egui::Ui, pal: &Palette, t: &lv::LevelsTable) {
 }
 
 /// Per a round step, 1 SD, 1 unit, or a step typed for each predictor.
-fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choices, places: usize) {
+pub(crate) fn per_controls(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    facts: &LmFacts,
+    c: &mut Choices,
+    places: usize,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Per").color(pal.dim));
         if choice(
@@ -342,7 +383,7 @@ fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choic
             pal,
             "1 unit",
             c.per == Per::Unit,
-            "One unit more, as R gives the odds ratio",
+            "One unit more, as R gives the coefficient raised to e",
         ) {
             c.per = Per::Unit;
         }
@@ -381,7 +422,14 @@ fn per_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choic
 
 /// The predictor along the axis, or (`which` "by") the one whose levels the
 /// lines show.
-fn along_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Choices, which: &str) {
+pub(crate) fn along_controls(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    facts: &LmFacts,
+    c: &mut Choices,
+    which: &str,
+    noun: &str,
+) {
     let set = lv::settings(facts);
     ui.horizontal_wrapped(|ui| {
         let by = which == "by";
@@ -398,7 +446,7 @@ fn along_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Cho
             let hover = if by {
                 "Draw a line at each level of this one"
             } else {
-                "Draw the chance along this one"
+                &format!("Draw the {noun} along this one")
             };
             if choice(ui, pal, &s.label, on, hover) {
                 if by {
@@ -417,7 +465,7 @@ fn along_controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, c: &mut Cho
 }
 
 /// Where the lines sit: low, mean and high, the quartiles, or values typed.
-fn level_controls(ui: &mut egui::Ui, pal: &Palette, c: &mut Choices) {
+pub(crate) fn level_controls(ui: &mut egui::Ui, pal: &Palette, c: &mut Choices) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Levels").color(pal.dim));
         for (text, levels, hover) in [
@@ -455,7 +503,7 @@ fn level_controls(ui: &mut egui::Ui, pal: &Palette, c: &mut Choices) {
 /// ("¼ the odds", "half", "same", "double", "4 times"), the line at 1
 /// marked "no change", "lower odds" and "higher odds" either side, and at
 /// the right the change in words with its likely range under it.
-fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
+pub(crate) fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow], words: Words) {
     if rows.is_empty() {
         return;
     }
@@ -479,12 +527,12 @@ fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
     };
     let small = egui::FontId::proportional(11.0);
     let grid = look::mix(pal.dim, pal.field, 25);
-    for (t, words) in &ticks {
+    for (t, said) in &ticks {
         painter.vline(x(*t), plot.y_range(), egui::Stroke::new(1.0_f32, grid));
         painter.text(
             egui::pos2(x(*t), plot.bottom() + 6.0),
             egui::Align2::CENTER_TOP,
-            words,
+            said.replace(" the odds", &format!(" the {}", words.noun)),
             small.clone(),
             pal.dim,
         );
@@ -510,21 +558,21 @@ fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
     painter.text(
         egui::pos2(one - 8.0, outer.top() + 22.0),
         egui::Align2::RIGHT_TOP,
-        "‹ lower odds",
+        format!("‹ {}", words.lower),
         small.clone(),
         pal.dim,
     );
     painter.text(
         egui::pos2(one + 8.0, outer.top() + 22.0),
         egui::Align2::LEFT_TOP,
-        "higher odds ›",
+        format!("{} ›", words.higher),
         small.clone(),
         pal.dim,
     );
     painter.text(
         egui::pos2(plot.center().x, outer.bottom() - 6.0),
         egui::Align2::CENTER_BOTTOM,
-        "How the odds change, per step",
+        words.axis,
         small.clone(),
         pal.dim,
     );
@@ -560,14 +608,14 @@ fn draw_odds(ui: &mut egui::Ui, pal: &Palette, rows: &[OddsRow]) {
         painter.text(
             egui::pos2(right, y - 8.0),
             egui::Align2::LEFT_CENTER,
-            lv::odds_change(r.or),
+            lv::ratio_change(r.or, words.noun),
             egui::FontId::proportional(13.0),
             text,
         );
         painter.text(
             egui::pos2(right, y + 8.0),
             egui::Align2::LEFT_CENTER,
-            lv::odds_range(r.or, r.low, r.high),
+            lv::ratio_range(r.or, r.low, r.high, words.noun),
             egui::FontId::proportional(10.5),
             pal.dim,
         );
