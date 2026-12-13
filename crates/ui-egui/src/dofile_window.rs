@@ -24,15 +24,18 @@ use rcraft_statatr::dofile::{
 
 use crate::look::Palette;
 
-/// Do-files read from disk (`do`, `run`, `include`).
+/// Do-files read from disk (`do`, `run`, `include`); in a browser, from the
+/// files the user gave.
 struct Disk;
 
 impl Files for Disk {
     fn read(&self, path: &str) -> Option<String> {
-        std::fs::read_to_string(path).ok()
+        crate::platform::read_file(Path::new(path))
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
     }
     fn exists(&self, path: &str) -> bool {
-        Path::new(path).exists()
+        crate::platform::exists(Path::new(path))
     }
 }
 
@@ -136,7 +139,7 @@ impl DoFileWindow {
 
     /// Reads a do-file and scans it.
     pub fn open_file(&mut self, path: &Path) {
-        match std::fs::read(path) {
+        match crate::platform::read_file(path) {
             Ok(bytes) => {
                 self.text = String::from_utf8_lossy(&bytes).into_owned();
                 self.path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
