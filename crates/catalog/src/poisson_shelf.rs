@@ -28,16 +28,33 @@ use crate::model_checks::Fit;
 /// The rate-ratio plot: each predictor's rate ratio for one step of it, with
 /// its 95% interval, on a log scale with plain numbers, the line at 1 marked
 /// "no change", "lower count" to its left and "higher count" to its right.
-pub fn rate_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<String> {
+/// With an offset (`rates`) the model describes rates, so the words say
+/// "rate" in place of "count".
+pub fn rate_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)], rates: bool) -> Option<String> {
+    let (axis, noun, lower, higher) = if rates {
+        (
+            "Multiplies the expected rate by",
+            "rate",
+            "lower rate",
+            "higher rate",
+        )
+    } else {
+        (
+            "Multiplies the expected count by",
+            "count",
+            "lower count",
+            "higher count",
+        )
+    };
     ratio_plot(
         fit,
         scale,
         labels,
         RatioWords {
-            axis: "Multiplies the expected count by",
-            noun: "count",
-            lower: "lower count",
-            higher: "higher count",
+            axis,
+            noun,
+            lower,
+            higher,
             title: "Rate ratios with 95% intervals",
         },
     )
@@ -268,14 +285,18 @@ mod tests {
 
     #[test]
     fn the_rate_ratios_are_drawn_per_step_on_a_log_scale() {
-        let sd = rate_plot(FIT, Scale::Sd, &LABELS).unwrap_or_default();
+        let sd = rate_plot(FIT, Scale::Sd, &LABELS, false).unwrap_or_default();
         assert!(sd.starts_with("local({\n  fit <- fit\n"), "{sd}");
         assert!(sd.contains("xlab = \"Multiplies the expected count by\""));
         assert!(sd.contains("lower count   ") && sd.contains("   higher count"));
         assert!(sd.contains("log = \"x\"") && sd.contains("\"no change\""));
         assert!(sd.contains("Rate ratios with 95% intervals"));
-        assert_eq!(rate_plot(FIT, Scale::Sd, &[]), None);
-        assert_eq!(rate_plot(Fit::default(), Scale::Unit, &LABELS), None);
+        let rates = rate_plot(FIT, Scale::Sd, &LABELS, true).unwrap_or_default();
+        assert!(
+            rates.contains("Multiplies the expected rate by") && rates.contains("lower rate   ")
+        );
+        assert_eq!(rate_plot(FIT, Scale::Sd, &[], false), None);
+        assert_eq!(rate_plot(Fit::default(), Scale::Unit, &LABELS, false), None);
     }
 
     #[test]
