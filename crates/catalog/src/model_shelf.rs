@@ -55,12 +55,12 @@ pub fn coef_plot(fit: Fit, standardized: bool, outcome: &str) -> Option<String> 
              y <- stats::model.response(stats::model.frame(fit))\n  \
              k <- apply(X, 2, stats::sd) / stats::sd(y)\n  \
              b <- b * k\n  ci <- ci * k\n",
-            format!("Change in {outcome}, in standard deviations, per standard deviation of the predictor"),
+            format!("Change in {outcome}, in typical changes, per typical change in each"),
         )
     } else {
         (
             "",
-            format!("Change in {outcome}, in its own units, per unit of the predictor"),
+            format!("Change in {outcome}, in its own units, per 1 unit of each"),
         )
     };
     Some(format!(
@@ -97,7 +97,7 @@ pub fn predicted_plot(fit: Fit, var: &str, others: &[&str], outcome: &str) -> Op
          new <- data.frame({var} = seq(min(mf${var}), max(mf${var}), length.out = {CURVE_POINTS}){held})\n  \
          p <- stats::predict(fit, new, interval = \"confidence\")\n  \
          graphics::plot(new${var}, p[, \"fit\"], type = \"l\", lwd = 2, ylim = range(p),\n    \
-         xlab = {}, ylab = {}, main = \"Predicted outcome, the other predictors at their means\")\n  \
+         xlab = {}, ylab = {}, main = \"Predicted outcome, the other things in the model at their averages\")\n  \
          graphics::lines(new${var}, p[, \"lwr\"], lty = 2)\n  \
          graphics::lines(new${var}, p[, \"upr\"], lty = 2)\n}})",
         r_string(var),

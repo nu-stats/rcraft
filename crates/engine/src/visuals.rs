@@ -14,8 +14,8 @@ use rcraft_catalog::model_shelf;
 use rcraft_rcodegen::is_syntactic;
 
 use crate::explain::{
-    fixed, manual, num, Elsewhere, LmFacts, ManualLink, Note, Picture, TermFacts, Tone,
-    UCLA_REGRESSION_OUTPUT,
+    capital, fixed, higher_lower, manual, num, response_words, term_words, trimmed, unit,
+    Elsewhere, LmFacts, ManualLink, Note, Picture, TermFacts, Tone, UCLA_REGRESSION_OUTPUT,
 };
 
 /// One of the shelf's tiles.
@@ -30,8 +30,6 @@ pub enum Viz {
     OddsRatio,
     Chance,
     AtLevels,
-    Calibration,
-    Misses,
     OddsTable,
     ChanceIf,
     // a Poisson model's tiles (P8.7o Poisson step 3, [`crate::poisson_visuals`])
@@ -52,12 +50,10 @@ impl Viz {
         Viz::WhatIf,
     ];
     /// A logistic model's tiles.
-    pub const LOGIT: [Viz; 7] = [
+    pub const LOGIT: [Viz; 5] = [
         Viz::OddsRatio,
         Viz::Chance,
         Viz::AtLevels,
-        Viz::Calibration,
-        Viz::Misses,
         Viz::OddsTable,
         Viz::ChanceIf,
     ];
@@ -83,29 +79,25 @@ impl Viz {
             Viz::OddsRatio => "Odds ratios",
             Viz::Chance => "Predicted chance",
             Viz::AtLevels => "Chance at chosen levels",
-            Viz::Calibration => "Calibration",
-            Viz::Misses => "Misses by group",
         }
     }
 
     /// The line under a tile's title.
     pub fn about(self) -> &'static str {
         match self {
-            Viz::Coef => "Standardized β with 95% intervals",
-            Viz::Predicted => "Others held at their means",
+            Viz::Coef => "Slopes on one scale, with likely ranges",
+            Viz::Predicted => "Others held at their averages",
             Viz::Resid => "Checks the straight line",
             Viz::Table => "APA style, with stars",
             Viz::WhatIf => "Move a slider, read the outcome",
-            Viz::OddsRatio => "Multiplies the odds, 95% intervals",
-            Viz::Chance => "Others held at their means",
-            Viz::AtLevels => "A line per level of another predictor",
-            Viz::Calibration => "Predicted against what happened",
-            Viz::Misses => "Average miss, 95% bounds",
+            Viz::OddsRatio => "Multiplies the odds, with likely ranges",
+            Viz::Chance => "Others held at their averages",
+            Viz::AtLevels => "A line per level of another thing in the model",
             Viz::OddsTable => "APA style, odds ratios",
             Viz::ChanceIf => "Move a slider, read the chance",
-            Viz::RateRatio => "Multiplies the count, 95% intervals",
-            Viz::Count => "Others held at their means",
-            Viz::CountAtLevels => "A line per level of another predictor",
+            Viz::RateRatio => "Multiplies the count, with likely ranges",
+            Viz::Count => "Others held at their averages",
+            Viz::CountAtLevels => "A line per level of another thing in the model",
             Viz::RateTable => "APA style, rate ratios",
             Viz::CountIf => "Move a slider, read the count",
         }
@@ -121,8 +113,6 @@ impl Viz {
                 | Viz::OddsRatio
                 | Viz::Chance
                 | Viz::AtLevels
-                | Viz::Calibration
-                | Viz::Misses
                 | Viz::RateRatio
                 | Viz::Count
                 | Viz::CountAtLevels
@@ -288,14 +278,6 @@ pub fn coef_rows(f: &LmFacts, standardized: bool) -> Vec<CoefRow> {
     rows
 }
 
-pub(crate) fn more_or_less(x: f64) -> &'static str {
-    if x < 0.0 {
-        "less"
-    } else {
-        "more"
-    }
-}
-
 pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
@@ -304,48 +286,153 @@ pub(crate) fn and_list(items: &[String]) -> String {
     }
 }
 
+/// A reading in plain words (P8.7p batch 3): the answer in one bold line,
+/// two or three plain sentences with the numbers, how to read the figure,
+/// the raw numbers on one gray line and a "Let's ask Rocky" scene with the
+/// same numbers. Each is a general explanation filled in with the model's
+/// numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Plain {
+    pub lead: String,
+    pub text: String,
+    /// How to read the figure, or empty.
+    pub how: String,
+    pub raw: String,
+    pub rocky: String,
+}
+
+impl Plain {
+    /// Every part, for a search in a test.
+    pub fn all(&self) -> String {
+        [&self.lead, &self.text, &self.how, &self.raw, &self.rocky]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// The slopes on the gray line: "weight −0.52 [−0.79, −0.26] · ...", at
+/// most six.
+fn raw_rows(rows: &[CoefRow], places: usize) -> String {
+    let mut parts: Vec<String> = rows
+        .iter()
+        .take(6)
+        .map(|r| {
+            format!(
+                "{} {} [{}, {}]",
+                r.label,
+                num(r.est, places),
+                num(r.low, places),
+                num(r.high, places)
+            )
+        })
+        .collect();
+    if rows.len() > 6 {
+        parts.push("…".into());
+    }
+    parts.join(" · ")
+}
+
 /// Reading the coefficient plot, in plain words.
-pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> String {
+pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
     let standardized = standardized && standardized_ok(f);
     let rows = coef_rows(f, standardized);
-    let out = outcome_in_words(f);
-    let Some(top) = rows.first() else {
-        return String::new();
-    };
-    let mut text = if standardized {
-        format!(
-            "{} matters most: one standard deviation more in it goes with {} standard deviations {} {out}, with the other predictors held fixed.",
-            top.label,
-            num(top.est.abs(), places),
-            more_or_less(top.est)
-        )
-    } else {
-        format!(
-            "Each row is the change in {out} for one more unit of that predictor, with the other predictors held fixed. The units differ, so the lengths cannot be compared with each other; switch to standardized β for that."
-        )
-    };
-    if standardized {
-        if let Some(next) = rows.get(1) {
-            text.push_str(&format!(
-                " {} comes next ({} standard deviations {}).",
-                next.label,
-                num(next.est.abs(), places),
-                more_or_less(next.est)
-            ));
-        }
+    let y = response_words(f);
+    if rows.is_empty() {
+        return Plain::default();
     }
-    let nulls: Vec<String> = rows
-        .iter()
-        .filter(|r| r.null)
-        .map(|r| r.label.clone())
-        .collect();
-    if !nulls.is_empty() {
-        text.push_str(&format!(
-            " {}'s interval crosses zero, so it is drawn faded: the data do not show a link with {out} at the 5% level, which is not proof of none.",
+    let words = |r: &CoefRow| {
+        f.slopes()
+            .find(|t| t.name == r.name)
+            .map_or_else(|| r.label.clone(), term_words)
+    };
+    let first = rows.iter().position(|r| !r.null);
+    let lead = match first.and_then(|i| rows.get(i).map(|r| (i, r))) {
+        None => format!("No clear link with {y} for anything in the model."),
+        Some((0, r)) if standardized && rows.len() > 1 => format!(
+            "{} matters most: more {}, {}.",
+            capital(&words(r)),
+            words(r),
+            higher_lower(f, r.est < 0.0)
+        ),
+        Some((_, r)) => format!("More {}, {}.", words(r), higher_lower(f, r.est < 0.0)),
+    };
+    let mut said = Vec::new();
+    if standardized {
+        let ranked: Vec<String> = rows
+            .iter()
+            .filter(|r| !r.null)
+            .take(2)
+            .map(|r| format!("{} ({})", words(r), num(r.est, places)))
+            .collect();
+        match ranked.as_slice() {
+            [] => {}
+            [one] => said.push(format!(
+                "The dots share one scale, so they can be compared: {one} moves {y} most."
+            )),
+            [a, b, ..] => said.push(format!(
+                "The dots share one scale, so they can be compared: {a} moves {y} most, then {b}."
+            )),
+        }
+    } else if let Some(r) = first.and_then(|i| rows.get(i)) {
+        let t = f.slopes().find(|t| t.name == r.name);
+        let step = match t.and_then(|t| unit(&t.label)) {
+            Some(u) => format!("Each {u} more {}", words(r)),
+            None => format!("Each 1 more {}", words(r)),
+        };
+        said.push(format!(
+            "{step} goes with {} {}. The units differ from dot to dot, so the sizes can't be compared; pick Slopes on one scale to compare them.",
+            num(r.est.abs(), places),
+            higher_lower(f, r.est < 0.0)
+        ));
+    }
+    let nulls: Vec<String> = rows.iter().filter(|r| r.null).map(&words).collect();
+    if !nulls.is_empty() && first.is_some() {
+        said.push(format!(
+            "The line for {} crosses 0: no clear link.",
             and_list(&nulls)
         ));
     }
-    text
+    let how = if rows.len() > 1 {
+        "Each dot is with the other things in the model held the same. A faded dot's line crosses 0, so the data can't tell up from down.".to_string()
+    } else {
+        "A faded dot's line crosses 0, so the data can't tell up from down.".to_string()
+    };
+    let raw = format!(
+        "{}, 95% intervals: {}",
+        if standardized { "Standardized β" } else { "b" },
+        raw_rows(&rows, places)
+    );
+    let held = rows.len() > 1;
+    let rocky = match first.and_then(|i| rows.get(i)) {
+        None => crate::rocky::no_link(),
+        Some(r) if standardized => {
+            // how many times as much as the next dot, one decimal
+            let next = first
+                .and_then(|i| rows.get(i + 1))
+                .filter(|n| n.est != 0.0 && (r.est / n.est).is_finite())
+                .map(|n| {
+                    let times = (r.est / n.est).abs();
+                    let said = if times < 1.05 {
+                        "1".to_string()
+                    } else {
+                        trimmed(format!("{times:.1}"))
+                    };
+                    (said, n.est < 0.0)
+                });
+            crate::rocky::ruler(r.est < 0.0, next.as_ref().map(|(t, d)| (t.as_str(), *d)))
+        }
+        Some(r) => crate::rocky::slope(&num(r.est.abs(), places), r.est < 0.0, held),
+    };
+    Plain {
+        lead,
+        text: said.join(" "),
+        how,
+        raw,
+        rocky,
+    }
 }
 
 // ---- predictions ----
@@ -460,35 +547,63 @@ pub fn curve_picture(f: &LmFacts, var: &str) -> Option<Picture> {
 }
 
 /// Reading the predicted curve.
-pub fn curve_reading(f: &LmFacts, var: &str, places: usize) -> String {
+pub fn curve_reading(f: &LmFacts, var: &str, places: usize) -> Plain {
     let (Some(rows), Some(at)) = (
         curve(f, var),
         settings(f).into_iter().find(|s| s.name == var),
     ) else {
-        return String::new();
+        return Plain::default();
     };
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-        return String::new();
+        return Plain::default();
     };
+    let Some(t) = f.slopes().find(|t| t.name == var) else {
+        return Plain::default();
+    };
+    let (x, y) = (term_words(t), response_words(f));
+    let down = last[1] < first[1];
+    let lead = if t.is_null() {
+        format!("No clear link between {x} and {y}.")
+    } else {
+        format!("More {x}, {}.", higher_lower(f, down))
+    };
+    let (from, to) = (num(first[1], places), num(last[1], places));
     let others = settings(f).len() > 1;
-    format!(
-        "From {} to {} {}, the model predicts {} to {} {}{}. The band is the 95% interval of the average at each setting; a single case varies much more, as the “What would it predict?” panel shows.",
+    let text = format!(
+        "As {x} goes from {} to {}, the predicted {y} goes from {from} to {to}{}. The band shows how sure the line is; a single row can land well outside it.",
         num(at.min, places),
         num(at.max, places),
-        at.label,
-        num(first[1], places),
-        num(last[1], places),
-        outcome_in_words(f),
         if others {
-            ", with the other predictors at their means"
+            ", with the others held at their averages"
         } else {
             ""
         },
-    )
+    );
+    let raw = format!(
+        "95% interval of the average: {} to {} at {}; {} to {} at {}",
+        num(first[2], places),
+        num(first[3], places),
+        num(at.min, places),
+        num(last[2], places),
+        num(last[3], places),
+        num(at.max, places)
+    );
+    let rocky = if t.is_null() {
+        crate::rocky::no_link()
+    } else {
+        crate::rocky::slide(&from, &to, down)
+    };
+    Plain {
+        lead,
+        text,
+        how: "The line is the model's prediction at each value; the shaded band shows how sure the line is. The “What would it predict?” tile shows how far one single case can land.".into(),
+        raw,
+        rocky,
+    }
 }
 
 /// Notes under the sliders: whether the settings are inside the data.
-pub fn what_if_notes(f: &LmFacts, values: &[f64], places: usize) -> Vec<Note> {
+pub fn what_if_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
     let set = settings(f);
     let outside: Vec<String> = set
         .iter()
@@ -496,15 +611,14 @@ pub fn what_if_notes(f: &LmFacts, values: &[f64], places: usize) -> Vec<Note> {
         .filter(|(s, v)| **v < s.min - 1e-9 || **v > s.max + 1e-9)
         .map(|(s, _)| s.label.clone())
         .collect();
-    let mut notes = Vec::new();
     if outside.is_empty() {
-        notes.push(Note {
+        vec![Note {
             tone: Tone::Good,
             lead: "Inside the data:".into(),
             text: "every setting is within the values measured.".into(),
-        });
+        }]
     } else {
-        notes.push(Note {
+        vec![Note {
             tone: Tone::Warn,
             lead: "Outside the data:".into(),
             text: format!(
@@ -512,23 +626,38 @@ pub fn what_if_notes(f: &LmFacts, values: &[f64], places: usize) -> Vec<Note> {
                 and_list(&outside),
                 if outside.len() == 1 { "is" } else { "are" }
             ),
-        });
+        }]
     }
-    if let Some(p) = predict(f, values) {
-        notes.push(Note {
-            tone: Tone::Plain,
-            lead: "Reading it:".into(),
-            text: format!(
-                "the model pins down the average for cases like this to {} to {} {}, but a single case could land anywhere from {} to {}.",
-                num(p.average.0, places),
-                num(p.average.1, places),
-                outcome_in_words(f),
-                num(p.one.0, places),
-                num(p.one.1, places)
-            ),
-        });
-    }
-    notes
+}
+
+/// Reading the prediction at the sliders' settings.
+pub fn what_if_reading(f: &LmFacts, values: &[f64], places: usize) -> Option<Plain> {
+    let p = predict(f, values)?;
+    let n = |x: f64| num(x, places);
+    let y = response_words(f);
+    Some(Plain {
+        lead: format!("A case like this: about {} {y}.", n(p.fit)),
+        text: format!(
+            "The average for cases like this is likely between {} and {}. A single case could land anywhere from {} to {}.",
+            n(p.average.0),
+            n(p.average.1),
+            n(p.one.0),
+            n(p.one.1)
+        ),
+        how: String::new(),
+        raw: format!(
+            "95% interval of the average: {} to {} · 95% prediction interval for one case: {} to {}",
+            num(p.average.0, places + 1),
+            num(p.average.1, places + 1),
+            num(p.one.0, places + 1),
+            num(p.one.1, places + 1)
+        ),
+        rocky: crate::rocky::call(
+            &n(p.fit),
+            (&n(p.average.0), &n(p.average.1)),
+            (&n(p.one.0), &n(p.one.1)),
+        ),
+    })
 }
 
 // ---- the table for a paper ----
@@ -713,19 +842,29 @@ pub fn residuals_picture(f: &LmFacts) -> Option<Picture> {
     })
 }
 
-/// Reading the residuals' picture.
-pub fn residuals_reading(f: &LmFacts) -> String {
+/// Reading the residuals' picture: a general guide, with the cases Model
+/// checks marks.
+pub fn residuals_reading(f: &LmFacts) -> Plain {
+    let names: Vec<String> = f.cases.iter().take(4).map(|c| c.row.clone()).collect();
     let mut text = String::from(
-        "A good fit shows an even cloud around the line at 0, with the smooth (the curve) staying close to it. A bend in the smooth says the straight line misses a curve; a funnel says the spread of the errors changes with the fitted value; points far from the rest pull the line.",
+        "A bend in the curve means a straight line misses a curve. A funnel means the misses grow or shrink as the predictions change.",
     );
-    if !f.cases.is_empty() {
-        let names: Vec<String> = f.cases.iter().take(4).map(|c| c.row.clone()).collect();
+    if !names.is_empty() {
         text.push_str(&format!(
-            " Marked: {}, the cases Model checks finds pulling the line most.",
-            and_list(&names)
+            " Marked: {}, the {} that pull the line most.",
+            and_list(&names),
+            if names.len() == 1 { "case" } else { "cases" }
         ));
     }
-    text
+    let rows =
+        f.n.map_or_else(|| num(f.points.len() as f64, 0), |n| num(n, 0));
+    Plain {
+        lead: "Look for an even cloud around 0.".into(),
+        text,
+        how: "Each point is one row: across, what the model predicts; up, how far the real value lands from it. The curve follows the middle of the points; it should stay near 0.".into(),
+        raw: format!("Standardized residuals against fitted values · {rows} rows · lowess smooth"),
+        rocky: crate::rocky::cloud(names.len()),
+    }
 }
 
 // ---- the words round each tile ----
@@ -828,15 +967,28 @@ mod tests {
         assert!(own
             .iter()
             .any(|r| r.name == "wt" && (r.est + 3.228).abs() < 1e-3));
-        let text = coef_reading(&f, true, 2);
-        assert!(text.starts_with("Weight (1,000 lb) matters most"), "{text}");
-        assert!(text.contains("drat"), "{text}");
-        assert!(text.contains("less miles per gallon"), "{text}");
+        let p = coef_reading(&f, true, 2);
+        assert_eq!(
+            p.lead,
+            "Weight matters most: more weight, fewer miles per gallon."
+        );
+        let text = p.all();
         assert!(
-            text.contains("drawn faded") || text.contains("faded"),
+            text.contains("The line for drat crosses 0: no clear link."),
             "{text}"
         );
-        assert!(coef_reading(&f, false, 2).contains("cannot be compared"));
+        assert!(p.how.contains("faded"), "{text}");
+        assert!(
+            p.raw.starts_with("Standardized β, 95% intervals: "),
+            "{text}"
+        );
+        assert!(
+            p.rocky.starts_with("Mickey sizes up all of Rocky's habits with one ruler: nights out with Paulie matter most, about "),
+            "{text}"
+        );
+        assert!(coef_reading(&f, false, 2)
+            .text
+            .contains("can't be compared"));
     }
 
     #[test]
@@ -864,9 +1016,18 @@ mod tests {
         assert!(c.first().is_some_and(|r| r[1] > r[0] || r[1] > 20.0));
         assert!(curve(&f, "nope").is_none());
         assert_eq!(default_predictor(&f).as_deref(), Some("wt"));
-        let notes = what_if_notes(&f, &[3.0, 150.0, 3.6], 1);
+        let notes = what_if_notes(&f, &[3.0, 150.0, 3.6]);
         assert!(notes.iter().any(|n| n.tone == Tone::Good));
-        let notes = what_if_notes(&f, &[9.0, 150.0, 3.6], 1);
+        let read = what_if_reading(&f, &[3.0, 150.0, 3.6], 1).unwrap_or_default();
+        assert_eq!(read.lead, "A case like this: about 20.7 miles per gallon.");
+        assert!(
+            read.text.contains("between 19.7 and 21.7"),
+            "{}",
+            read.all()
+        );
+        assert!(read.text.contains("15.3 to 26.0"), "{}", read.all());
+        assert!(read.rocky.contains("20.7"), "{}", read.rocky);
+        let notes = what_if_notes(&f, &[9.0, 150.0, 3.6]);
         assert!(notes
             .iter()
             .any(|n| n.tone == Tone::Warn && n.text.contains("Weight (1,000 lb) is beyond")));
@@ -933,7 +1094,10 @@ mod tests {
         let pic = residuals_picture(&f).unwrap_or_default();
         assert_eq!(pic.points.len(), 2);
         assert_eq!(pic.marked.len(), 1);
-        assert!(residuals_reading(&f).contains("Chrysler Imperial"));
+        let read = residuals_reading(&f);
+        assert_eq!(read.lead, "Look for an even cloud around 0.");
+        assert!(read.text.contains("Chrysler Imperial"), "{}", read.all());
+        assert!(read.rocky.contains("far from the rest"), "{}", read.rocky);
         f.points.clear();
         assert!(residuals_picture(&f).is_none());
     }

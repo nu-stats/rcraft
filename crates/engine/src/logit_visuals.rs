@@ -1,10 +1,9 @@
 //! P8.7o step 3: the Visualizations shelf of a logistic model in Results, the
 //! counterpart of [`crate::visuals`] for `glm(..., family = binomial)` with
-//! the logit link. Seven tiles, each drawn from the model's own numbers (R's,
+//! the logit link. Five tiles, each drawn from the model's own numbers (R's,
 //! sent with the summary, see [`rcraft_rproto::model`]): the odds ratios per
 //! a step the reader picks, the chance along one predictor, the chance at
-//! chosen levels of a second predictor (the "margins" picture), calibration
-//! with each group's interval, the binned residuals ("misses by group"),
+//! chosen levels of a second predictor (the "margins" picture),
 //! a table for a paper and a "what would it predict?" panel. Every interval
 //! is a Wald 95% interval worked on the log-odds scale and turned into odds
 //! ratios or chances at the end, as `predict(..., type = "link", se.fit =
@@ -16,18 +15,24 @@ use rcraft_catalog::logit_shelf::{self, Scale};
 use rcraft_catalog::model_shelf::CURVE_POINTS;
 use rcraft_rcodegen::is_syntactic;
 
-use crate::explain::{fixed, num, trimmed, Elsewhere, LmFacts, ManualLink, Note, TermFacts, Tone};
-use crate::logit::{MANUAL_PAGE, UCLA_ODDS_RATIOS};
+use crate::explain::{
+    fixed, num, trimmed, unit, Elsewhere, LmFacts, ManualLink, Note, TermFacts, Tone,
+};
+use crate::logit::{likely, yes_word, MANUAL_PAGE, UCLA_ODDS_RATIOS};
 use crate::visuals::{
-    and_list, fit_of, label_of, no_lead, outcome, Apa, Code, Setting, Viz, APA_MANUAL, GELMAN_HILL,
-    GELMAN_PASARICA, KASTELLEC,
+    and_list, fit_of, label_of, no_lead, outcome, Apa, Code, Plain, Setting, Viz, APA_MANUAL,
+    GELMAN_HILL, GELMAN_PASARICA, KASTELLEC,
 };
 
 /// What a step of a predictor is, for the odds ratios.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Per {
-    /// One standard deviation in the rows used.
+    /// A round step for each predictor (100 lb, 10 horsepower): the largest
+    /// power of ten up to its standard deviation whose odds ratio is
+    /// between 0.2 and 5, so the change is one a reader can picture.
     #[default]
+    Round,
+    /// One standard deviation in the rows used.
     Sd,
     /// One unit, as R gives the odds ratio.
     Unit,
@@ -75,7 +80,7 @@ pub fn choices(f: &LmFacts) -> Choices {
     let along = ranked.first().cloned().unwrap_or_default();
     let by = ranked.get(1).cloned().unwrap_or_default();
     Choices {
-        per: if sd_ok(f) { Per::Sd } else { Per::Unit },
+        per: Per::Round,
         steps: f.slopes().map(|t| nice_step(t.sd.unwrap_or(1.0))).collect(),
         typed: typed_levels(f, &by),
         along,
@@ -191,8 +196,6 @@ pub fn offered(f: &LmFacts) -> Vec<Viz> {
             Viz::OddsRatio | Viz::OddsTable => true,
             Viz::Chance | Viz::ChanceIf => movable > 0,
             Viz::AtLevels => movable > 1,
-            Viz::Calibration => f.calibration.len() >= 2,
-            Viz::Misses => f.bins.len() >= 2,
             _ => false,
         })
         .collect()
@@ -290,8 +293,12 @@ pub(crate) fn p_text(p: f64) -> String {
 pub struct OddsRow {
     pub name: String,
     pub label: String,
-    /// The step the odds ratio is for, in words: "per 1 SD (0.98)".
+    /// The step the odds ratio is for, in words: "per typical change (0.98)".
     pub per: String,
+    /// The step in the predictor's own units (1 SD is its SD).
+    pub step: f64,
+    /// The model's coefficient (log odds per unit).
+    pub estimate: f64,
     pub or: f64,
     pub low: f64,
     pub high: f64,
@@ -299,7 +306,9 @@ pub struct OddsRow {
     pub null: bool,
 }
 
-/// The step of each slope, in [`LmFacts::slopes`]' order, and its words.
+/// The step of each slope, in [`LmFacts::slopes`]' order, and its words, as
+/// the Per buttons choose it: a round step, 1 SD, 1 unit or the step typed.
+/// The figure, its R, the reading and Rocky all use these.
 pub(crate) fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String)> {
     let per = if c.per == Per::Sd && !sd_ok(f) {
         Per::Unit
@@ -309,11 +318,18 @@ pub(crate) fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String
     f.slopes()
         .enumerate()
         .map(|(i, t)| match per {
+            Per::Round => {
+                let base = if sd_ok(f) { t.sd.unwrap_or(1.0) } else { 1.0 };
+                round_step(t, base)
+            }
             Per::Sd => {
                 let sd = t.sd.unwrap_or(1.0);
-                (sd, format!("per 1 SD ({})", num(sd, places)))
+                (sd, format!("per typical change ({})", num(sd, places)))
             }
-            Per::Unit => (1.0, "per 1 unit".to_string()),
+            Per::Unit => match unit(&label_of(t)) {
+                Some(_) => (1.0, format!("per {}", in_units(&label_of(t), 1.0, places))),
+                None => (1.0, "per 1 unit".to_string()),
+            },
             Per::Step => {
                 let k = c
                     .steps
@@ -321,10 +337,37 @@ pub(crate) fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String
                     .copied()
                     .filter(|k| k.is_finite() && *k > 0.0)
                     .unwrap_or(1.0);
-                (k, format!("per {}", trimmed(num(k, places))))
+                (k, format!("per {}", in_units(&label_of(t), k, places)))
             }
         })
         .collect()
+}
+
+/// A round step a reader can picture: the largest power of ten up to `base`
+/// (one standard deviation) whose odds ratio is between 0.2 and 5 (0.1 for
+/// weight in 1,000 lb, said "per 100 lb"; 10 for horsepower).
+fn round_step(t: &TermFacts, base: f64) -> (f64, String) {
+    let fits = |or: f64| (0.2..=5.0).contains(&or);
+    let b = t.estimate;
+    let top = if base.is_finite() && base > 0.0 {
+        base.log10().floor() as i32
+    } else {
+        0
+    };
+    let said = |e: i32| {
+        (
+            10f64.powi(e),
+            format!("per {}", step_words(&label_of(t), e)),
+        )
+    };
+    if b.is_finite() {
+        for e in (top - 14..=top).rev() {
+            if fits((b * 10f64.powi(e)).exp()) {
+                return said(e);
+            }
+        }
+    }
+    said(top)
 }
 
 /// Each slope's odds ratio for its step, with its 95% interval, the largest
@@ -347,6 +390,8 @@ pub fn odds_rows(f: &LmFacts, c: &Choices, places: usize) -> Vec<OddsRow> {
                 name: t.name.clone(),
                 label: label_of(t),
                 per,
+                step: k,
+                estimate: t.estimate,
                 or,
                 low,
                 high,
@@ -358,100 +403,378 @@ pub fn odds_rows(f: &LmFacts, c: &Choices, places: usize) -> Vec<OddsRow> {
     rows
 }
 
-/// The powers of ten the odds-ratio axis runs between, 1 always inside, at
-/// most 24 apart.
-pub fn odds_span(rows: &[OddsRow]) -> (i32, i32) {
-    let lo = rows.iter().map(|r| r.low).fold(1.0_f64, f64::min);
-    let hi = rows.iter().map(|r| r.high).fold(1.0_f64, f64::max);
-    let a = (lo.log10().floor() as i32).clamp(-12, 0);
-    let b = (hi.log10().ceil() as i32).clamp(0, 12);
-    if a == b {
-        (a - 1, b + 1)
+/// The odds-ratio axis: a log scale as far either side of 1 as the rows
+/// need, give or take a tenth (2, 4, 10, then powers of ten up to a trillion), and its ticks in
+/// words: "¼ the odds", "half", "same", "double", "4 times".
+pub fn odds_axis(rows: &[OddsRow]) -> (f64, Vec<(f64, String)>) {
+    let reach = rows
+        .iter()
+        .flat_map(|r| [r.low, r.high, r.or])
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.ln().abs())
+        .fold(0.0_f64, f64::max);
+    let ends = [2.0, 4.0, 10.0]
+        .into_iter()
+        .chain((2..=12).map(|e| 10f64.powi(e)));
+    let end = ends
+        .clone()
+        // an interval may run a tenth past the end (0.244 still fits ¼)
+        .find(|e| e.ln() >= reach - 1.1f64.ln())
+        .unwrap_or(1e12);
+    let mut ticks: Vec<(f64, String)> = if end <= 10.0 {
+        [
+            (0.1, "a tenth"),
+            (0.25, "¼"),
+            (0.5, "half"),
+            (1.0, "same"),
+            (2.0, "double"),
+            (4.0, "4 times"),
+            (10.0, "10 times"),
+        ]
+        .into_iter()
+        .filter(|(v, _)| *v >= 1.0 / end - 1e-9 && *v <= end + 1e-9)
+        .map(|(v, w)| (v, w.to_string()))
+        .collect()
     } else {
-        (a, b)
+        let top = end.log10().round() as i32;
+        (-top..=top)
+            .map(|e| {
+                let v = 10f64.powi(e);
+                let w = match e {
+                    0 => "same".to_string(),
+                    -1 => "a tenth".to_string(),
+                    e if e < 0 => format!("1/{}", commas(&format!("{:.0}", 10f64.powi(-e)))),
+                    _ => format!("{} times", commas(&format!("{v:.0}"))),
+                };
+                (v, w)
+            })
+            .collect()
+    };
+    // the left end says what the words are about
+    if let Some((_, w)) = ticks.first_mut() {
+        if w == "¼" || w == "half" {
+            w.push_str(" the odds");
+        }
     }
+    (end, ticks)
 }
 
-/// Reading the odds-ratio plot, in plain words.
-pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> String {
-    let rows = odds_rows(f, c, places);
-    if rows.is_empty() {
-        return String::new();
-    }
-    let mut said = Vec::new();
-    for (i, r) in rows.iter().take(MAX_SAID).enumerate() {
-        // the first sentence names the odds in full, the others say "them"
-        let odds = if i == 0 {
-            format!("the odds that {}", event(f))
-        } else {
-            "the odds".to_string()
-        };
-        let interval = format!("95% interval {} to {}", or_short(r.low), or_short(r.high));
-        said.push(if r.null {
-            format!(
-                "For {}, the {interval} includes 1, so the data cannot tell whether more of it raises or lowers {odds}.",
-                plain_name(&r.label)
-            )
-        } else if r.or > 1.0 {
-            format!(
-                "More {} raises {odds}: each {} multiplies them by {} ({interval}).",
-                plain_name(&r.label),
-                step_more(&r.per),
-                or_short(r.or)
-            )
-        } else {
-            format!(
-                "More {} lowers {odds}: each {} multiplies them by {} ({interval}), the same as dividing them by about {}.",
-                plain_name(&r.label),
-                step_more(&r.per),
-                or_short(r.or),
-                about(1.0 / r.or)
-            )
-        });
-    }
-    let mut text = said.join(" ");
-    if rows.len() > MAX_SAID {
-        text.push_str(&format!(
-            " The other {} are in the figure.",
-            num((rows.len() - MAX_SAID) as f64, 0)
-        ));
-    }
-    if rows.len() > 1 {
-        text.push_str(" Each is with the other predictors held fixed.");
-    }
-    text.push_str(HOW);
-    text.push_str("each dot is an odds ratio and its line the 95% interval. 1 means no change: right of 1 the odds go up, left of 1 they go down. A faded dot's line crosses 1, so the data cannot tell up from down. The scale is stretched so that ×2 and ÷2 sit the same distance from 1.");
-    if c.per != Per::Sd && rows.len() > 1 {
-        text.push_str(" Here the steps differ in size from one predictor to the next, so the dots cannot be compared with each other; per standard deviation they can.");
-    }
-    text
-}
-
-/// A divisor said roughly: 2723 → "2,700", 3.4 → "3.4".
+/// A ratio said roughly: 2723 is "2,700", 12.04 is "12", 2.53 is "2.5".
 pub(crate) fn about(x: f64) -> String {
     if x >= 100.0 && x.is_finite() {
         let unit = 10f64.powi(x.log10().floor() as i32 - 1);
-        let digits = format!("{:.0}", (x / unit).round() * unit);
-        // a comma every three digits from the right: 2,700
-        let mut out = String::new();
-        for (i, d) in digits.chars().enumerate() {
-            if i > 0 && (digits.len() - i) % 3 == 0 {
-                out.push(',');
-            }
-            out.push(d);
-        }
-        out
+        commas(&format!("{:.0}", (x / unit).round() * unit))
+    } else if x >= 10.0 {
+        format!("{x:.0}")
     } else {
-        or_short(x)
+        trimmed(format!("{x:.1}"))
     }
 }
 
-/// Between a card's result and how to read its figure; the window shows
-/// the second part under its own heading.
-pub const HOW: &str = "\n\nHow to read it: ";
+/// An odds ratio's 95% interval in words: "likely 19% to 76% lower",
+/// "likely 2% to 103% higher", "likely 1.3 to 4.8 times the odds", "likely
+/// 1/7,600 to 1/9 the odds", or "likely 20% lower to 30% higher" when it
+/// reaches 1.
+pub fn odds_range(or: f64, low: f64, high: f64) -> String {
+    ratio_range(or, low, high, "odds")
+}
+
+/// [`odds_range`] for any ratio: `noun` is what it multiplies ("odds",
+/// "count").
+pub fn ratio_range(or: f64, low: f64, high: f64, noun: &str) -> String {
+    let pct = |x: f64| {
+        let v = (x - 1.0).abs() * 100.0;
+        if v < 1.0 {
+            trimmed(format!("{v:.1}"))
+        } else {
+            format!("{v:.0}")
+        }
+    };
+    if high < 0.2 {
+        format!(
+            "likely 1/{} to 1/{} the {noun}",
+            about(1.0 / low),
+            about(1.0 / high)
+        )
+    } else if high < 1.0 {
+        format!("likely {}% to {}% lower", pct(high), pct(low))
+    } else if low > 1.0 && or >= 2.0 {
+        format!("likely {} to {} times the {noun}", about(low), about(high))
+    } else if low > 1.0 {
+        format!("likely {}% to {}% higher", pct(low), pct(high))
+    } else {
+        format!("likely {}% lower to {}% higher", pct(low), pct(high))
+    }
+}
+
+/// A row's predictor without its unit, for the figure: "Weight".
+pub fn row_name(r: &OddsRow) -> String {
+    upper_first(&plain_name(&r.label))
+}
+
+/// Where each odds ratio comes from, a row per predictor: its name, the
+/// model's coefficient, the step it is multiplied by, e raised to the
+/// product, the odds ratio, and the odds ratio in words.
+pub fn odds_math(f: &LmFacts, c: &Choices, places: usize) -> Vec<[String; 6]> {
+    odds_rows(f, c, places)
+        .iter()
+        .map(|r| {
+            let k = trimmed(num(r.step, places.max(2)));
+            let words = r.per.strip_prefix("per ").unwrap_or(&r.per);
+            let step = if words.starts_with("typical change") {
+                format!("× {k} (typical change)")
+            } else if words == k {
+                format!("× {k}")
+            } else if words == "1 unit" {
+                match unit(&r.label) {
+                    Some(u) => format!("× 1 ({u})"),
+                    None => "× 1".to_string(),
+                }
+            } else {
+                format!("× {k} ({words})")
+            };
+            [
+                row_name(r),
+                num(r.estimate, places),
+                step,
+                format!("e^({})", fixed(r.estimate * r.step, 2)),
+                or_short(r.or),
+                odds_change(r.or),
+            ]
+        })
+        .collect()
+}
+
+/// Reading the odds-ratio plot, in plain words.
+pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
+    let rows = odds_rows(f, c, places);
+    if rows.is_empty() {
+        return Plain::default();
+    }
+    let yes = yes_word(f);
+    let per_sd = matches!(c.per, Per::Round | Per::Sd) && sd_ok(f);
+    // the predictor that matters most, per 1 SD (the dots may be drawn at
+    // round steps of different sizes)
+    let top = per_sd
+        .then(|| {
+            f.slopes()
+                .max_by(|a, b| sd_effect(a).total_cmp(&sd_effect(b)))
+                .map(|t| t.name.clone())
+        })
+        .flatten();
+    // the clear rows, the one that matters most first
+    let mut clear: Vec<&OddsRow> = rows.iter().filter(|r| !r.null).collect();
+    if let Some(i) = clear.iter().position(|r| Some(&r.name) == top.as_ref()) {
+        let r = clear.remove(i);
+        clear.insert(0, r);
+    }
+    let first = clear.first().copied();
+    let lead = match first {
+        None => format!("No clear link with the chance of {yes} for anything in the model."),
+        Some(r) if Some(&r.name) == top.as_ref() && rows.len() > 1 => format!(
+            "{} matters most: more {}, {}.",
+            upper_first(&plain_name(&r.label)),
+            plain_name(&r.label),
+            likely(f, r.or < 1.0)
+        ),
+        Some(r) => format!("More {}, {}.", plain_name(&r.label), likely(f, r.or < 1.0)),
+    };
+    let mut said: Vec<String> = clear
+        .iter()
+        .take(MAX_SAID)
+        .enumerate()
+        .map(|(i, r)| {
+            let (each, or) = (each_more(r), r.or);
+            let of = if i == 0 {
+                format!(" of {yes}")
+            } else {
+                String::new()
+            };
+            format!("{each} goes with {}{of}.", odds_change(or))
+        })
+        .collect();
+    let nulls: Vec<String> = rows
+        .iter()
+        .filter(|r| r.null)
+        .map(|r| plain_name(&r.label))
+        .collect();
+    if !nulls.is_empty() && first.is_some() {
+        said.push(format!(
+            "The line for {} crosses \"same\": no clear link.",
+            and_list(&nulls)
+        ));
+    } else if clear.len() > MAX_SAID {
+        said.push("The rest are in the figure.".into());
+    }
+    let mut how = String::from(
+        "Right of \"same\" the odds go up; left of it they go down. A faded dot's line crosses \"same\", so the data can't tell up from down.",
+    );
+    if rows.len() > 1 {
+        how.push_str(" Each is with the other things in the model held the same.");
+    }
+    let round = c.per == Per::Round;
+    if per_sd && round && rows.len() > 1 {
+        how.push_str(" Each dot is for a round step that's easy to picture; which matters most is judged by a typical change in each.");
+    } else if !per_sd && rows.len() > 1 {
+        how.push_str(
+            " The steps differ in size, so the dots can't be compared; pick Typical change to compare them.",
+        );
+    }
+    let raw = format!(
+        "Odds ratios, 95% intervals: {}",
+        rows.iter()
+            .map(|r| format!(
+                "{} {} {} [{}, {}]",
+                row_name(r),
+                r.per,
+                or_short(r.or),
+                or_short(r.low),
+                or_short(r.high)
+            ))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    );
+    let rocky = match first {
+        None => crate::rocky::no_link(),
+        Some(r) => {
+            let or = r.or;
+            if or > 1.0 {
+                crate::rocky::odds_up(&odds_change(or))
+            } else {
+                crate::rocky::odds_down(&odds_change(or))
+            }
+        }
+    };
+    Plain {
+        lead,
+        text: said.join(" "),
+        how,
+        raw,
+        rocky,
+    }
+}
+
+/// The start of a sentence on a row's step: "Each 0.98 more weight (a
+/// typical step)", "Each 1,000 lb more weight", "Each 10 more horsepower".
+fn each_more(r: &OddsRow) -> String {
+    let words = plain_name(&r.label);
+    let step = r.per.strip_prefix("per ").unwrap_or(&r.per);
+    if let Some(sd) = step.strip_prefix("typical change (") {
+        format!(
+            "Each {} more {words} (a typical step)",
+            sd.trim_end_matches(')')
+        )
+    } else if step == "1 unit" {
+        match unit(&r.label) {
+            Some(u) => format!("Each {u} more {words}"),
+            None => format!("Each 1 more {words}"),
+        }
+    } else {
+        format!("Each {step} more {words}")
+    }
+}
+
+/// How far one slope moves the outcome per 1 SD, on the log-odds scale.
+fn sd_effect(t: &TermFacts) -> f64 {
+    (t.estimate * t.sd.unwrap_or(0.0)).abs()
+}
+
+/// A power of ten of a predictor's units in words: 10⁻¹ of "1,000 lb" is
+/// "100 lb", 10¹ with no unit is "10", 10⁻¹ of "cm" is "0.1 cm".
+fn step_words(label: &str, e: i32) -> String {
+    let p = 10f64.powi(e);
+    match unit(label) {
+        Some(u) => {
+            // a unit with a number in front ("1,000 lb") scales by it
+            let (lead, rest) = u.split_once(' ').unwrap_or((u, ""));
+            match lead.replace(',', "").parse::<f64>() {
+                Ok(n) if n > 0.0 && !rest.is_empty() => {
+                    format!("{} {rest}", round_number(p * n))
+                }
+                _ => format!("{} {u}", round_number(p)),
+            }
+        }
+        None => round_number(p),
+    }
+}
+
+/// A step in a predictor's units: 0.5 of "1,000 lb" is "500 lb", 10 of
+/// "hp" is "10 hp", 10 with no unit is "10".
+fn in_units(label: &str, k: f64, places: usize) -> String {
+    let said = |x: f64| {
+        if x >= 1000.0 && (x - x.round()).abs() < 1e-9 {
+            commas(&format!("{x:.0}"))
+        } else {
+            trimmed(num(x, places))
+        }
+    };
+    match unit(label) {
+        Some(u) => {
+            let (lead, rest) = u.split_once(' ').unwrap_or((u, ""));
+            match lead.replace(',', "").parse::<f64>() {
+                Ok(n) if n > 0.0 && !rest.is_empty() => format!("{} {rest}", said(k * n)),
+                _ => format!("{} {u}", said(k)),
+            }
+        }
+        None => said(k),
+    }
+}
+
+/// A round number in words: 100, 1,000, 0.1, 0.01.
+fn round_number(x: f64) -> String {
+    if x >= 1.0 {
+        commas(&format!("{x:.0}"))
+    } else {
+        let d = (-x.log10().floor()).clamp(0.0, 12.0) as usize;
+        trimmed(format!("{x:.d$}"))
+    }
+}
+
+/// A run of digits with a comma every three from the right: 2,700.
+fn commas(digits: &str) -> String {
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// An odds ratio as a change a reader can picture: "55% lower odds", "44%
+/// higher odds", "2.5 times the odds".
+pub fn odds_change(or: f64) -> String {
+    ratio_change(or, "odds")
+}
+
+/// [`odds_change`] for any ratio: `noun` is what it multiplies ("odds",
+/// "count").
+pub fn ratio_change(or: f64, noun: &str) -> String {
+    let times = about;
+    if !(or.is_finite() && or > 0.0) {
+        return format!("{noun} the data can't pin down");
+    }
+    let percent = |x: f64| {
+        if x < 1.0 {
+            trimmed(format!("{x:.1}"))
+        } else {
+            format!("{x:.0}")
+        }
+    };
+    if or >= 2.0 {
+        format!("{} times the {noun}", times(or))
+    } else if or < 0.2 {
+        format!("1/{} the {noun}", times(1.0 / or))
+    } else if or >= 1.0 {
+        format!("{}% higher {noun}", percent((or - 1.0) * 100.0))
+    } else {
+        format!("{}% lower {noun}", percent((1.0 - or) * 100.0))
+    }
+}
 
 /// How many predictors a reading names before it points to the figure.
-pub(crate) const MAX_SAID: usize = 3;
+pub(crate) const MAX_SAID: usize = 2;
 
 /// "Weight (1,000 lb)" → "weight (1,000 lb)", for the middle of a sentence;
 /// a name that starts with two capitals (an abbreviation) is kept.
@@ -465,9 +788,13 @@ pub(crate) fn lower_first(label: &str) -> String {
     }
 }
 
-/// "per 1 SD (0.98)" → "1 SD more (0.98)"; "per 10" → "10 more".
+/// "per typical change (0.98)" → "0.98 more (a typical change)"; "per 10
+/// hp" → "10 hp more"; "per 1 unit" → "1 unit more".
 pub(crate) fn step_more(per: &str) -> String {
     let step = per.strip_prefix("per ").unwrap_or(per);
+    if let Some(k) = step.strip_prefix("typical change (") {
+        return format!("{} more (a typical change)", k.trim_end_matches(')'));
+    }
     match step.split_once(" (") {
         Some((a, b)) => format!("{a} more ({b}"),
         None => format!("{step} more"),
@@ -559,26 +886,14 @@ pub struct ChanceLine {
     pub points: Vec<[f64; 4]>,
 }
 
-/// A picture with chances up the side, 0% to 100%: lines with their bands,
-/// or the calibration groups (each a predicted chance, the share that was
-/// yes, its rows) with the dashed line where the two agree.
+/// A picture with chances up the side, 0% to 100%: lines with their bands.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChanceChart {
     pub lines: Vec<ChanceLine>,
-    pub dots: Vec<[f64; 3]>,
-    pub diagonal: bool,
     pub x_label: String,
     pub y_label: String,
     /// The key's title (the predictor whose levels the lines show).
     pub key: String,
-    /// A 95% interval drawn through a dot: x, low, high (calibration).
-    pub bars: Vec<[f64; 3]>,
-    /// Bounds drawn as a gray line above and below 0: x and the bound
-    /// (binned residuals).
-    pub bounds: Vec<[f64; 2]>,
-    /// The y axis's ends when it is not 0% to 100% (binned residuals: a
-    /// miss, either side of 0, with a dashed line at 0).
-    pub y_span: Option<(f64, f64)>,
 }
 
 pub(crate) fn setting<'a>(set: &'a [Setting], name: &str) -> Option<&'a Setting> {
@@ -600,33 +915,82 @@ pub fn chance_chart(f: &LmFacts, along: &str) -> Option<ChanceChart> {
     })
 }
 
+/// A chance for a sentence: "over 99.9%", "under 0.1%", "51%".
+pub fn pct_said(p: f64) -> String {
+    let text = pct(p);
+    if let Some(rest) = text.strip_prefix("> ") {
+        format!("over {rest}")
+    } else if let Some(rest) = text.strip_prefix("< ") {
+        format!("under {rest}")
+    } else {
+        text
+    }
+}
+
+/// "More weight, less likely manual.", or no clear link, from a slope's
+/// sign and its 95% interval.
+fn chance_lead(f: &LmFacts, t: &TermFacts, x: &str) -> String {
+    if t.is_null() {
+        format!(
+            "No clear link between {x} and the chance of {}.",
+            yes_word(f)
+        )
+    } else {
+        format!("More {x}, {}.", likely(f, t.estimate < 0.0))
+    }
+}
+
 /// Reading the chance along a predictor.
-pub fn chance_reading(f: &LmFacts, along: &str, places: usize) -> String {
+pub fn chance_reading(f: &LmFacts, along: &str, places: usize) -> Plain {
     let set = settings(f);
-    let (Some(rows), Some(at)) = (line_along(f, along, None), setting(&set, along)) else {
-        return String::new();
+    let (Some(rows), Some(at), Some(t)) = (
+        line_along(f, along, None),
+        setting(&set, along),
+        f.slopes().find(|t| t.name == along),
+    ) else {
+        return Plain::default();
     };
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-        return String::new();
+        return Plain::default();
     };
+    let x = plain_name(&at.label);
+    let (from, to) = (pct_said(first[1]), pct_said(last[1]));
     let moves = if (last[1] - first[1]).abs() < 0.005 {
-        format!("stays near {}", pct(first[1]))
+        format!("stays near {from}")
     } else {
         format!(
-            "{} from {} to {}",
-            if last[1] > first[1] { "rises" } else { "falls" },
-            pct(first[1]),
-            pct(last[1])
+            "{} from {from} to {to}",
+            if last[1] > first[1] { "rises" } else { "falls" }
         )
     };
-    let along_words = lower_first(&at.label);
-    format!(
-        "As {along_words} goes from {} to {}, the chance that {} {moves}{}.{HOW}the line is the model's chance at each value of {along_words}, and the shaded band is its 95% interval: the range of chances the data fit. The line is S-shaped because a chance cannot go below 0% or above 100%, so it changes fastest near 50% and flattens out near 0% and 100%.",
+    let text = format!(
+        "As {x} goes from {} to {}, the chance of {} {moves}{}. The band shows how sure the line is.",
         num(at.min, places),
         num(at.max, places),
-        event(f),
+        yes_word(f),
         held_at_means(f, &set, &[along]),
-    )
+    );
+    let raw = format!(
+        "95% band: {} to {} at {}; {} to {} at {}",
+        pct(first[2]),
+        pct(first[3]),
+        num(at.min, places),
+        pct(last[2]),
+        pct(last[3]),
+        num(at.max, places)
+    );
+    let rocky = if t.is_null() {
+        crate::rocky::no_link()
+    } else {
+        crate::rocky::chance_slide(&from, &to, last[1] < first[1])
+    };
+    Plain {
+        lead: chance_lead(f, t, &x),
+        text,
+        how: "The line bends into an S because a chance can't go below 0% or above 100%: it moves fastest near 50% and flattens out at the ends.".into(),
+        raw,
+        rocky,
+    }
 }
 
 /// The decimals a value of predictor `name` is shown with: as many as its
@@ -639,7 +1003,7 @@ pub(crate) fn spread_places(f: &LmFacts, name: &str) -> usize {
     }
 }
 
-/// ", with horsepower held at its mean (147)", or the same for several, or
+/// ", with horsepower held at its average (147)", or the same for several, or
 /// nothing when every predictor is in `moving`.
 pub(crate) fn held_at_means(f: &LmFacts, set: &[Setting], moving: &[&str]) -> String {
     let held: Vec<&Setting> = set
@@ -649,11 +1013,11 @@ pub(crate) fn held_at_means(f: &LmFacts, set: &[Setting], moving: &[&str]) -> St
     match held.as_slice() {
         [] => String::new(),
         [s] => format!(
-            ", with {} held at its mean ({})",
-            lower_first(&s.label),
+            ", with {} held at its average ({})",
+            plain_name(&s.label),
             num(s.mean, spread_places(f, &s.name))
         ),
-        _ => ", with the other predictors held at their means".to_string(),
+        _ => ", with the others held at their averages".to_string(),
     }
 }
 
@@ -669,7 +1033,7 @@ pub fn levels_of(f: &LmFacts, by: &str, levels: Levels, typed: [f64; 3]) -> Vec<
         Levels::Sd => match (t.mean, t.sd) {
             (Some(m), Some(s)) => vec![
                 (m - s, format!("low ({})", at(m - s))),
-                (m, format!("mean ({})", at(m))),
+                (m, format!("average ({})", at(m))),
                 (m + s, format!("high ({})", at(m + s))),
             ],
             _ => Vec::new(),
@@ -715,55 +1079,100 @@ pub fn levels_chart(f: &LmFacts, c: &Choices) -> Option<ChanceChart> {
         x_label: along.label.clone(),
         y_label: chance_label(f),
         key: by.label.clone(),
-        ..ChanceChart::default()
     })
 }
 
 /// Reading the chance at chosen levels.
-pub fn levels_reading(f: &LmFacts, c: &Choices) -> String {
+pub fn levels_reading(f: &LmFacts, c: &Choices) -> Plain {
     let set = settings(f);
-    let (Some(along), Some(by)) = (setting(&set, &c.along), setting(&set, &c.by)) else {
-        return String::new();
+    let (Some(along), Some(by), Some(t)) = (
+        setting(&set, &c.along),
+        setting(&set, &c.by),
+        f.slopes().find(|t| t.name == c.by),
+    ) else {
+        return Plain::default();
     };
     let levels = levels_of(f, &c.by, c.levels, c.typed);
     let (along_words, by_words) = (plain_name(&along.label), plain_name(&by.label));
-    // the lead: which way the second predictor moves the chance, the first
-    // held the same (from the sign of its coefficient and its 95% interval)
-    let lead = match (f.slopes().find(|t| t.name == by.name), f.t_crit) {
-        (Some(t), Some(z)) if (t.estimate - z * t.se) > 0.0 || (t.estimate + z * t.se) < 0.0 => {
-            format!(
-                "With {along_words} the same, more {by_words} makes it {} likely that {}.",
-                if t.estimate > 0.0 { "more" } else { "less" },
-                event(f)
-            )
-        }
-        _ => format!(
-            "With {along_words} the same, the data cannot tell whether more {by_words} makes it more or less likely that {}.",
-            event(f)
-        ),
+    let yes = yes_word(f);
+    let lead = if t.is_null() {
+        format!(
+            "At the same {along_words}, no clear link between {by_words} and the chance of {yes}."
+        )
+    } else {
+        format!(
+            "At the same {along_words}, more {by_words}, {}.",
+            likely(f, t.estimate < 0.0)
+        )
     };
+    // the chance at the axis predictor's average, one for each level
+    let by_places = spread_places(f, &by.name);
+    let at_mean: Vec<(String, String)> = levels
+        .iter()
+        .filter_map(|(v, _)| {
+            let values: Vec<f64> = set
+                .iter()
+                .map(|s| if s.name == by.name { *v } else { s.mean })
+                .collect();
+            Some((pct_said(predict(f, &values)?.p), num(*v, by_places)))
+        })
+        .collect();
+    let said: Vec<String> = at_mean
+        .iter()
+        .enumerate()
+        .map(|(i, (p, v))| {
+            if i == 0 {
+                format!("{p} at {by_words} {v}")
+            } else {
+                format!("{p} at {v}")
+            }
+        })
+        .collect();
     let mut text = format!(
-        "{lead} Each number in the table is the model's chance that {} for that {along_words} and {by_words}{}.",
-        event(f),
+        "At average {along_words} ({}), the chance of {yes} is {}{}.",
+        num(along.mean, spread_places(f, &along.name)),
+        and_list(&said),
         held_at_means(f, &set, &[&along.name, &by.name]),
     );
     let outside: Vec<String> = levels
         .iter()
         .filter(|(v, _)| *v < by.min - 1e-9 || *v > by.max + 1e-9)
-        .map(|(_, l)| l.clone())
+        .map(|(v, _)| num(*v, by_places))
         .collect();
     if !outside.is_empty() {
         text.push_str(&format!(
-            " {} is beyond the values of {by_words} in the data, so that line is a guess from the model's shape.",
-            and_list(&outside),
+            " {} is beyond the {by_words} in the data, so that line is a guess.",
+            upper_first(&and_list(&outside)),
         ));
     }
-    text.push_str(HOW);
-    text.push_str(&format!(
-        "each line is the model's chance for one {by_words}, at every {along_words}; the shaded bands are 95% intervals. {} changes the chance most where it is in the middle; near 0% or 100% it barely moves it.",
-        upper_first(&by_words)
-    ));
-    text
+    let kind = match c.levels {
+        Levels::Sd => "the average and 1 standard deviation either side",
+        Levels::Quartiles => "the quartiles",
+        Levels::Typed => "the values typed",
+    };
+    let raw = format!(
+        "Lines at {kind}: {} · 95% bands on each line",
+        levels
+            .iter()
+            .map(|(v, _)| num(*v, by_places))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let chances: Vec<String> = at_mean.iter().map(|(p, _)| p.clone()).collect();
+    let rocky = if t.is_null() || chances.is_empty() {
+        crate::rocky::no_link()
+    } else {
+        crate::rocky::chance_levels(&chances.join(" to "), t.estimate < 0.0)
+    };
+    Plain {
+        lead,
+        text,
+        how: format!(
+            "Each line is one level of {by_words}; its shaded band shows how sure the line is. The lines sit furthest apart near 50%, where a chance moves most."
+        ),
+        raw,
+        rocky,
+    }
 }
 
 /// "Weight (1,000 lb)" → "weight": a predictor's name for a sentence,
@@ -904,7 +1313,7 @@ fn worked_example(
         products.push_str(&signed(b * x, false));
     }
     let lead = format!(
-        "Worked example: where the {} in the table comes from (the mean row, the {by_label} column), for {} {} and {} {}{}. The numbers in the first line are the Log odds column of the model's table.",
+        "Worked out by hand: the {} in the {by_label} column, for {} {} and {} {}{}. Multiply each number in the model's Log odds column by its value, add them up, then turn the total into a chance.",
         pct(p),
         plain_name(&along.label),
         num(along.mean, spread_places(f, &along.name)),
@@ -948,161 +1357,9 @@ pub(crate) fn sig(x: f64) -> String {
     format!("{x:.d$}")
 }
 
-// ---- calibration ----
-
-/// The calibration picture: R's groups of rows by their fitted chance.
-pub fn calibration_chart(f: &LmFacts) -> Option<ChanceChart> {
-    if f.calibration.len() < 2 {
-        return None;
-    }
-    let yes = if f.yes.is_empty() { "1" } else { &f.yes };
-    Some(ChanceChart {
-        dots: f.calibration.clone(),
-        bars: f
-            .calibration
-            .iter()
-            .zip(&f.calibration_ci)
-            .map(|(g, ci)| [g[0], ci[0], ci[1]])
-            .collect(),
-        diagonal: true,
-        x_label: "Predicted chance, the group's average".into(),
-        y_label: format!("Share that was {yes}"),
-        ..ChanceChart::default()
-    })
-}
-
-/// Reading the calibration picture.
-pub fn calibration_reading(f: &LmFacts) -> String {
-    let yes = if f.yes.is_empty() { "1" } else { &f.yes };
-    let mut text = format!(
-        "Do the model's chances match what happened? The rows are sorted into {} groups by their predicted chance that {}.",
-        num(f.calibration.len() as f64, 0),
-        event(f)
-    );
-    let sizes: Vec<f64> = f.calibration.iter().map(|g| g[2]).collect();
-    let small = sizes.iter().copied().fold(f64::INFINITY, f64::min);
-    let big = sizes.iter().copied().fold(0.0_f64, f64::max);
-    if let Some((g, ci)) = f
-        .calibration
-        .iter()
-        .zip(&f.calibration_ci)
-        .max_by(|(a, _), (b, _)| (a[1] - a[0]).abs().total_cmp(&(b[1] - b[0]).abs()))
-    {
-        text.push_str(&format!(
-            " The biggest miss is the group predicted at {} on average, where {} were {yes} ({} rows).",
-            pct(g[0]),
-            pct(g[1]),
-            num(g[2], 0)
-        ));
-        // whether the group's 95% interval reaches what the model predicted
-        text.push_str(&if (ci[0]..=ci[1]).contains(&g[0]) {
-            format!(
-                " Its 95% interval, {} to {}, includes the predicted {}, so a miss that size is within what chance alone gives a group this small.",
-                pct(ci[0]),
-                pct(ci[1]),
-                pct(g[0])
-            )
-        } else {
-            format!(
-                " Its 95% interval, {} to {}, leaves out the predicted {}.",
-                pct(ci[0]),
-                pct(ci[1]),
-                pct(g[0])
-            )
-        });
-    }
-    text.push_str(HOW);
-    text.push_str(&format!(
-        "each dot is one group. Across is the chance the model predicted for it, on average; up is the share of it that was {yes}. On the dashed line the two match; above it {yes} was more common than predicted, below it less common. A bigger dot has more rows; the line through it is the 95% interval of its share, and a line that crosses the dashed line is a miss chance alone could give."
-    ));
-    if small.is_finite() && small < 20.0 {
-        let rows = if (big - small).abs() < 0.5 {
-            num(small, 0)
-        } else {
-            format!("{} to {}", num(small, 0), num(big, 0))
-        };
-        text.push_str(&format!(
-            " With only {rows} rows a group, one row moves a dot by up to {}, so some scatter is expected.",
-            pct(1.0 / small)
-        ));
-    }
-    text
-}
-
-// ---- misses by group ----
-
-/// The binned residuals (Gelman and Hill 2007): each group's average miss
-/// against its average predicted chance, with the 95% bounds either side of 0.
-pub fn misses_chart(f: &LmFacts) -> Option<ChanceChart> {
-    if f.bins.len() < 2 {
-        return None;
-    }
-    // the y axis: every miss and bound inside, the same either side of 0
-    let top = f
-        .bins
-        .iter()
-        .map(|b| b[1].abs().max(b[3]))
-        .fold(0.0_f64, f64::max)
-        .max(0.01)
-        * 1.15;
-    Some(ChanceChart {
-        dots: f.bins.iter().map(|b| [b[0], b[1], b[2]]).collect(),
-        bounds: f.bins.iter().map(|b| [b[0], b[3]]).collect(),
-        y_span: Some((-top, top)),
-        x_label: "Predicted chance, the group's average".into(),
-        y_label: "Average miss in percentage points: what happened minus the predicted chance"
-            .into(),
-        ..ChanceChart::default()
-    })
-}
-
-/// Reading the binned residuals.
-pub fn misses_reading(f: &LmFacts) -> String {
-    let yes = if f.yes.is_empty() { "1" } else { &f.yes };
-    let k = f.bins.len();
-    let outside: Vec<&[f64; 4]> = f.bins.iter().filter(|b| b[1].abs() > b[3]).collect();
-    let mut text = format!(
-        "The rows are sorted by their predicted chance that {} and put into {} groups of about {} rows. ",
-        event(f),
-        num(k as f64, 0),
-        num(f.bins.iter().map(|b| b[2]).sum::<f64>() / k.max(1) as f64, 0),
-    );
-    text.push_str(&match outside.as_slice() {
-        [] => format!(
-            "Every group's average miss is inside its 95% bounds: in no range of predicted chances does {yes} happen clearly more or less often than predicted."
-        ),
-        some => {
-            let groups: Vec<String> = some
-                .iter()
-                .map(|b| {
-                    format!(
-                        "the group predicted at {} on average, where {yes} came {:.0} points {} often than that",
-                        pct(b[0]),
-                        (b[1] * 100.0).abs(),
-                        if b[1] > 0.0 { "more" } else { "less" }
-                    )
-                })
-                .collect();
-            format!(
-                "{} of {} groups {} outside the 95% bounds: {}.",
-                num(some.len() as f64, 0),
-                num(k as f64, 0),
-                if some.len() == 1 { "is" } else { "are" },
-                and_list(&groups)
-            )
-        }
-    });
-    text.push_str(HOW);
-    text.push_str(&format!(
-        "each dot is one group. Across is the chance the model predicted for its rows, on average; up is the average miss: the share that was {yes} minus that predicted chance, so 0 is a perfect match. The gray lines are 95% bounds: with a model that fits, about 1 group in 20 falls outside them by chance alone. Several dots outside on the same side, or a run of dots above or below 0 at one end, suggest a pattern the model misses, such as a curve in a predictor."
-    ));
-    text
-}
-
 // ---- what would it predict ----
 
-/// Notes under the sliders: whether the settings are inside the data, and
-/// the chance read in words.
+/// Notes under the sliders: whether the settings are inside the data.
 pub fn chance_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
     let set = settings(f);
     let outside: Vec<String> = set
@@ -1111,15 +1368,14 @@ pub fn chance_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
         .filter(|(s, v)| **v < s.min - 1e-9 || **v > s.max + 1e-9)
         .map(|(s, _)| s.label.clone())
         .collect();
-    let mut notes = Vec::new();
     if outside.is_empty() {
-        notes.push(Note {
+        vec![Note {
             tone: Tone::Good,
             lead: "Inside the data:".into(),
             text: "every setting is within the values measured.".into(),
-        });
+        }]
     } else {
-        notes.push(Note {
+        vec![Note {
             tone: Tone::Warn,
             lead: "Outside the data:".into(),
             text: format!(
@@ -1127,24 +1383,32 @@ pub fn chance_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
                 and_list(&outside),
                 if outside.len() == 1 { "is" } else { "are" }
             ),
-        });
+        }]
     }
-    if let Some(c) = predict(f, values) {
-        notes.push(Note {
-            tone: Tone::Plain,
-            lead: "Reading it:".into(),
-            text: format!(
-                "at these settings the model's chance that {} is {} (95% interval {} to {}). That is, in about {} cases like this, {}; any one case either is or is not.",
-                event(f),
-                pct(c.p),
-                pct(c.low),
-                pct(c.high),
-                in_100(c.p),
-                event(f)
-            ),
-        });
-    }
-    notes
+}
+
+/// Reading the chance at the sliders' settings.
+pub fn chance_if_reading(f: &LmFacts, values: &[f64]) -> Option<Plain> {
+    let c = predict(f, values)?;
+    let yes = yes_word(f);
+    Some(Plain {
+        lead: format!("A {} chance of {yes} at these settings.", pct_said(c.p)),
+        text: format!(
+            "In about {} cases like this, the outcome is {yes}; any one case either is or isn't. The chance itself is likely between {} and {}.",
+            in_100(c.p),
+            pct_said(c.low),
+            pct_said(c.high)
+        ),
+        how: String::new(),
+        raw: format!(
+            "{}: {} (95% interval {} to {}), worked out on the log-odds scale",
+            chance_label(f),
+            pct(c.p),
+            pct(c.low),
+            pct(c.high)
+        ),
+        rocky: crate::rocky::tonight(&pct_said(c.p), &in_100(c.p)),
+    })
 }
 
 /// A chance as "51 of every 100", "fewer than 1 of every 100" or "more than
@@ -1247,7 +1511,10 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
             let labels: Vec<(String, String)> = f
                 .slopes()
                 .zip(&words)
-                .map(|(t, (_, per))| (t.name.clone(), format!("{}\n{per}", label_of(t))))
+                .map(|(t, (_, per))| {
+                    let name = upper_first(&plain_name(&label_of(t)));
+                    (t.name.clone(), format!("{name}\n{per}"))
+                })
                 .collect();
             let labels: Vec<(&str, &str)> = labels
                 .iter()
@@ -1261,7 +1528,7 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
             let scale = match per {
                 Per::Sd => Scale::Sd,
                 Per::Unit => Scale::Unit,
-                Per::Step => Scale::Each(&each),
+                Per::Round | Per::Step => Scale::Each(&each),
             };
             logit_shelf::odds_plot(fit, scale, &labels)?
         }
@@ -1287,11 +1554,6 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 (&along.label, &chance_label(f), &by.label),
             )?
         }
-        Viz::Calibration => {
-            let yes = if f.yes.is_empty() { "1" } else { &f.yes };
-            logit_shelf::calibration_plot(fit, &format!("Share that was {yes}"))?
-        }
-        Viz::Misses => logit_shelf::misses_plot(fit)?,
         Viz::OddsTable => {
             let labels = table_labels(f);
             let labels: Vec<(&str, &str)> = labels
@@ -1329,9 +1591,6 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
 
 pub const HOSMER: &str = "Hosmer, D. W., Lemeshow, S., & Sturdivant, R. X. (2013). Applied Logistic Regression (3rd ed.). Wiley.";
 pub const WILLIAMS: &str = "Williams, R. (2012). Using the margins command to estimate and interpret adjusted predictions and marginal effects. The Stata Journal, 12(2), 308–331.";
-pub const STEYERBERG: &str = "Steyerberg, E. W. (2019). Clinical Prediction Models: A Practical Approach to Development, Validation, and Updating (2nd ed.). Springer.";
-pub const VAN_CALSTER: &str = "Van Calster, B., McLernon, D. J., van Smeden, M., Wynants, L., & Steyerberg, E. W. (2019). Calibration: The Achilles heel of predictive analytics. BMC Medicine, 17, 230.";
-pub const WILSON: &str = "Wilson, E. B. (1927). Probable inference, the law of succession, and statistical inference. Journal of the American Statistical Association, 22(158), 209–212.";
 
 /// Why a tile is drawn, with the references.
 pub fn sources(viz: Viz) -> Vec<&'static str> {
@@ -1339,8 +1598,6 @@ pub fn sources(viz: Viz) -> Vec<&'static str> {
         Viz::OddsRatio => vec![GELMAN_PASARICA, KASTELLEC, HOSMER],
         Viz::Chance | Viz::ChanceIf => vec![GELMAN_HILL, HOSMER],
         Viz::AtLevels => vec![WILLIAMS, GELMAN_HILL],
-        Viz::Calibration => vec![VAN_CALSTER, STEYERBERG, WILSON],
-        Viz::Misses => vec![GELMAN_HILL, HOSMER],
         Viz::OddsTable => vec![APA_MANUAL, HOSMER],
         _ => Vec::new(),
     }
@@ -1386,7 +1643,7 @@ mod tests {
         events\t13\tmanual\tautomatic\n\
         term\t(Intercept)\t18.8662987172041\t7.44355806020527\t2.5345807159169\t0.0112581987166137\t4.27719300236893\t33.4554044320393\tNA\tNA\tNA\t\n\
         term\twt\t-8.08347518244463\t3.0686751130547\t-2.63419061472362\t0.00843381259970702\t-14.0979678842862\t-2.06898248060305\tNA\t0.978457442989697\t3.21725\tWeight (1,000 lb)\n\
-        term\thp\t0.0362555960822165\t0.0177341536507693\t2.0443939302761\t0.0409146464590299\t0.00149729363040912\t0.071013898534024\tNA\t68.5628684893206\t146.6875\tHorsepower\n\
+        term\thp\t0.0362555960822165\t0.0177341536507693\t2.0443939302761\t0.0409146464590299\t0.00149729363040912\t0.071013898534024\tNA\t68.5628684893206\t146.6875\tHorsepower (hp)\n\
         xq\twt\t2.58125\t3.325\t3.61\n\
         xq\thp\t96.5\t123\t180\n\
         vcov\t(Intercept)\t55.4065565956469\t-22.0370575808231\t0.0778178878033295\n\
@@ -1411,22 +1668,14 @@ mod tests {
     }
 
     #[test]
-    fn the_shelf_offers_seven_tiles_for_a_logistic_model() {
+    fn the_shelf_offers_five_tiles_for_a_logistic_model() {
         let f = cars();
         assert!(f.is_logistic());
         assert_eq!(crate::visuals::offered(&f), Viz::LOGIT.to_vec());
         // no covariance: only what needs none
         let mut bare = f.clone();
         bare.cov.clear();
-        assert_eq!(
-            offered(&bare),
-            vec![
-                Viz::OddsRatio,
-                Viz::Calibration,
-                Viz::Misses,
-                Viz::OddsTable
-            ]
-        );
+        assert_eq!(offered(&bare), vec![Viz::OddsRatio, Viz::OddsTable]);
         // one predictor: no levels of a second
         let mut one = f.clone();
         one.terms.retain(|t| t.name != "hp");
@@ -1442,7 +1691,9 @@ mod tests {
     fn the_odds_ratios_follow_the_step_chosen() {
         let f = cars();
         let mut c = choices(&f);
-        assert_eq!(c.per, Per::Sd);
+        // a round step by default: the largest power of ten up to 1 SD whose
+        // odds ratio is easy to picture
+        assert_eq!(c.per, Per::Round);
         assert_eq!(c.steps, vec![1.0, 50.0]);
         let rows = odds_rows(&f, &c, 2);
         let hp = rows
@@ -1450,15 +1701,35 @@ mod tests {
             .find(|r| r.name == "hp")
             .cloned()
             .unwrap_or_else(|| panic!("no hp"));
-        // R: exp(0.0362556 * sd(hp)) and its interval
-        assert!((hp.or - 12.0).abs() < 0.1, "{hp:?}");
+        // R: exp(0.0362556 * 10) and its interval
+        assert!((hp.or - 1.437).abs() < 0.001, "{hp:?}");
         assert!(
-            (hp.low - 1.108).abs() < 0.01 && (hp.high - 130.0).abs() < 1.0,
+            (hp.low - 1.015).abs() < 0.001 && (hp.high - 2.034).abs() < 0.001,
             "{hp:?}"
         );
-        assert!(hp.per.starts_with("per 1 SD (68.56"), "{hp:?}");
+        assert_eq!((hp.per.as_str(), hp.step), ("per 10 hp", 10.0));
+        let wt = rows
+            .iter()
+            .find(|r| r.name == "wt")
+            .cloned()
+            .unwrap_or_else(|| panic!("no wt"));
+        assert_eq!(
+            (wt.per.as_str(), or_text(wt.or)),
+            ("per 100 lb", "0.45".to_string())
+        );
+        assert_eq!(
+            (or_text(wt.low), or_text(wt.high)),
+            ("0.24".to_string(), "0.81".to_string())
+        );
         // the furthest from 1 first
         assert_eq!(rows.first().map(|r| r.name.as_str()), Some("wt"));
+        // 1 SD is 1 SD, as the button says: 12 for horsepower
+        c.per = Per::Sd;
+        let sd = odds_rows(&f, &c, 2);
+        assert!(sd.iter().any(|r| r.name == "hp"
+            && (r.or - 12.0).abs() < 0.1
+            && r.per.starts_with("per typical change (68.56")));
+        // 1 unit is 1 unit: 0.00031 for weight, as R gives it
         c.per = Per::Unit;
         let unit = odds_rows(&f, &c, 2);
         let wt = unit
@@ -1466,26 +1737,123 @@ mod tests {
             .find(|r| r.name == "wt")
             .cloned()
             .unwrap_or_else(|| panic!("no wt"));
+        assert_eq!(wt.per, "per 1,000 lb");
         assert_eq!(or_text(wt.or), "0.00031");
         assert_eq!(or_text(wt.low), "0.00000075");
         assert_eq!(or_text(wt.high), "0.13");
+        // a step typed is the step drawn
         c.per = Per::Step;
         c.steps = vec![0.5, 10.0];
         let step = odds_rows(&f, &c, 2);
         assert!(step
             .iter()
-            .any(|r| r.name == "hp" && (r.or - 1.437).abs() < 0.01 && r.per == "per 10"));
-        assert_eq!(odds_span(&odds_rows(&f, &choices(&f), 2)), (-6, 3));
-        let text = odds_reading(&f, &c, 2);
-        assert!(text.contains("the odds that am is manual"), "{text}");
+            .any(|r| r.name == "hp" && (r.or - 1.437).abs() < 0.01 && r.per == "per 10 hp"));
+        assert!(step.iter().any(|r| r.name == "wt" && r.per == "per 500 lb"));
+        // the axis: ¼ to 4 times, in words (0.244 runs just past ¼)
+        let (end, ticks) = odds_axis(&odds_rows(&f, &choices(&f), 2));
+        assert_eq!(end, 4.0);
+        assert_eq!(
+            ticks.iter().map(|(_, w)| w.as_str()).collect::<Vec<_>>(),
+            ["¼ the odds", "half", "same", "double", "4 times"]
+        );
+        // where the numbers come from
+        let math = odds_math(&f, &choices(&f), 2);
+        assert_eq!(
+            math.first().cloned().unwrap_or_default(),
+            [
+                "Weight",
+                "−8.08",
+                "× 0.1 (100 lb)",
+                "e^(−0.81)",
+                "0.45",
+                "55% lower odds"
+            ]
+            .map(String::from)
+        );
+        assert_eq!(
+            math.get(1).cloned().unwrap_or_default(),
+            [
+                "Horsepower",
+                "0.036",
+                "× 10 (10 hp)",
+                "e^(0.36)",
+                "1.44",
+                "44% higher odds"
+            ]
+            .map(String::from)
+        );
+        // the steps typed: 0.5 for weight is said as it is drawn
+        let step = odds_reading(&f, &c, 2);
+        assert!(
+            step.text
+                .contains("Each 500 lb more weight goes with 1/57 the odds of "),
+            "{}",
+            step.all()
+        );
+        assert!(
+            step.text
+                .contains("Each 10 hp more horsepower goes with 44% higher odds."),
+            "{}",
+            step.all()
+        );
+        assert!(
+            step.how.contains("The steps differ in size"),
+            "{}",
+            step.all()
+        );
+        // the round step: per 100 lb and per 10 horsepower
         let sd = odds_reading(&f, &choices(&f), 2);
         assert!(
-            sd.contains("More weight lowers the odds that am is manual"),
-            "{sd}"
+            sd.lead.starts_with("Weight matters most: more weight, "),
+            "{}",
+            sd.all()
         );
-        assert!(sd.contains("dividing them by about 2,700"), "{sd}");
-        assert!(text.contains("cannot be compared"), "{text}");
-        assert!(!odds_reading(&f, &choices(&f), 2).contains("cannot be compared"));
+        assert!(
+            sd.text
+                .contains("Each 100 lb more weight goes with 55% lower odds"),
+            "{}",
+            sd.all()
+        );
+        assert!(!sd.all().contains("divides"), "{}", sd.all());
+        assert!(!sd.how.contains("The steps differ in size"), "{}", sd.all());
+        assert_eq!(
+            sd.rocky,
+            "Each extra night out with Paulie gives Rocky 55% lower odds of going the distance with Apollo Creed."
+        );
+        assert!(
+            sd.raw.contains(
+                "Weight per 100 lb 0.45 [0.24, 0.81] · Horsepower per 10 hp 1.44 [1.02, 2.03]"
+            ),
+            "{}",
+            sd.raw
+        );
+    }
+
+    #[test]
+    fn an_odds_ratio_is_said_as_a_change_to_picture() {
+        assert_eq!(odds_change(0.446), "55% lower odds");
+        assert_eq!(odds_change(1.437), "44% higher odds");
+        assert_eq!(odds_change(2.5), "2.5 times the odds");
+        assert_eq!(odds_change(1.004), "0.4% higher odds");
+        assert_eq!(odds_change(0.00037), "1/2,700 the odds");
+        assert_eq!(odds_change(12.04), "12 times the odds");
+        assert_eq!(
+            odds_range(0.00037, 0.000001, 0.13),
+            "likely 1/1,000,000 to 1/7.7 the odds"
+        );
+        assert_eq!(odds_range(0.446, 0.244, 0.813), "likely 19% to 76% lower");
+        assert_eq!(odds_range(1.437, 1.0151, 2.034), "likely 2% to 103% higher");
+        assert_eq!(
+            odds_range(2.5, 1.3, 4.8),
+            "likely 1.3 to 4.8 times the odds"
+        );
+        assert_eq!(odds_range(0.9, 0.8, 1.3), "likely 20% lower to 30% higher");
+        assert_eq!(round_number(100.0), "100");
+        assert_eq!(round_number(1000.0), "1,000");
+        assert_eq!(round_number(0.01), "0.01");
+        assert_eq!(step_words("Weight (1,000 lb)", -1), "100 lb");
+        assert_eq!(step_words("Height (cm)", 1), "10 cm");
+        assert_eq!(step_words("Horsepower", 1), "10");
     }
 
     #[test]
@@ -1503,19 +1871,31 @@ mod tests {
             line.first().is_some_and(|r| r[1] > 0.99) && line.last().is_some_and(|r| r[1] < 0.01)
         );
         assert!(line.iter().all(|r| r[2] <= r[1] && r[1] <= r[3]));
-        let text = chance_reading(&f, "wt", 2);
+        let read = chance_reading(&f, "wt", 2);
         assert!(
-            text.starts_with("As weight (1,000 lb) goes from 1.51 to 5.42, the chance that am is manual falls from"),
-            "{text}"
+            read.text
+                .starts_with("As weight goes from 1.51 to 5.42, the chance of "),
+            "{}",
+            read.all()
         );
+        assert!(read.text.contains(" falls from "), "{}", read.all());
         assert!(
-            text.contains("with horsepower held at its mean (147)."),
-            "{text}"
+            read.text
+                .contains("with horsepower held at its average (147)."),
+            "{}",
+            read.all()
         );
-        let notes = chance_notes(&f, &[3.0, 150.0]);
-        assert!(notes
+        let read = chance_if_reading(&f, &[3.0, 150.0]).unwrap_or_default();
+        assert!(read.lead.starts_with("A 51% chance of "), "{}", read.all());
+        assert!(
+            read.text.contains("likely between 17% and 85%"),
+            "{}",
+            read.all()
+        );
+        assert!(read.rocky.contains("a 51% chance"), "{}", read.rocky);
+        assert!(chance_notes(&f, &[3.0, 150.0])
             .iter()
-            .any(|n| n.text.contains("51%") && n.text.contains("17% to 85%")));
+            .any(|n| n.tone == Tone::Good));
         assert!(chance_notes(&f, &[9.0, 150.0])
             .iter()
             .any(|n| n.tone == Tone::Warn));
@@ -1529,25 +1909,32 @@ mod tests {
         let sd = levels_of(&f, "hp", Levels::Sd, c.typed);
         assert_eq!(
             sd.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(),
-            ["low (78)", "mean (147)", "high (215)"]
+            ["low (78)", "average (147)", "high (215)"]
         );
-        let text = levels_reading(&f, &c);
+        let read = levels_reading(&f, &c);
         assert!(
-            text.starts_with(
-                "With weight the same, more horsepower makes it more likely that am is manual."
-            ),
-            "{text}"
+            read.lead
+                .starts_with("At the same weight, more horsepower, "),
+            "{}",
+            read.all()
         );
+        assert!(
+            read.text
+                .contains("1% at horsepower 78, 14% at 147 and 66% at 215"),
+            "{}",
+            read.all()
+        );
+        assert!(read.rocky.contains("1% to 14% to 66%"), "{}", read.rocky);
         // R: predict(fit, data.frame(wt = mean(wt), hp = mean(hp)), type = "response")
         let t = levels_table(&f, &c).unwrap_or_default();
-        assert_eq!(t.columns, ["low (78)", "mean (147)", "high (215)"]);
+        assert_eq!(t.columns, ["low (78)", "average (147)", "high (215)"]);
         assert_eq!(t.rows.len(), 3);
         assert_eq!(
             t.rows.get(1).and_then(|r| r.1.get(1)).map(String::as_str),
             Some("14%"),
             "{t:?}"
         );
-        assert!(t.example_lead.starts_with("Worked example: where the 1% in the table comes from (the mean row, the low (78) column), for weight 3.22 and horsepower 78."), "{t:?}");
+        assert!(t.example_lead.starts_with("Worked out by hand: the 1% in the low (78) column, for weight 3.22 and horsepower 78"), "{t:?}");
         assert_eq!(t.example.len(), 4);
         assert!(
             t.example[0].starts_with("log odds = 18.87 - 8.083 × weight + 0.03626 × horsepower"),
@@ -1568,55 +1955,17 @@ mod tests {
         c.typed = [100.0, 150.0, 400.0];
         let chart = levels_chart(&f, &c).unwrap_or_default();
         assert_eq!(chart.lines.len(), 3);
-        assert_eq!(chart.key, "Horsepower");
+        assert_eq!(chart.key, "Horsepower (hp)");
         // more horsepower, a higher chance at the same weight
         let mid = |l: &ChanceLine| l.points.get(25).map_or(0.0, |p| p[1]);
         assert!(
             mid(&chart.lines[0]) < mid(&chart.lines[1])
                 && mid(&chart.lines[1]) < mid(&chart.lines[2])
         );
-        let text = levels_reading(&f, &c);
+        let text = levels_reading(&f, &c).all();
         assert!(text.contains("400 is beyond"), "{text}");
         c.by = "wt".into();
         assert_eq!(levels_chart(&f, &c), None);
-    }
-
-    #[test]
-    fn calibration_reads_r_s_groups() {
-        let f = cars();
-        let chart = calibration_chart(&f).unwrap_or_default();
-        assert_eq!(chart.dots.len(), 6);
-        assert!(chart.diagonal);
-        assert_eq!(chart.y_label, "Share that was manual");
-        let text = calibration_reading(&f);
-        assert!(
-            text.contains("biggest miss is the group predicted at 43%"),
-            "{text}"
-        );
-        assert!(text.contains("where 60% were manual (5 rows)"), "{text}");
-        assert!(text.contains("one row moves a dot by up to 20%"), "{text}");
-        assert!(
-            text.contains("Its 95% interval, 23% to 88%, includes the predicted 43%"),
-            "{text}"
-        );
-        assert_eq!(chart.bars.len(), 6);
-        // the binned residuals: five groups, every miss inside its bounds
-        let misses = misses_chart(&f).unwrap_or_default();
-        assert_eq!((misses.dots.len(), misses.bounds.len()), (5, 5));
-        assert!(misses.y_span.is_some_and(|(a, b)| a < 0.0 && b > 0.0));
-        let text = misses_reading(&f);
-        assert!(text.contains("put into 5 groups of about 6 rows"), "{text}");
-        assert!(
-            text.contains("Every group's average miss is inside its 95% bounds"),
-            "{text}"
-        );
-        let mut off = f.clone();
-        off.bins[2][1] = 0.3;
-        let text = misses_reading(&off);
-        assert!(
-            text.contains("1 of 5 groups is outside the 95% bounds: the group predicted at 12% on average, where manual came 30 points more often than that."),
-            "{text}"
-        );
     }
 
     #[test]
@@ -1636,7 +1985,7 @@ mod tests {
         );
         assert_eq!(
             t.rows.get(1).cloned().unwrap_or_default(),
-            ["Horsepower", "1.04", "2.04", ".041", "[1.00, 1.07]"]
+            ["Horsepower (hp)", "1.04", "2.04", ".041", "[1.00, 1.07]"]
         );
         assert_eq!(
             t.note,
@@ -1662,8 +2011,8 @@ mod tests {
         }
         let or = code(&f, Viz::OddsRatio, &c).unwrap_or_default();
         assert!(
-            or.code
-                .contains("\"hp\" = \"Horsepower\\nper 1 SD (68.56)\""),
+            or.code.contains("\"hp\" = \"Horsepower\\nper 10 hp\"")
+                && or.code.contains("k <- c(\"wt\" = 0.1, \"hp\" = 10)"),
             "{}",
             or.code
         );
@@ -1685,6 +2034,5 @@ mod tests {
             None
         );
         assert!(table_file(&f, "csv").is_some());
-        assert!(sources(Viz::Calibration).contains(&VAN_CALSTER));
     }
 }

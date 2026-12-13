@@ -23,16 +23,26 @@ use rcraft_catalog::poisson_shelf;
 use crate::explain::{
     capital, fixed, num, trimmed, whole, Elsewhere, LmFacts, ManualLink, Note, Tone, ASA,
 };
-use crate::logit_visuals::{self as lv, ChanceLine, Choices, Levels, LevelsTable, Per, HOW};
+use crate::logit_visuals::{self as lv, ChanceLine, Choices, Levels, LevelsTable, Per};
+
+/// How many predictors a reading names before it points to the figure.
+const MAX_SAID: usize = 3;
+/// Where a reading's "How to read it" part starts.
+pub const HOW: &str = "\n\nHow to read it: ";
 use crate::poisson::{self, count_quantity, CAMERON, HILBE, MANUAL_PAGE};
 use crate::visuals::{
     and_list, fit_of, label_of, Apa, Code, Setting, Viz, APA_MANUAL, GELMAN_HILL, GELMAN_PASARICA,
     KASTELLEC,
 };
 
-/// The controls as a reader first wants them (as for a logistic model).
+/// The controls as a reader first wants them: as for a logistic model, but
+/// per a typical change (the rate-ratio readings are not yet in round steps).
 pub fn choices(f: &LmFacts) -> Choices {
-    lv::choices(f)
+    let mut c = lv::choices(f);
+    if lv::sd_ok(f) {
+        c.per = Per::Sd;
+    }
+    c
 }
 
 /// The plain numeric predictors an expected count can move.
@@ -183,7 +193,7 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> String {
         return String::new();
     }
     let mut said = Vec::new();
-    for (i, r) in rows.iter().take(lv::MAX_SAID).enumerate() {
+    for (i, r) in rows.iter().take(MAX_SAID).enumerate() {
         // the first sentence names the count in full, the others say "it"
         let target = if i == 0 {
             format!("the {}", what(f))
@@ -216,10 +226,10 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> String {
         });
     }
     let mut text = said.join(" ");
-    if rows.len() > lv::MAX_SAID {
+    if rows.len() > MAX_SAID {
         text.push_str(&format!(
             " The other {} are in the figure.",
-            num((rows.len() - lv::MAX_SAID) as f64, 0)
+            num((rows.len() - MAX_SAID) as f64, 0)
         ));
     }
     if rows.len() > 1 {
@@ -834,7 +844,7 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
             let scale = match per {
                 Per::Sd => Scale::Sd,
                 Per::Unit => Scale::Unit,
-                Per::Step => Scale::Each(&each),
+                Per::Round | Per::Step => Scale::Each(&each),
             };
             poisson_shelf::rate_plot(fit, scale, &labels)?
         }
@@ -1082,7 +1092,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("with weight (1,000 lb) held at its mean (3.22)"),
+            text.contains("with weight held at its average (3.22)"),
             "{text}"
         );
         assert!(text.contains("The circles are the counts seen"), "{text}");
@@ -1224,7 +1234,7 @@ mod tests {
         let rr = code(&f, Viz::RateRatio, &c).unwrap_or_default();
         assert!(
             rr.code
-                .contains("\"hp\" = \"Horsepower\\nper 1 SD (68.56)\""),
+                .contains("\"hp\" = \"Horsepower\\nper typical change (68.56)\""),
             "{}",
             rr.code
         );

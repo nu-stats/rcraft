@@ -35,6 +35,7 @@ pub fn rate_plot(fit: Fit, scale: Scale, labels: &[(&str, &str)]) -> Option<Stri
         labels,
         RatioWords {
             axis: "Multiplies the expected count by",
+            noun: "count",
             lower: "lower count",
             higher: "higher count",
             title: "Rate ratios with 95% intervals",

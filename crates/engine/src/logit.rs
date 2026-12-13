@@ -121,7 +121,7 @@ pub fn apa_line(t: &TermFacts, places: usize) -> String {
 }
 
 /// "manual", or "a yes for am": the outcome in a few words.
-fn yes_word(f: &LmFacts) -> String {
+pub(crate) fn yes_word(f: &LmFacts) -> String {
     let y = response_words(f);
     if f.yes.is_empty() {
         format!("a yes for {y}")
@@ -134,7 +134,7 @@ fn yes_word(f: &LmFacts) -> String {
 
 /// "more likely manual" for a named outcome, "a higher chance of am = 1"
 /// for a coded one, where "likely 1" would not read.
-fn likely(f: &LmFacts, down: bool) -> String {
+pub(crate) fn likely(f: &LmFacts, down: bool) -> String {
     let what = yes_word(f);
     let named = !f.yes.is_empty() && f.yes.parse::<f64>().is_err();
     match (named, down) {

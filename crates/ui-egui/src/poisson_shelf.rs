@@ -191,7 +191,7 @@ pub(crate) fn body(
 ) -> Option<(String, &'static str)> {
     // the result first, then "How to read it" under its own heading
     let reading = |ui: &mut egui::Ui, text: String, table: Option<lv::LevelsTable>| {
-        let (result, how) = match text.split_once(lv::HOW) {
+        let (result, how) = match text.split_once(pv::HOW) {
             Some((a, b)) => (a.to_string(), Some(b.to_string())),
             None => (text, None),
         };
@@ -227,6 +227,7 @@ pub(crate) fn body(
                     lower: "lower count",
                     higher: "higher count",
                     axis: "Multiplies the expected count by",
+                    noun: "count",
                 },
             );
             reading(ui, pv::rate_reading(facts, c, places), None);

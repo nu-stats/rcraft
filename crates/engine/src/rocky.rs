@@ -37,10 +37,11 @@ pub fn odds_down(how: &str) -> String {
     )
 }
 
-/// A significant result's p, as a long shot that landed.
+/// A significant result's p: how often a run of results like this would
+/// come along if the thing made no difference.
 pub fn luck(p: f64) -> String {
     format!(
-        "A nobody knocking down the champion? By luck alone, a punch like that would land {}.",
+        "If Rocky's training made no difference at all, a run of results like his would still come along {}.",
         one_in(p)
     )
 }
@@ -81,9 +82,10 @@ pub fn share(share: &str, rest: &str) -> String {
     )
 }
 
-/// Adjusted R².
-pub fn charge() -> String {
-    "Mickey only counts the training that pulls its weight. Exercises that add nothing get marked down.".into()
+/// Adjusted R²: `share` of the differences, once every predictor that adds
+/// nothing is docked.
+pub fn charge(share: &str) -> String {
+    format!("Once Mickey docks every exercise that adds nothing, the training plan still accounts for {share} of Rocky's improvement.")
 }
 
 /// The typical miss of a linear model.
@@ -109,7 +111,7 @@ pub fn simplest() -> String {
 
 /// The deviance of a logistic model.
 pub fn misfit() -> String {
-    "How far Mickey's calls miss the real fights. Smaller is closer, and it only means something next to another call.".into()
+    "Mickey scores how far his calls miss the real fights. The score means little alone; next to another plan's score, the smaller one wins.".into()
 }
 
 /// McFadden's R²: `share` of the guesswork cut, `excellent` from 0.2.
@@ -232,7 +234,7 @@ pub fn exposure(unit: &str) -> String {
 /// The separation check: `look` when rows are predicted perfectly.
 pub fn separation(look: bool) -> String {
     if look {
-        "If Rocky won every fight he trained for and lost every one he didn't, nobody could say how much training helps: the odds run off to infinity.".into()
+        "If Rocky won every fight he trained for and lost every one he didn't, nobody could say how much training helps: there's no loss to compare with.".into()
     } else {
         "Rocky sometimes wins without training and sometimes loses with it, so the odds can be measured.".into()
     }
@@ -248,15 +250,118 @@ pub fn events(rare: &str, k: &str, look: bool) -> String {
     }
 }
 
+// ---- the Visualizations shelf (batch 3) ----
+
+/// The coefficient plot on one scale: the predictor that matters most
+/// (`down` when it lowers the outcome) and, when there is one, how many
+/// `times` as much as the next (`next_down` when that one lowers it).
+pub fn ruler(down: bool, next: Option<(&str, bool)>) -> String {
+    let top = if down {
+        "nights out with Paulie matter most"
+    } else {
+        "morning roadwork matters most"
+    };
+    let start = format!("Mickey sizes up all of Rocky's habits with one ruler: {top}");
+    match next {
+        None => format!("{start}."),
+        Some((times, next_down)) => {
+            let other = match (down, next_down) {
+                (true, true) => "his hours collecting debts for the loan shark",
+                (true, false) => "his roadwork",
+                (false, true) => "his nights out with Paulie",
+                (false, false) => "his one-armed push-ups",
+            };
+            if times == "1" {
+                format!("{start}, about as much as {other}.")
+            } else {
+                format!("{start}, about {times} times as much as {other}.")
+            }
+        }
+    }
+}
+
+/// The predicted line of a linear model, from `from` to `to`.
+pub fn slide(from: &str, to: &str, down: bool) -> String {
+    if down {
+        format!("As Rocky piles on hours collecting debts for the loan shark, Mickey's book has his sparring score sliding from {from} to {to}.")
+    } else {
+        format!("As Rocky piles on mornings of roadwork, Mickey's book has his sparring score climbing from {from} to {to}.")
+    }
+}
+
+/// The residuals' picture: `marked` sessions far from the rest.
+pub fn cloud(marked: usize) -> String {
+    let far = match marked {
+        0 => String::new(),
+        1 => " One session lands far from the rest, and Mickey looks at it first.".into(),
+        n => format!(
+            " {} sessions land far from the rest, and Mickey looks at those first.",
+            crate::explain::whole(n as f64)
+        ),
+    };
+    format!("After every sparring session, Mickey jots down how far Rocky's score landed from his call. Misses scattered evenly above and below mean his calls are sound; misses that fan out or curve mean he's missing something.{far}")
+}
+
+/// A linear prediction: the call, the range of the average and of one
+/// session.
+pub fn call(fit: &str, avg: (&str, &str), one: (&str, &str)) -> String {
+    format!(
+        "Mickey calls Rocky's next sparring score at about {fit}. Over many sessions like it, the average should land between {} and {}, but any one session could go anywhere from {} to {}.",
+        avg.0, avg.1, one.0, one.1
+    )
+}
+
+/// The chance along a predictor, from `from` to `to`.
+pub fn chance_slide(from: &str, to: &str, down: bool) -> String {
+    if down {
+        format!("As Rocky's nights out with Paulie pile up, his chance of going the distance with Apollo Creed slides from {from} to {to}.")
+    } else {
+        format!("As Rocky's mornings of roadwork pile up, his chance of going the distance with Apollo Creed climbs from {from} to {to}.")
+    }
+}
+
+/// The chance at three levels of a second predictor, the first held the
+/// same: `chances` in the levels' order.
+pub fn chance_levels(chances: &str, down: bool) -> String {
+    if down {
+        format!("Same roadwork every morning, but more nights out with Paulie: Rocky's chance of going the distance slides from {chances}.")
+    } else {
+        format!("Same roadwork every morning, but more rounds in the ring with Mickey: Rocky's chance of going the distance climbs from {chances}.")
+    }
+}
+
+/// A logistic prediction: `pct` chance, `of_100` of every 100.
+pub fn tonight(pct: &str, of_100: &str) -> String {
+    format!("Mickey gives Rocky a {pct} chance of going the distance tonight: in {of_100} fights like this one, he would. But tonight there's only one fight.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn the_shelf_scenes_carry_the_numbers() {
+        assert_eq!(
+            ruler(true, Some(("1.5", false))),
+            "Mickey sizes up all of Rocky's habits with one ruler: nights out with Paulie matter most, about 1.5 times as much as his roadwork."
+        );
+        assert!(ruler(false, None).ends_with("morning roadwork matters most."));
+        assert!(slide("27.0", "14.4", true).contains("from 27.0 to 14.4"));
+        assert!(odds_down("55% lower odds").contains("gives Rocky 55% lower odds of going"));
+        assert!(separation(true).ends_with("there's no loss to compare with."));
+        assert!(charge("82%").contains("still accounts for 82% of Rocky's improvement"));
+        assert!(cloud(2).contains("2 sessions land far"));
+        assert!(!cloud(0).contains("far from the rest"));
+    }
+
+    #[test]
     fn luck_reads_as_one_time_in_n() {
         assert_eq!(one_in(0.0409), "about 1 time in 24");
         assert_eq!(one_in(0.000001), "less than 1 time in 100,000");
-        assert!(luck(0.0409).ends_with("would land about 1 time in 24."));
+        assert_eq!(
+            luck(0.0409),
+            "If Rocky's training made no difference at all, a run of results like his would still come along about 1 time in 24."
+        );
     }
 
     #[test]
