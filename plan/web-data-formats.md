@@ -181,10 +181,9 @@ rest of Phase 3) and add about **3 to 4 sessions** for formats.
    holds the bytes in the page, in webR's file system and in R's own copy, so up to three
    copies; a warning above a measured size points to the desktop app. Add one row per format to
    `docs/web-parity.md` (same, limited with its equivalent, or desktop only with why).
-   **On hold here (found 2026-12-12, `plan/status.d/P8.5.3e.md`):** taking in a very big table
-   freezes the page while RCraft decodes it (8.3 million rows by 4 columns: about 7 to 12
-   seconds, almost all of it the two text columns). Decode it in pieces across frames, with a
-   progress note, so the page keeps moving.
+   **Built 2026-12-12 (`plan/status.d/P8.5.3f.md`):** a very big table is decoded in pieces
+   across frames, with a progress note, so the page keeps moving (it froze for 7 to 12 seconds
+   at 8.3 million rows before, `plan/status.d/P8.5.3e.md`).
 
 ## 8. Decisions for the owner
 
