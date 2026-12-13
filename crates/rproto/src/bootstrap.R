@@ -513,7 +513,7 @@ local({
     # lm_facts() sends it: the coefficients' covariance and each numeric
     # predictor's range in the data frame; a Poisson model's shelf also
     # takes the counts' groups and points (P8.7o Poisson step 3)
-    if (poisson && !negbin && !is.null(m)) {
+    if (poisson && !is.null(m)) {
       out <- c(out, tryCatch(glm_poisson_shelf(m, mm, xnames, num, word, line),
                              error = function(e) character()))
     }

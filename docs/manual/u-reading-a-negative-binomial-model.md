@@ -32,6 +32,18 @@ A chip that is worth a look offers **You could** steps, each run as a command wi
 
 Sources: Hilbe (2011, 2014), Venables and Ripley (2002), Cameron and Trivedi (2013), Agresti (2013), Cook (1977), Pregibon (1981), and the ASA statement on p-values (Wasserstein and Lazar, 2016).
 
+## Visualizations
+
+Under the model checks a **Visualizations** shelf shows the same five tiles as for a Poisson model, drawn from the negative binomial model you fitted: **Rate ratios**, **Expected count** along a predictor, **Count at chosen levels**, the **Table for a paper** and **What would it predict?**. It needs what Model checks needs (a negative binomial model RCraft can see, fitted without weights), and the tiles of expected counts also need every predictor to be a plain number; a tile that cannot be drawn says why under the shelf. Click a tile to open its card: the figure, what it shows for your model, then **How to read it**, the R it adds to your Script, and **Add to Results**, **Save as PNG**, **Save as PDF** and **Copy R code**. The R is base R, so it runs in plain R as it stands (the model's own `coef()` and `vcov()`, with theta held at its estimate). Intervals are 95% Wald intervals worked on the log scale and exponentiated, the same as for a Poisson model.
+
+What differs from a Poisson model:
+
+- **What would it predict?** The range 95% of single cases would fall in comes from a negative binomial distribution with the model's theta (`qnbinom()` at 0.025 and 0.975, with `size = theta` and `mu` the expected count). It is wider than a Poisson range at the same mean, because the counts spread more: the variance is the mean plus the mean squared over theta.
+- **Table for a paper:** the note also gives theta and its standard error, as `summary()` prints them.
+- The rest (rate ratios, the expected count and its band, the lines at chosen levels) are as for a Poisson model, and so is the rule for an offset: with an offset or an exposure every card and picture speaks of an **expected rate per unit of exposure**, the dots are each row's count divided by its own exposure, and the table's note says the rate ratios compare rates.
+
+Sources: Hilbe (2011, 2014), Cameron and Trivedi (2013), Gelman and Hill (2007), Gelman, Pasarica and Dodhia (2002), Kastellec and Leoni (2007), APA (2020).
+
 ## On hold
 
-The Visualizations shelf for a negative binomial model, and Compare models, are on hold.
+Compare models for a negative binomial model is on hold, as are a hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.
