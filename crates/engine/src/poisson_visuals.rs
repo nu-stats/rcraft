@@ -29,7 +29,7 @@ use crate::logit_visuals::{self as lv, ChanceLine, Choices, Levels, LevelsTable,
 const MAX_SAID: usize = 3;
 /// Where a reading's "How to read it" part starts.
 pub const HOW: &str = "\n\nHow to read it: ";
-use crate::poisson::{self, count_quantity, CAMERON, HILBE, MANUAL_PAGE};
+use crate::poisson::{self, count_or_rate, count_quantity, CAMERON, HILBE, MANUAL_PAGE};
 use crate::visuals::{
     and_list, fit_of, label_of, Apa, Code, Setting, Viz, APA_MANUAL, GELMAN_HILL, GELMAN_PASARICA,
     KASTELLEC,
@@ -198,7 +198,7 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> String {
         let target = if i == 0 {
             format!("the {}", what(f))
         } else {
-            "the expected count".to_string()
+            format!("the expected {}", count_or_rate(f))
         };
         let interval = format!(
             "95% interval {} to {}",
@@ -237,7 +237,8 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> String {
     }
     text.push_str(&rate_words(f));
     text.push_str(HOW);
-    text.push_str("each dot is a rate ratio and its line the 95% interval. 1 means no change: right of 1 the expected count goes up, left of 1 it goes down. A faded dot's line crosses 1, so the data cannot tell up from down. The scale is stretched so that ×2 and ÷2 sit the same distance from 1. A ratio multiplies the count, so the same ratio is a bigger change in a bigger count.");
+    let noun = count_or_rate(f);
+    text.push_str(&format!("each dot is a rate ratio and its line the 95% interval. 1 means no change: right of 1 the expected {noun} goes up, left of 1 it goes down. A faded dot's line crosses 1, so the data cannot tell up from down. The scale is stretched so that ×2 and ÷2 sit the same distance from 1. A ratio multiplies the {noun}, so the same ratio is a bigger change in a bigger {noun}."));
     if c.per != Per::Sd && rows.len() > 1 {
         text.push_str(" Here the steps differ in size from one predictor to the next, so the dots cannot be compared with each other; per standard deviation they can.");
     }
@@ -846,7 +847,7 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 Per::Unit => Scale::Unit,
                 Per::Round | Per::Step => Scale::Each(&each),
             };
-            poisson_shelf::rate_plot(fit, scale, &labels)?
+            poisson_shelf::rate_plot(fit, scale, &labels, !f.offset.is_empty())?
         }
         Viz::Count => {
             let at = lv::setting(&set, &c.along)?;
@@ -1108,6 +1109,15 @@ mod tests {
         assert!(count_chart(&off, "hp").is_some_and(|c| c.y_label
             == "Expected rate of carburetors per unit of days"
             && c.dots.len() == 5));
+        let rr = rate_reading(&off, &choices(&off), 2);
+        assert!(
+            rr.contains("raises the expected rate")
+                || rr.contains("lowers the expected rate")
+                || rr.contains("expected rate"),
+            "{rr}"
+        );
+        assert!(!rr.contains("expected count goes"), "{rr}");
+        assert!(rate_reading(&f, &choices(&f), 2).contains("the expected count goes up"));
         let chart = count_chart(&f, "hp").unwrap_or_default();
         assert_eq!(chart.dots.len(), 5);
         assert!(chart.y_top() >= 4.0);

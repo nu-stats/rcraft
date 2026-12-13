@@ -223,11 +223,20 @@ pub(crate) fn body(
                 ui,
                 pal,
                 &lv::odds_rows(facts, c, places),
-                Words {
-                    lower: "lower count",
-                    higher: "higher count",
-                    axis: "Multiplies the expected count by",
-                    noun: "count",
+                if facts.offset.is_empty() {
+                    Words {
+                        lower: "lower count",
+                        higher: "higher count",
+                        axis: "Multiplies the expected count by",
+                        noun: "count",
+                    }
+                } else {
+                    Words {
+                        lower: "lower rate",
+                        higher: "higher rate",
+                        axis: "Multiplies the expected rate by",
+                        noun: "rate",
+                    }
                 },
             );
             reading(ui, pv::rate_reading(facts, c, places), None);

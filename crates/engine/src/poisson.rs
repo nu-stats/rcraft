@@ -126,7 +126,7 @@ fn what(f: &LmFacts) -> String {
 }
 
 /// "count" or "rate", by whether the model has an offset.
-fn count_or_rate(f: &LmFacts) -> &'static str {
+pub(crate) fn count_or_rate(f: &LmFacts) -> &'static str {
     if f.offset.is_empty() {
         "count"
     } else {
