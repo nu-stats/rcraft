@@ -3284,8 +3284,9 @@ Click to choose another folder"
                     .and_then(|name| self.engine().and_then(|e| e.table_error(name)))
                 {
                     ui.label(RichText::new(why).color(pal.error));
-                } else if self.dataset.is_some() {
-                    ui.label(RichText::new("Bringing the table over…").color(pal.dim));
+                } else if let Some(name) = self.dataset.as_deref() {
+                    let progress = self.engine().and_then(|e| e.table_progress(name));
+                    ui.label(RichText::new(bringing_over(progress)).color(pal.dim));
                 } else {
                     ui.label(
                         RichText::new("Create or open a data frame to see its variables.")
@@ -3718,7 +3719,8 @@ Click to choose another folder"
                 ui.label(RichText::new(why).color(pal.error));
             }
             (None, None) => {
-                ui.label(RichText::new("Bringing the table over…").color(pal.dim));
+                let progress = self.engine().and_then(|e| e.table_progress(&name));
+                ui.label(RichText::new(bringing_over(progress)).color(pal.dim));
             }
         }
     }
@@ -4873,6 +4875,15 @@ impl App {
                 }
             },
         }
+    }
+}
+
+/// What shows while a table comes over from R: how far along, once its file
+/// has come and is being taken in.
+fn bringing_over(progress: Option<f32>) -> String {
+    match progress {
+        Some(p) => format!("Bringing the table over… {:.0}%", p * 100.0),
+        None => "Bringing the table over…".to_string(),
     }
 }
 

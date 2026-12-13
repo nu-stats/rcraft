@@ -282,8 +282,27 @@ pub fn read_file(path: &Path) -> Result<Table, BridgeError> {
     decode(&bytes)
 }
 
-/// Decodes a table from its bytes.
+/// Decodes a table from its bytes, all at once (see [`Decoder`] for a big
+/// one while a window draws).
 pub fn decode(bytes: &[u8]) -> Result<Table, BridgeError> {
+    let body_len = body_end(bytes)?;
+    let mut r = Cursor::new(bytes.get(4..body_len).ok_or(BridgeError::Truncated)?);
+    let (ncol, nrow) = read_size(&mut r)?;
+    let mut columns = Vec::new();
+    for _ in 0..ncol {
+        columns.push(read_column(&mut r, nrow)?);
+    }
+    if r.remaining() != 0 {
+        return Err(BridgeError::Invalid(
+            "bytes left over after the last column",
+        ));
+    }
+    Ok(Table { nrow, columns })
+}
+
+/// Where the columns end: the start of the 12-byte trailer, once the start
+/// and end markers have been checked.
+fn body_end(bytes: &[u8]) -> Result<usize, BridgeError> {
     const TRAILER: usize = 12;
     if bytes.get(..4) != Some(b"RCB1") {
         return Err(BridgeError::NotATable("wrong start"));
@@ -299,31 +318,206 @@ pub fn decode(bytes: &[u8]) -> Result<Table, BridgeError> {
     if tail.f64()? != body_len as f64 {
         return Err(BridgeError::NotATable("the length does not match"));
     }
+    Ok(body_len)
+}
 
-    let mut r = Cursor::new(bytes.get(4..body_len).ok_or(BridgeError::Truncated)?);
+/// The column and row counts that follow the start marker.
+fn read_size(r: &mut Cursor<'_>) -> Result<(usize, usize), BridgeError> {
     let ncol = r.count()?;
     let nrow = r.count()?;
     if ncol > MAX_COLUMNS {
         return Err(BridgeError::TooLarge("too many columns"));
     }
-    let mut columns = Vec::new();
-    for _ in 0..ncol {
-        columns.push(read_column(&mut r, nrow)?);
-    }
-    if r.remaining() != 0 {
-        return Err(BridgeError::Invalid(
-            "bytes left over after the last column",
-        ));
-    }
-    Ok(Table { nrow, columns })
+    Ok((ncol, nrow))
 }
 
-fn read_column(r: &mut Cursor<'_>, nrow: usize) -> Result<Column, BridgeError> {
+/// Decodes a table a piece at a time, so a window keeps drawing while a big
+/// one comes in. Text takes the time (one string per value), so a text
+/// column is decoded in parts; any other column at once.
+pub struct Decoder {
+    bytes: Vec<u8>,
+    /// Where the columns end (the trailer starts).
+    end: usize,
+    /// Where the next column starts.
+    at: usize,
+    ncol: usize,
+    nrow: usize,
+    columns: Vec<Column>,
+    text: Option<TextInParts>,
+}
+
+/// A text column part-way through.
+struct TextInParts {
+    head: Head,
+    lens: Vec<i32>,
+    /// The text's bytes, as positions in the decoder's bytes.
+    blob: std::ops::Range<usize>,
+    /// How far into the text the values done so far reach.
+    next: usize,
+    values: Vec<Option<String>>,
+}
+
+impl Decoder {
+    /// Checks the markers and reads the size; nothing else yet.
+    pub fn new(bytes: Vec<u8>) -> Result<Decoder, BridgeError> {
+        let end = body_end(&bytes)?;
+        let mut r = Cursor::new(bytes.get(4..end).ok_or(BridgeError::Truncated)?);
+        let (ncol, nrow) = read_size(&mut r)?;
+        let at = 4 + r.at;
+        Ok(Decoder {
+            bytes,
+            end,
+            at,
+            ncol,
+            nrow,
+            columns: Vec::new(),
+            text: None,
+        })
+    }
+
+    /// How far along, from 0 to 1.
+    pub fn progress(&self) -> f32 {
+        let done = match &self.text {
+            Some(t) => t.blob.start + t.next,
+            None => self.at,
+        };
+        if self.end == 0 {
+            return 1.0;
+        }
+        (done as f64 / self.end as f64).clamp(0.0, 1.0) as f32
+    }
+
+    /// Decodes about `budget` more values (a text value counts one, a value
+    /// of any other column an eighth); the table once the last one is done.
+    pub fn step(&mut self, budget: usize) -> Result<Option<Table>, BridgeError> {
+        let mut left = budget.max(1);
+        loop {
+            if let Some(text) = &mut self.text {
+                let blob = self
+                    .bytes
+                    .get(text.blob.clone())
+                    .ok_or(BridgeError::Truncated)?;
+                let from = text.values.len();
+                let to = from.saturating_add(left).min(text.lens.len());
+                for &len in text.lens.get(from..to).unwrap_or(&[]) {
+                    if len < 0 {
+                        text.values.push(None);
+                        continue;
+                    }
+                    let end = text
+                        .next
+                        .checked_add(len as usize)
+                        .ok_or(BridgeError::Invalid("a text length"))?;
+                    let piece = blob
+                        .get(text.next..end)
+                        .ok_or(BridgeError::Invalid("text lengths exceed the text"))?;
+                    text.values
+                        .push(Some(String::from_utf8_lossy(piece).into_owned()));
+                    text.next = end;
+                }
+                left = left.saturating_sub(to - from);
+                if text.values.len() == text.lens.len() {
+                    if let Some(done) = self.text.take() {
+                        let data = if done.head.kind == 9 {
+                            Data::Other(done.values)
+                        } else {
+                            Data::Text(done.values)
+                        };
+                        self.columns.push(done.head.into_column(data));
+                    }
+                }
+                if left == 0 {
+                    return Ok(None);
+                }
+                continue;
+            }
+            if self.columns.len() >= self.ncol {
+                if self.at != self.end {
+                    return Err(BridgeError::Invalid(
+                        "bytes left over after the last column",
+                    ));
+                }
+                return Ok(Some(Table {
+                    nrow: self.nrow,
+                    columns: std::mem::take(&mut self.columns),
+                }));
+            }
+            if left == 0 {
+                return Ok(None);
+            }
+            let mut r = Cursor::new(
+                self.bytes
+                    .get(self.at..self.end)
+                    .ok_or(BridgeError::Truncated)?,
+            );
+            let head = read_head(&mut r)?;
+            if head.kind == 6 || head.kind == 9 {
+                let lens = r.i32s(self.nrow)?;
+                let total = r.count()?;
+                let start = self.at + r.at;
+                r.take(total)?;
+                self.at += r.at;
+                self.text = Some(TextInParts {
+                    head,
+                    values: Vec::with_capacity(lens.len()),
+                    lens,
+                    blob: start..start + total,
+                    next: 0,
+                });
+                left -= 1;
+            } else {
+                let data = read_data(&mut r, head.kind, self.nrow)?;
+                self.at += r.at;
+                self.columns.push(head.into_column(data));
+                left = left.saturating_sub((self.nrow / 8).max(1));
+            }
+        }
+    }
+}
+
+/// What comes before a column's values.
+struct Head {
+    name: String,
+    class: String,
+    kind: i32,
+    attrs: Vec<Attr>,
+    dropped_attrs: u32,
+}
+
+impl Head {
+    fn into_column(self, data: Data) -> Column {
+        Column {
+            name: self.name,
+            class: self.class,
+            attrs: self.attrs,
+            dropped_attrs: self.dropped_attrs,
+            data,
+        }
+    }
+}
+
+fn read_head(r: &mut Cursor<'_>) -> Result<Head, BridgeError> {
     let name = r.string()?;
     let class = r.string()?;
     let kind = r.i32()?;
     let (attrs, dropped_attrs) = read_attrs(r)?;
-    let data = match kind {
+    Ok(Head {
+        name,
+        class,
+        kind,
+        attrs,
+        dropped_attrs,
+    })
+}
+
+fn read_column(r: &mut Cursor<'_>, nrow: usize) -> Result<Column, BridgeError> {
+    let head = read_head(r)?;
+    let data = read_data(r, head.kind, nrow)?;
+    Ok(head.into_column(data))
+}
+
+fn read_data(r: &mut Cursor<'_>, kind: i32, nrow: usize) -> Result<Data, BridgeError> {
+    Ok(match kind {
         1 => Data::Int(r.i32s(nrow)?),
         2 => Data::Double(r.f64s(nrow)?),
         3 => Data::Logical(
@@ -364,13 +558,6 @@ fn read_column(r: &mut Cursor<'_>, nrow: usize) -> Result<Column, BridgeError> {
         }
         9 => Data::Other(r.text(nrow)?),
         _ => return Err(BridgeError::Invalid("an unknown column kind")),
-    };
-    Ok(Column {
-        name,
-        class,
-        attrs,
-        dropped_attrs,
-        data,
     })
 }
 
@@ -567,6 +754,82 @@ mod tests {
         for cut in 0..full.len() {
             assert!(decode(&full[..cut]).is_err(), "prefix of {cut} bytes");
         }
+    }
+
+    /// Five rows: text, a number, and a list column sent as text.
+    fn wider() -> Vec<u8> {
+        let mut b = b"RCB1".to_vec();
+        i4(&mut b, 3);
+        i4(&mut b, 5);
+        for (name, class, kind) in [
+            ("name", "character", 6),
+            ("x", "numeric", 2),
+            ("l", "list", 9),
+        ] {
+            s(&mut b, name);
+            s(&mut b, class);
+            i4(&mut b, kind);
+            i4(&mut b, 0);
+            i4(&mut b, 0);
+            match kind {
+                6 => text(
+                    &mut b,
+                    &[Some("a"), None, Some("ccc"), Some(""), Some("ée")],
+                ),
+                2 => {
+                    for v in [1.5f64, 2.0, -3.0, 0.0, 9.25] {
+                        b.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+                _ => text(
+                    &mut b,
+                    &[Some("1, 2"), Some("3"), None, Some("x"), Some("y")],
+                ),
+            }
+        }
+        finish(b)
+    }
+
+    #[test]
+    fn a_table_decoded_in_pieces_matches_one_decoded_at_once() {
+        for bytes in [sample(), wider()] {
+            let whole = decode(&bytes).unwrap_or_else(|e| panic!("{e}"));
+            for budget in [1, 2, 3, 1000] {
+                let mut d = Decoder::new(bytes.clone()).unwrap_or_else(|e| panic!("{e}"));
+                let mut last = 0.0;
+                let mut steps = 0;
+                let table = loop {
+                    steps += 1;
+                    assert!(steps < 100, "never finished");
+                    match d.step(budget) {
+                        Ok(Some(t)) => break t,
+                        Ok(None) => {}
+                        Err(e) => panic!("{e}"),
+                    }
+                    let p = d.progress();
+                    assert!(p >= last && p <= 1.0, "progress {last} then {p}");
+                    last = p;
+                };
+                assert_eq!(table, whole, "budget {budget}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_text_column_is_an_error_in_pieces_too() {
+        let mut bytes = wider();
+        // the first text length (after the header, two names and the counts)
+        let at = 4 + 8 + (4 + 4) + (4 + 9) + 4 + 4 + 4;
+        bytes[at..at + 4].copy_from_slice(&1000i32.to_le_bytes());
+        assert!(decode(&bytes).is_err());
+        let mut d = Decoder::new(bytes).unwrap_or_else(|e| panic!("{e}"));
+        let got = loop {
+            match d.step(1) {
+                Ok(None) => {}
+                other => break other,
+            }
+        };
+        assert!(got.is_err());
     }
 
     #[test]

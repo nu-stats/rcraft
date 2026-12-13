@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rcraft_core::platform::Instant;
 
-use rcraft_rdata::{BridgeError, Table};
+use rcraft_rdata::{BridgeError, Decoder, Table};
 use rcraft_rhost::{
     Event, FileTake, InterruptOutcome, Limit, RunStatus, Session, SessionConfig, SessionError,
     Stream,
@@ -39,6 +39,12 @@ const MAX_INTERNAL_BYTES: usize = 4 * 1024 * 1024;
 /// and watched tables brought over at most this often, not after each line:
 /// each listing is a trip to R, and a watched table a copy of it.
 const SCRIPT_REFRESH: Duration = Duration::from_millis(250);
+/// How long a poll spends decoding a table that has come in: the window
+/// draws between, so a big table does not freeze it.
+const DECODE_SLICE: Duration = Duration::from_millis(40);
+/// Values decoded between looks at the clock (text values; see
+/// [`Decoder::step`]).
+const DECODE_PIECE: usize = 20_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineError {
@@ -101,6 +107,8 @@ pub struct Engine {
     /// Tables R has written whose file is still being read (in a browser,
     /// R's files are reached only by asking): the name and the file.
     reading: Vec<(String, PathBuf)>,
+    /// Tables whose file has come and is being decoded, a piece each poll.
+    decoding: Vec<(String, Decoder)>,
     /// Questions the interface asked R, waiting their turn.
     query_queue: VecDeque<(QueryId, String)>,
     query_results: BTreeMap<QueryId, QueryResult>,
@@ -172,6 +180,7 @@ impl Engine {
             table_errors: BTreeMap::new(),
             fetch_queue: VecDeque::new(),
             reading: Vec::new(),
+            decoding: Vec::new(),
             query_queue: VecDeque::new(),
             query_results: BTreeMap::new(),
             next_query: 1,
@@ -312,6 +321,7 @@ impl Engine {
             self.table_errors.len(),
         );
         self.collect_reads();
+        self.decode_some();
         self.start_internal();
         if before
             != (
@@ -400,6 +410,7 @@ impl Engine {
         self.tables.remove(name);
         self.table_errors.remove(name);
         self.fetch_queue.retain(|n| n != name);
+        self.decoding.retain(|(n, _)| n != name);
     }
 
     /// Asks R to run `code` out of sight and keep what it prints. The answer
@@ -425,6 +436,15 @@ impl Engine {
         self.tables.get(name)
     }
 
+    /// How far a table that has come in is decoded, from 0 to 1; `None` when
+    /// none is being decoded.
+    pub fn table_progress(&self, name: &str) -> Option<f32> {
+        self.decoding
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, d)| d.progress())
+    }
+
     /// Why `name` could not be brought over, if it could not.
     pub fn table_error(&self, name: &str) -> Option<&str> {
         self.table_errors.get(name).map(String::as_str)
@@ -441,6 +461,7 @@ impl Engine {
             || !self.fetch_queue.is_empty()
             || !self.query_queue.is_empty()
             || !self.reading.is_empty()
+            || !self.decoding.is_empty()
     }
 
     /// A script's listing is waiting its turn (see [`Engine::is_working`],
@@ -602,6 +623,7 @@ impl Engine {
         }
         self.drop_internal();
         self.reading.clear();
+        self.decoding.clear();
         self.workspace.clear();
         self.tables.clear();
         self.table_errors.clear();
@@ -751,7 +773,16 @@ impl Engine {
                     left.push((name, path));
                     continue;
                 }
-                FileTake::Bytes(bytes) => rcraft_rdata::decode(&bytes),
+                FileTake::Bytes(bytes) => match Decoder::new(bytes) {
+                    Ok(decoder) => {
+                        if self.watched.contains(&name) {
+                            self.decoding.retain(|(n, _)| n != &name);
+                            self.decoding.push((name, decoder));
+                        }
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
                 FileTake::TooLarge => Err(BridgeError::TooLarge("the table file")),
                 FileTake::Failed(why) => Err(BridgeError::Io(why)),
             };
@@ -770,6 +801,39 @@ impl Engine {
             }
         }
         self.reading = left;
+    }
+
+    /// Decodes the tables that have come in, for about [`DECODE_SLICE`] a
+    /// poll, so the window keeps drawing while a big one is taken in.
+    fn decode_some(&mut self) {
+        if self.decoding.is_empty() {
+            return;
+        }
+        let until = Instant::now() + DECODE_SLICE;
+        let mut left = Vec::new();
+        for (name, mut decoder) in std::mem::take(&mut self.decoding) {
+            // each table gets at least one piece, so all of them move on
+            let done = loop {
+                match decoder.step(DECODE_PIECE) {
+                    Ok(None) if Instant::now() < until => {}
+                    Ok(None) => break None,
+                    Ok(Some(table)) => break Some(Ok(table)),
+                    Err(e) => break Some(Err(e)),
+                }
+            };
+            match done {
+                None => left.push((name, decoder)),
+                Some(Ok(table)) => {
+                    self.table_errors.remove(&name);
+                    self.tables.insert(name, table);
+                }
+                Some(Err(e)) => {
+                    self.tables.remove(&name);
+                    self.table_errors.insert(name, e.to_string());
+                }
+            }
+        }
+        self.decoding = left;
     }
 
     /// Forgets a hidden query that can no longer finish (R was stopped).
