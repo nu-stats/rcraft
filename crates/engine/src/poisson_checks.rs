@@ -15,8 +15,8 @@ use rcraft_catalog::poisson_checks as steps;
 use rcraft_rproto::model::{Check, CheckStatus};
 
 use crate::checks::{
-    and_list, bend, cases_count, clustered, fit, name, pulling_rows, run, show_in_data,
-    status_words, test, verdict, words, Assumption, BEND,
+    and_list, bend, cases_count, fit, name, pulling_rows, run, show_in_data, status_words, test,
+    verdict, words, Assumption, BEND,
 };
 use crate::explain::{
     capital, in_model, num, p_label, whole, Card, CheckKind, Elsewhere, LmFacts, ManualLink, Note,
@@ -563,6 +563,22 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         _ => return None,
     };
     notes.push(yours());
+    let rocky = match kind {
+        CheckKind::Dispersion => crate::rocky::count_spread(
+            look || c.number > c.cut.unwrap_or(DISPERSION_CUT),
+            !look && c.number < UNDER,
+        ),
+        CheckKind::Counts => crate::rocky::count_fit(look),
+        CheckKind::Zeros => {
+            let how = zeros_of(c).map(|z| z.3);
+            crate::rocky::count_zeros(how == Some(Zeros::More), how == Some(Zeros::Fewer))
+        }
+        CheckKind::Influence => crate::rocky::pull(c.df1.is_some_and(|k| k >= 1.0)),
+        CheckKind::Offset => crate::rocky::exposure(
+            &crate::poisson::exposure(f).unwrap_or_else(|| "unit of exposure".into()),
+        ),
+        _ => String::new(),
+    };
     Some(Card {
         title: name(kind).into(),
         context: format!("{} · {}", test(kind), in_model(f)),
@@ -581,7 +597,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         } else {
             format!("{raw}: the raw numbers behind it.")
         },
-        rocky: String::new(),
+        rocky,
     })
 }
 
@@ -707,7 +723,11 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             why: why(f, kind),
             estimates: w.estimates,
             p_values: w.p_values,
-            try_it: try_it(f, kind),
+            try_it: if c.status == CheckStatus::Look {
+                try_it(f, kind)
+            } else {
+                None
+            },
         });
     }
     if !rows.is_empty() {
@@ -719,7 +739,7 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             why: "Not tested: rows from the same person, place or time".into(),
             estimates: "Usually unbiased",
             p_values: "Too small when counts are related",
-            try_it: clustered(f),
+            try_it: None,
         });
     }
     rows
@@ -855,7 +875,7 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("Yours to judge:"), "{t}");
-        assert!(c.rocky.is_empty());
+        assert!(c.rocky.contains("flurry"), "{}", c.rocky);
         assert_eq!(
             c.actions
                 .iter()

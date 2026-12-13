@@ -176,6 +176,59 @@ pub fn pull(some: bool) -> String {
     }
 }
 
+/// A predictor in a Poisson model: `times` is the rate ratio, "1.5" or
+/// "0.5".
+pub fn count_slope(times: &str, down: bool) -> String {
+    if down {
+        format!("Each extra night out with Paulie means {times} times the punches Rocky lands in a round.")
+    } else {
+        format!("Each extra morning run up the art museum steps means {times} times the punches Rocky lands in a round.")
+    }
+}
+
+/// The intercept of a Poisson model.
+pub fn count_start() -> String {
+    "Rocky with no training at all is the starting point: a club fighter who lands only a handful of punches a round. Nobody bets on that Rocky. It only sets where the count begins.".into()
+}
+
+/// The spread of the counts: `more` when they vary more than a Poisson
+/// model expects, `less` when they vary less.
+pub fn count_spread(more: bool, less: bool) -> String {
+    if more {
+        "In some rounds Rocky lands a flurry and in others barely a punch: more up and down than a steady count would give.".into()
+    } else if less {
+        "Rocky lands nearly the same number of punches every round, steadier than luck alone would give.".into()
+    } else {
+        "Rocky's punches per round go up and down about as much as a steady fighter's would: no more, no less.".into()
+    }
+}
+
+/// The fit of the counts: `look` when the model misses them.
+pub fn count_fit(look: bool) -> String {
+    if look {
+        "Mickey's call of how many punches Rocky lands each round misses the real fights by more than luck explains: something about how Rocky trains isn't in the plan.".into()
+    } else {
+        "Mickey's call of how many punches Rocky lands each round comes out about where the real fights do.".into()
+    }
+}
+
+/// Zeros: `more`, `fewer` or neither than the model expects.
+pub fn count_zeros(more: bool, fewer: bool) -> String {
+    if more {
+        "Far more rounds end with Rocky landing nothing at all than a steady count would give: some rounds he never gets going.".into()
+    } else if fewer {
+        "Rocky lands at least one punch in every round, though a steady count would give a few blank ones.".into()
+    } else {
+        "The rounds where Rocky lands nothing are about as many as a steady count would give."
+            .into()
+    }
+}
+
+/// The offset: counts per unit of exposure.
+pub fn exposure(unit: &str) -> String {
+    format!("Mickey counts Rocky's punches per {unit}, not per fight, so a 15-round fight and a 4-round bout compare fairly. That is the offset.")
+}
+
 /// The separation check: `look` when rows are predicted perfectly.
 pub fn separation(look: bool) -> String {
     if look {

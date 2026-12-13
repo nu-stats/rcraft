@@ -245,14 +245,6 @@ pub(crate) fn show_in_data(f: &LmFacts) -> Option<Remedy> {
     })
 }
 
-pub(crate) fn clustered(f: &LmFacts) -> Option<Remedy> {
-    (!f.object.is_empty()).then(|| Remedy {
-        label: "Clustered errors".into(),
-        hover: "Open Robust standard errors, where you name the variable whose groups hold related rows. A mixed model is the other usual answer.".into(),
-        step: Step::RobustDialog(f.object.clone()),
-    })
-}
-
 /// The "you could" steps of a check that is worth a look.
 pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
     if f.is_poisson() {
@@ -990,6 +982,12 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             | CheckKind::Zeros
             | CheckKind::Offset => None,
         };
+        // a Try link only for a check that is worth a look
+        let try_it = if c.status == CheckStatus::Look {
+            try_it
+        } else {
+            None
+        };
         rows.push(Assumption {
             name: w.assumption,
             kind: Some(kind),
@@ -1010,7 +1008,7 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             why: "Not tested: rows from the same person, place or time".into(),
             estimates: "Usually unbiased",
             p_values: "Too small when rows are related",
-            try_it: clustered(f),
+            try_it: None,
         });
     }
     rows
@@ -1190,13 +1188,14 @@ mod tests {
             rows.get(4).map(|r| r.result.as_str()),
             Some("Cook's D · worth a look (4 cases)")
         );
-        assert!(rows.iter().take(5).all(|r| r.try_it.is_some()));
+        // a Try link only where the check is worth a look
+        assert!(rows
+            .iter()
+            .take(5)
+            .all(|r| r.try_it.is_some() == (r.status == CheckStatus::Look)));
         let last = rows.last().cloned().unwrap_or_else(|| panic!());
         assert_eq!(last.status, CheckStatus::Design);
-        assert_eq!(
-            last.try_it.map(|t| t.step),
-            Some(Step::RobustDialog("fit".into()))
-        );
+        assert_eq!(last.try_it, None);
         assert!(assumptions(&LmFacts::default()).is_empty());
     }
 

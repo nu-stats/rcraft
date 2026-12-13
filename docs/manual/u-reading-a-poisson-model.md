@@ -21,7 +21,7 @@ A term whose interval includes 1 (no change in the expected count) is drawn fade
 
 ![The card for a term: its rate ratio, with this model's numbers filled in](images/poisson-card.png)
 
-A card has the same parts as a logistic model's: the answer in one bold line ("More horsepower, a higher expected count of carburetors."), a few numbers with one plain sentence each, the raw numbers (log rate, SE, z) in one gray line, notes after a dot, **Read more** (this page), **Elsewhere** (a page of UCLA's statistics consulting site, opened in your browser only when you click it; see [What RCraft sends](u-privacy)), and **Sources** with **Copy citations**. An exact p is a plain decimal, "p-value: 0.00085", or "p-value: < .00001" below that.
+A card has the same parts as a logistic model's: the answer in one bold line ("More horsepower, a higher expected count of carburetors."), a few numbers with one plain sentence each, the raw numbers (log rate, SE, z) in one gray line, notes after a dot, a **Let's ask Rocky** box (the card's numbers in a made-up scene from *Rocky* (1976)), **Read more** (this page), **Elsewhere** (a page of UCLA's statistics consulting site, opened in your browser only when you click it; see [What RCraft sends](u-privacy)), and **Sources** with **Copy citations**. An exact p is a plain decimal, "p-value: 0.00085", or "p-value: < .00001" below that.
 
 ## Coefficients and rate ratios
 
@@ -93,7 +93,7 @@ A check reads a number against a usual cut and says so. It is a tool for you to 
 - **Cases that pull the fit** (Cook's D). Worth a look for any case over 4 divided by the number of rows. The card names up to 20 cases, the largest first.
 - **Offset**, when the model has one. It is named and not judged: the card gives the offset, and the exposure it implies (its exponential: days, people, miles), from the smallest to the largest. No check can tell whether it is the right exposure.
 
-The **Assumptions** table gives, for each assumption, the check and its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and a **Try** link to the usual remedy. The assumptions are the mean equal to the variance, a log-linear form, no excess zeros, no case that pulls the fit, an exposure counted by the offset, and independent counts (which comes from the design: how the rows were collected, so it is never tested).
+The **Assumptions** table gives, for each assumption, the check and its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and, for a check that is worth a look, a **Try** link to the usual remedy. The assumptions are the mean equal to the variance, a log-linear form, no excess zeros, no case that pulls the fit, an exposure counted by the offset, and independent counts (which comes from the design: how the rows were collected, so it is never tested).
 
 A chip that is worth a look offers **You could** steps. Each runs as a command, with its R shown in Results, in base R:
 
