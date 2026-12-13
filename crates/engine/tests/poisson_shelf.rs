@@ -210,29 +210,6 @@ fn a_poisson_models_visualizations_are_rs_numbers_and_their_code_runs() {
         assert_eq!((ours.0 as f64, ours.1 as f64), (q[0], q[1]), "mu {mu}");
     }
 
-    // the groups of counts seen and expected, by the rule the shelf's R uses,
-    // each interval the exact one poisson.test() gives
-    let cal = numbers(
-        &mut e,
-        "local({ p <- fitted(fit); y <- fit$y; k <- max(2L, min(10L, length(p) %/% 5L)); \
-         br <- unique(quantile(p, seq(0, 1, length.out = k + 1L), names = FALSE)); \
-         g <- cut(p, br, include.lowest = TRUE); \
-         x <- tapply(y, g, sum); s <- tabulate(g, nbins = nlevels(g)); \
-         ci <- t(sapply(seq_along(s), function(i) poisson.test(x[[i]], s[[i]])$conf.int)); \
-         c(tapply(p, g, mean), tapply(y, g, mean), s, ci[, 1], ci[, 2]) })",
-    );
-    let k = f.groups.len();
-    assert!(k >= 2 && cal.len() == 5 * k, "{:?} {cal:?}", f.groups);
-    for (i, g) in f.groups.iter().enumerate() {
-        for j in 0..5 {
-            let want = cal.get(j * k + i).copied().unwrap_or(f64::NAN);
-            assert!(
-                (g[j] - want).abs() < 1e-9 * (1.0 + want.abs()),
-                "{g:?} {cal:?}"
-            );
-        }
-    }
-
     // every tile's code runs, its pictures are saved
     let dir = std::env::temp_dir().join(format!("rcraft-poisson-shelf-{}", std::process::id()));
     assert!(std::fs::create_dir_all(&dir).is_ok());

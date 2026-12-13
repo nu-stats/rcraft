@@ -11,7 +11,7 @@
 use eframe::egui::{self, RichText};
 use rcraft_engine::explain::{self, LmFacts};
 use rcraft_engine::logit_visuals::{self as lv, Choices};
-use rcraft_engine::poisson_visuals::{self as pv, CountChart, SeenChart};
+use rcraft_engine::poisson_visuals::{self as pv, CountChart};
 use rcraft_engine::visuals::Viz;
 
 use crate::logit_shelf::{
@@ -53,36 +53,6 @@ pub(crate) fn thumbnail(ui: &egui::Ui, pal: &Palette, facts: &LmFacts, viz: Viz,
             };
             if let Some(chart) = chart {
                 small_chart(&painter, pal, &chart, inner);
-            }
-        }
-        Viz::CountsSeen => {
-            if let Some(chart) = pv::seen_chart(facts) {
-                let top = nice_top(
-                    chart
-                        .groups
-                        .iter()
-                        .flat_map(|g| [g[0], g[4]])
-                        .fold(1.0_f64, f64::max),
-                );
-                let at = |x: f64, y: f64| {
-                    egui::pos2(
-                        inner.left() + (x / top) as f32 * inner.width(),
-                        inner.bottom() - (y / top).clamp(0.0, 1.0) as f32 * inner.height(),
-                    )
-                };
-                painter.extend(egui::Shape::dashed_line(
-                    &[at(0.0, 0.0), at(top, top)],
-                    egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.canvas, 60)),
-                    4.0,
-                    3.0,
-                ));
-                for g in &chart.groups {
-                    painter.line_segment(
-                        [at(g[0], g[3]), at(g[0], g[4])],
-                        egui::Stroke::new(1.0_f32, look::mix(pal.accent, pal.canvas, 50)),
-                    );
-                    painter.circle_filled(at(g[0], g[1]), 3.0, pal.accent);
-                }
             }
         }
         Viz::RateTable => {
@@ -280,13 +250,6 @@ pub(crate) fn body(
             reading(ui, pv::levels_reading(facts, c), pv::levels_table(facts, c));
             None
         }
-        Viz::CountsSeen => {
-            if let Some(chart) = pv::seen_chart(facts) {
-                draw_seen(ui, pal, &chart);
-            }
-            reading(ui, pv::seen_reading(facts), None);
-            None
-        }
         Viz::RateTable => {
             let t = pv::table(facts)?;
             apa_table(ui, pal, &t);
@@ -415,181 +378,6 @@ fn draw_count(ui: &mut egui::Ui, pal: &Palette, chart: &CountChart) {
                 pal.text,
             );
         }
-    }
-}
-
-/// The two pictures of "Counts seen and expected", one above the other: the
-/// groups of cases against the dashed line where seen and expected agree, and
-/// the rows with each count, seen beside expected.
-fn draw_seen(ui: &mut egui::Ui, pal: &Palette, chart: &SeenChart) {
-    let width = ui.available_width().min(620.0);
-    let small = egui::FontId::proportional(11.0);
-    let grid = egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.field, 25));
-    // the groups
-    let (outer, _) = ui.allocate_exact_size(egui::vec2(width, 300.0), egui::Sense::hover());
-    let painter = ui.painter_at(outer);
-    painter.rect_filled(outer, egui::Rounding::same(8.0), pal.field);
-    let plot = egui::Rect::from_min_max(
-        egui::pos2(outer.left() + 52.0, outer.top() + 30.0),
-        egui::pos2(outer.right() - 24.0, outer.bottom() - 40.0),
-    );
-    let top = nice_top(
-        chart
-            .groups
-            .iter()
-            .flat_map(|g| [g[0], g[4]])
-            .fold(1.0_f64, f64::max),
-    );
-    let at = |x: f64, y: f64| {
-        egui::pos2(
-            plot.left() + (x / top).clamp(0.0, 1.0) as f32 * plot.width(),
-            plot.bottom() - (y / top).clamp(0.0, 1.0) as f32 * plot.height(),
-        )
-    };
-    for i in 0..5 {
-        let v = top * f64::from(i) / 4.0;
-        painter.hline(plot.x_range(), at(0.0, v).y, grid);
-        painter.text(
-            egui::pos2(plot.left() - 6.0, at(0.0, v).y),
-            egui::Align2::RIGHT_CENTER,
-            pv::count_text(v),
-            small.clone(),
-            pal.dim,
-        );
-        painter.text(
-            egui::pos2(at(v, 0.0).x, plot.bottom() + 4.0),
-            egui::Align2::CENTER_TOP,
-            pv::count_text(v),
-            small.clone(),
-            pal.dim,
-        );
-    }
-    let what = "count";
-    painter.text(
-        egui::pos2(plot.center().x, outer.bottom() - 6.0),
-        egui::Align2::CENTER_BOTTOM,
-        format!("Expected {what}, the group's average"),
-        small.clone(),
-        pal.dim,
-    );
-    painter.text(
-        egui::pos2(outer.left() + 10.0, outer.top() + 8.0),
-        egui::Align2::LEFT_TOP,
-        format!("Groups of cases · {what} seen, the group's average, with its 95% interval"),
-        small.clone(),
-        pal.dim,
-    );
-    painter.extend(egui::Shape::dashed_line(
-        &[at(0.0, 0.0), at(top, top)],
-        egui::Stroke::new(1.0_f32, look::mix(pal.text, pal.field, 55)),
-        5.0,
-        4.0,
-    ));
-    let biggest = chart.groups.iter().map(|g| g[2]).fold(1.0_f64, f64::max);
-    for g in &chart.groups {
-        painter.line_segment(
-            [at(g[0], g[3]), at(g[0], g[4])],
-            egui::Stroke::new(1.5_f32, look::mix(pal.accent, pal.field, 55)),
-        );
-        painter.circle_filled(
-            at(g[0], g[1]),
-            3.5 + 4.0 * (g[2] / biggest).sqrt() as f32,
-            pal.accent,
-        );
-    }
-    // the rows with each count
-    if chart.bars.is_empty() {
-        return;
-    }
-    ui.add_space(8.0);
-    let (outer, _) = ui.allocate_exact_size(egui::vec2(width, 240.0), egui::Sense::hover());
-    let painter = ui.painter_at(outer);
-    painter.rect_filled(outer, egui::Rounding::same(8.0), pal.field);
-    let plot = egui::Rect::from_min_max(
-        egui::pos2(outer.left() + 52.0, outer.top() + 30.0),
-        egui::pos2(outer.right() - 24.0, outer.bottom() - 40.0),
-    );
-    let top = nice_top(
-        chart
-            .bars
-            .iter()
-            .flat_map(|b| [b[1], b[2]])
-            .fold(1.0_f64, f64::max),
-    );
-    let y = |v: f64| plot.bottom() - (v / top).clamp(0.0, 1.0) as f32 * plot.height();
-    for i in 0..5 {
-        let v = top * f64::from(i) / 4.0;
-        painter.hline(plot.x_range(), y(v), grid);
-        painter.text(
-            egui::pos2(plot.left() - 6.0, y(v)),
-            egui::Align2::RIGHT_CENTER,
-            pv::count_text(v),
-            small.clone(),
-            pal.dim,
-        );
-    }
-    let n = chart.bars.len().max(1) as f32;
-    let slot = plot.width() / n;
-    let seen_ink = pal.accent;
-    let expected_ink = look::mix(pal.dim, pal.field, 70);
-    for (i, b) in chart.bars.iter().enumerate() {
-        let left = plot.left() + slot * i as f32;
-        let w = slot * 0.36;
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(left + slot * 0.1, y(b[1])),
-                egui::pos2(left + slot * 0.1 + w, plot.bottom()),
-            ),
-            egui::Rounding::same(1.0),
-            seen_ink,
-        );
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(left + slot * 0.1 + w + 1.0, y(b[2])),
-                egui::pos2(left + slot * 0.1 + 2.0 * w + 1.0, plot.bottom()),
-            ),
-            egui::Rounding::same(1.0),
-            expected_ink,
-        );
-        painter.text(
-            egui::pos2(left + slot / 2.0, plot.bottom() + 4.0),
-            egui::Align2::CENTER_TOP,
-            pv::count_text(b[0]),
-            small.clone(),
-            pal.dim,
-        );
-    }
-    painter.text(
-        egui::pos2(plot.center().x, outer.bottom() - 6.0),
-        egui::Align2::CENTER_BOTTOM,
-        "Count",
-        small.clone(),
-        pal.dim,
-    );
-    painter.text(
-        egui::pos2(outer.left() + 10.0, outer.top() + 8.0),
-        egui::Align2::LEFT_TOP,
-        "Rows with each count",
-        small.clone(),
-        pal.dim,
-    );
-    for (i, (word, ink)) in [("seen", seen_ink), ("expected", expected_ink)]
-        .iter()
-        .enumerate()
-    {
-        let x = outer.right() - 150.0 + 70.0 * i as f32;
-        painter.rect_filled(
-            egui::Rect::from_min_size(egui::pos2(x, outer.top() + 9.0), egui::vec2(10.0, 10.0)),
-            egui::Rounding::same(1.0),
-            *ink,
-        );
-        painter.text(
-            egui::pos2(x + 14.0, outer.top() + 14.0),
-            egui::Align2::LEFT_CENTER,
-            *word,
-            small.clone(),
-            pal.text,
-        );
     }
 }
 

@@ -112,13 +112,12 @@ Under the model checks a **Visualizations** shelf shows the figures and the tabl
 - **Rate ratios**: a dot for each predictor with its 95% interval, on a scale marked "Multiplies the expected count by". The line at 1 is no change; dots to its left lower the count and dots to its right raise it. The scale is logarithmic, so 2 and 0.5 sit the same distance from 1. **Per** picks the step: 1 standard deviation (the default), 1 unit, or a step you type for each predictor.
 - **Expected count**: the count the model expects along one predictor, with its 95% band, the other predictors held at their means. With up to 200 rows the counts seen are drawn as dots.
 - **Count at chosen levels**: the same curve drawn once for each level of a second predictor (low, mean and high; the quartiles; or values you type), with a table and a worked example of one number: the log count as the sum of the coefficients times the values, then the count as e to that power.
-- **Counts seen and expected**: the rows put into up to 10 groups by their expected count; each dot is a group's average expected count against its average count seen, with the exact 95% interval of that average (Garwood, 1936, the interval `poisson.test()` gives), and bars for the rows seen and the rows expected with each count 0, 1, 2 and so on. It shows how the model's counts sit against the data and does not judge them. It needs 20 rows.
 - **Table for a paper**: rate ratios, z, p and, in the last column, their 95% intervals, with a note giving N and the likelihood-ratio test. It has **Save as Word** and **Save as CSV**.
 - **What would it predict?**: a slider for each predictor; the card shows the expected count, the 95% interval of the average count, and the range 95% of single cases would fall in (`qpois()` at 0.025 and 0.975). That range assumes the model's own spread (the variance equal to the mean); a model with extra spread has a wider one.
 
 **With an offset or an exposure** the model describes rates, not numbers of events. Every picture and card then speaks of an **expected rate per unit of exposure** (the offset set to 0, so one day, one person, one mile), the dots are each row's count divided by its own exposure, and the table's note says the rate ratios compare rates. A model with the exposure as an offset in the formula, `offset(log(days))`, or as an `offset =` argument, is drawn the same.
 
-Sources: Cameron and Trivedi (2013), Hilbe (2014), Gelman and Hill (2007), Gelman, Pasarica and Dodhia (2002), Kastellec and Leoni (2007), Garwood (1936), APA (2020).
+Sources: Cameron and Trivedi (2013), Hilbe (2014), Gelman and Hill (2007), Gelman, Pasarica and Dodhia (2002), Kastellec and Leoni (2007), APA (2020).
 
 ## On hold
 
