@@ -451,7 +451,7 @@ fn count_if(
     let mut copy = None;
     if let Some(p) = pv::predict(facts, &c.values) {
         let label = pv::count_label(facts);
-        let single = pv::single_case(p.mu);
+        let single = pv::single_case_of(facts, p.mu);
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(pv::count_text(p.mu))
@@ -538,8 +538,10 @@ fn count_if(
             pv::count_text(p.low),
             pv::count_text(p.high),
             single.map_or(String::new(), |r| format!(
-                "; a single case {} to {}, if the counts spread as a Poisson model says",
-                r.0, r.1
+                "; a single case {} to {}, if the counts spread {}",
+                r.0,
+                r.1,
+                pv::spread_words(facts)
             ))
         );
         copy = Some((text, "Copy prediction"));

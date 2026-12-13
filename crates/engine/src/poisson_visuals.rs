@@ -1,6 +1,10 @@
 //! P8.7o Poisson step 3: the Visualizations shelf of a Poisson model in
 //! Results, the counterpart of [`crate::logit_visuals`] for `glm(..., family =
-//! poisson)` with the log link. Five tiles, each drawn from the model's own
+//! poisson)` with the log link. A negative binomial model (`MASS::glm.nb`, log
+//! link; P8.7o negative binomial step 3) has the same five tiles: its
+//! expected counts and rate ratios are worked the same way, and only the
+//! range a single case may show (`qnbinom` with theta, not `qpois`), the
+//! table's note (theta) and the words differ. Five tiles, each drawn from the model's own
 //! numbers (R's, sent with the summary, see [`rcraft_rproto::model`]): the
 //! rate ratios per a step the reader picks, the expected count along one
 //! predictor (with the counts seen as dots when there are few rows), the
@@ -29,7 +33,7 @@ use crate::logit_visuals::{self as lv, ChanceLine, Choices, Levels, LevelsTable,
 const MAX_SAID: usize = 3;
 /// Where a reading's "How to read it" part starts.
 pub const HOW: &str = "\n\nHow to read it: ";
-use crate::poisson::{self, count_or_rate, count_quantity, CAMERON, HILBE, MANUAL_PAGE};
+use crate::poisson::{self, count_or_rate, count_quantity, CAMERON, HILBE};
 use crate::visuals::{
     and_list, fit_of, label_of, Apa, Code, Setting, Viz, APA_MANUAL, GELMAN_HILL, GELMAN_PASARICA,
     KASTELLEC,
@@ -345,6 +349,84 @@ pub fn qpois(p: f64, mu: f64) -> Option<u64> {
 /// percentile. It assumes the model's spread.
 pub fn single_case(mu: f64) -> Option<(u64, u64)> {
     Some((qpois(0.025, mu)?, qpois(0.975, mu)?))
+}
+
+/// The largest mean [`qnbinom`] works with.
+const QNBINOM_MAX: f64 = 1e7;
+/// The most steps [`qnbinom`] takes before it gives up.
+const QNBINOM_STEPS: u64 = 5_000_000;
+
+/// `ln(Gamma(x))` for `x > 0`: the argument is shifted up to 20, then
+/// Stirling's series.
+fn ln_gamma(x: f64) -> f64 {
+    let mut x = x;
+    let mut shift = 0.0;
+    while x < 20.0 {
+        shift += x.ln();
+        x += 1.0;
+    }
+    (x - 0.5) * x.ln() - x + 0.5 * (2.0 * std::f64::consts::PI).ln() + 1.0 / (12.0 * x)
+        - 1.0 / (360.0 * x * x * x)
+        + 1.0 / (1260.0 * x.powi(5))
+        - shift
+}
+
+/// R's `qnbinom(p, size = theta, mu = mu)`: the smallest count whose chance
+/// of being that or fewer reaches `p`, for a negative binomial distribution
+/// with mean `mu` and shape `theta`. `None` for a `p` outside 0 to 1, a `mu`
+/// or `theta` that is not positive and finite, a `mu` over ten million, or a
+/// distribution so wide that it would take millions of steps.
+pub fn qnbinom(p: f64, mu: f64, theta: f64) -> Option<u64> {
+    if !(p > 0.0
+        && p < 1.0
+        && mu.is_finite()
+        && mu > 0.0
+        && mu <= QNBINOM_MAX
+        && theta.is_finite()
+        && theta > 0.0)
+    {
+        return None;
+    }
+    // the chance of a count k: Gamma(k + theta) / (Gamma(theta) k!) q^theta
+    // (1 - q)^k with q = theta / (theta + mu); from 700 the start is 14
+    // spreads below the mean, where what is left out is far under 1e-40
+    let q = theta / (theta + mu);
+    let (ln_q, ln_1q) = (q.ln(), (mu / (theta + mu)).ln());
+    let spread = (mu + mu * mu / theta).sqrt();
+    let mut k: u64 = if mu > 700.0 {
+        (mu - 14.0 * spread).floor().max(0.0) as u64
+    } else {
+        0
+    };
+    let start = k;
+    let mut log_pmf = ln_gamma(k as f64 + theta) - ln_gamma(theta) - ln_factorial(k)
+        + theta * ln_q
+        + k as f64 * ln_1q;
+    let target = p * (1.0 - 64.0 * f64::EPSILON);
+    let mut total = 0.0;
+    loop {
+        total += log_pmf.exp();
+        if total >= target {
+            return Some(k);
+        }
+        log_pmf += ((k as f64 + theta) / (k as f64 + 1.0)).ln() + ln_1q;
+        k += 1;
+        if k - start > QNBINOM_STEPS {
+            return None;
+        }
+    }
+}
+
+/// The range of counts 95% of single cases fall in for this model: from a
+/// Poisson distribution, or, for a negative binomial model, from one with
+/// its theta, whose mean is the expected count. It assumes the model's
+/// spread.
+pub fn single_case_of(f: &LmFacts, mu: f64) -> Option<(u64, u64)> {
+    match (f.is_negbin(), f.theta.as_ref()) {
+        (true, Some(t)) => Some((qnbinom(0.025, mu, t.value)?, qnbinom(0.975, mu, t.value)?)),
+        (true, None) => None,
+        _ => single_case(mu),
+    }
 }
 
 /// The expected count along `along`, the predictor `fixed` names at its value
@@ -701,10 +783,11 @@ pub fn count_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
     }
     if let Some(c) = predict(f, values) {
         let unit = unit_words(f);
-        let one = single_case(c.mu).map_or(String::new(), |r| {
+        let one = single_case_of(f, c.mu).map_or(String::new(), |r| {
             format!(
-                " A single case with {unit}could show anywhere from {} events: about 95 of every 100 cases like this fall in that range, if the counts spread as a Poisson model says (the spread Model checks looks at).",
-                range_text(r)
+                " A single case with {unit}could show anywhere from {} events: about 95 of every 100 cases like this fall in that range, if the counts spread {} (the spread Model checks looks at).",
+                range_text(r),
+                spread_words(f)
             )
         });
         notes.push(Note {
@@ -733,6 +816,17 @@ fn unit_words(f: &LmFacts) -> String {
     match poisson::exposure(f) {
         Some(e) => format!("one unit of {e} "),
         None => "one unit of exposure ".to_string(),
+    }
+}
+
+/// How the counts spread, for the single case's range: "as a Poisson model
+/// says", or, for a negative binomial model, "as this model says, with its
+/// theta".
+pub fn spread_words(f: &LmFacts) -> &'static str {
+    if f.is_negbin() {
+        "as a negative binomial model says, with its theta"
+    } else {
+        "as a Poisson model says"
     }
 }
 
@@ -782,6 +876,12 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
         note.push_str(&format!(" χ²({}) = {lr:.2}, p {p}.", num(df, 0)));
     }
     note.push_str(" RR = rate ratio for one unit more of the predictor; CI = confidence interval.");
+    if let (true, Some(t)) = (f.is_negbin(), f.theta.as_ref()) {
+        match t.se {
+            Some(se) => note.push_str(&format!(" θ = {:.2} (SE = {se:.2}).", t.value)),
+            None => note.push_str(&format!(" θ = {:.2}.", t.value)),
+        }
+    }
     note.push_str(&offset_note(f));
     Some(Apa {
         header: vec!["Predictor", "RR", "z", "p", "95% CI"],
@@ -803,7 +903,7 @@ pub fn table_file(f: &LmFacts, ext: &str) -> Option<(String, String)> {
         .iter()
         .map(|(n, l)| (n.as_str(), l.as_str()))
         .collect();
-    poisson_shelf::rate_file_parts(fit_of(f), &labels, &offset_note(f), ext)
+    poisson_shelf::rate_file_parts(fit_of(f), &labels, &offset_note(f), f.is_negbin(), ext)
 }
 
 // ---- the R each tile adds ----
@@ -884,7 +984,7 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 .map(|(n, l)| (n.as_str(), l.as_str()))
                 .collect();
             return Some(Code {
-                code: poisson_shelf::rate_table(fit, &labels, &offset_note(f))?,
+                code: poisson_shelf::rate_table(fit, &labels, &offset_note(f), f.is_negbin())?,
                 body: None,
             });
         }
@@ -903,7 +1003,7 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 format!(" ({})", unit_words(f).trim_end())
             };
             return Some(Code {
-                code: poisson_shelf::count_if(fit, &pairs, &note)?,
+                code: poisson_shelf::count_if(fit, &pairs, &note, f.is_negbin())?,
                 body: None,
             });
         }
@@ -929,14 +1029,21 @@ pub fn sources(viz: Viz) -> Vec<&'static str> {
 }
 
 /// Where the manual says more.
-pub fn read_more() -> ManualLink {
-    ManualLink {
-        slug: MANUAL_PAGE,
-        label: "Reading a Poisson model › Visualizations".into(),
-    }
+pub fn read_more(f: &LmFacts) -> ManualLink {
+    poisson::manual(f, "Visualizations")
 }
 
-pub const ELSEWHERE: Elsewhere = poisson::EXAMPLE;
+/// Where UCLA's pages say more: its R example for this kind of model.
+pub fn elsewhere(f: &LmFacts) -> Elsewhere {
+    if f.is_negbin() {
+        Elsewhere {
+            url: poisson::UCLA_NEGBIN_R,
+            label: "UCLA statistics pages › negative binomial regression in R, with an example",
+        }
+    } else {
+        poisson::EXAMPLE
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1129,6 +1236,36 @@ mod tests {
         assert!(count_notes(&f, &[9.0, 150.0])
             .iter()
             .any(|n| n.tone == Tone::Warn));
+    }
+
+    #[test]
+    fn qnbinom_is_rs() {
+        // R: qnbinom(c(0.025, 0.975), size = theta, mu = mu)
+        for (mu, theta, lo, hi) in [
+            (0.3, 0.5, 0, 2),
+            (2.65, 1.5, 0, 10),
+            (2.65, 100.0, 0, 6),
+            (12.0, 0.8, 0, 50),
+            (150.0, 3.0, 30, 363),
+            (1e4, 2.5, 1661, 25667),
+            (5e5, 40.0, 357202, 666435),
+            (40.0, 1e5, 28, 53),
+            (3.0, 0.05, 0, 34),
+        ] {
+            assert_eq!(qnbinom(0.025, mu, theta), Some(lo), "{mu} {theta}");
+            assert_eq!(qnbinom(0.975, mu, theta), Some(hi), "{mu} {theta}");
+        }
+        assert_eq!(qnbinom(0.5, 0.0, 1.0), None);
+        assert_eq!(qnbinom(0.5, 3.0, 0.0), None);
+        assert_eq!(qnbinom(0.5, 3.0, f64::NAN), None);
+        assert_eq!(qnbinom(1.0, 3.0, 1.0), None);
+        assert_eq!(qnbinom(0.5, 1e9, 1.0), None);
+        // too wide to walk: gives up, never loops for long
+        assert_eq!(qnbinom(0.99999, 1e6, 0.001), None);
+        assert_eq!(qnbinom(0.99, 1e6, 0.001), Some(24259));
+        // Gamma(5) = 24, Gamma(0.5) = sqrt(pi)
+        assert!((ln_gamma(5.0) - 24f64.ln()).abs() < 1e-12);
+        assert!((ln_gamma(0.5) - std::f64::consts::PI.sqrt().ln()).abs() < 1e-12);
     }
 
     #[test]

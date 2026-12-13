@@ -16,6 +16,11 @@
 //! the counts seen are each row's count over its own exposure. A plain
 //! numeric predictor's coefficient has its own name, so the design row is
 //! the predictors' values after a 1.
+//!
+//! A negative binomial model (`MASS::glm.nb`, P8.7o negative binomial step 3)
+//! has the same code: `coef()` and `vcov()` are the model's own (theta held
+//! at its estimate), and only the single case's range (`qnbinom` with
+//! `fit$theta`) and the table's note (theta) differ.
 
 use rcraft_rcodegen::{is_syntactic, r_string};
 
@@ -184,10 +189,17 @@ pub fn levels_plot(
 /// smaller one to two significant digits and at least as many decimals; z to
 /// two decimals with a true minus sign; p to three decimals without the
 /// leading zero, "< .001" below that. `offset_note` is the sentence the note
-/// ends with when the model has an offset (or empty).
-fn table_build(labels: &[(&str, &str)], offset_note: &str) -> Option<String> {
+/// ends with when the model has an offset (or empty). `negbin` adds theta and
+/// its standard error to the note, as `summary()` of a `glm.nb` model gives
+/// them.
+fn table_build(labels: &[(&str, &str)], offset_note: &str, negbin: bool) -> Option<String> {
     let labels = named_words(labels)?;
     let offset_note = r_string(offset_note);
+    let theta = if negbin {
+        "  theta <- if (is.finite(s$SE.theta)) sprintf(\" \\u03b8 = %.2f (SE = %.2f).\", s$theta, s$SE.theta) else sprintf(\" \\u03b8 = %.2f.\", s$theta)\n"
+    } else {
+        "  theta <- \"\"\n"
+    };
     Some(format!(
         "  s <- summary(fit)\n  \
          cf <- stats::coef(s)\n  \
@@ -202,20 +214,26 @@ fn table_build(labels: &[(&str, &str)], offset_note: &str) -> Option<String> {
          z = sub(\"-\", \"\\u2212\", sprintf(\"%.2f\", cf[, 3])), p = ptext(cf[, 4]),\n    \
          CI = paste0(\"[\", rrtext(exp(cf[, 1] - z * cf[, 2])), \", \", rrtext(exp(cf[, 1] + z * cf[, 2])), \"]\"))\n  \
          names(out)[5] <- \"95% CI\"\n  \
+{theta}  \
          lr <- s$null.deviance - s$deviance\n  \
          lrdf <- s$df.null - s$df.residual\n  \
          lrp <- stats::pchisq(lr, lrdf, lower.tail = FALSE)\n  \
-         note <- sprintf(\"Note. N = %d. \\u03c7\\u00b2(%d) = %.2f, p %s. RR = rate ratio for one unit more of the predictor; CI = confidence interval.%s\",\n    \
+         note <- sprintf(\"Note. N = %d. \\u03c7\\u00b2(%d) = %.2f, p %s. RR = rate ratio for one unit more of the predictor; CI = confidence interval.%s%s\",\n    \
          length(s$deviance.resid), as.integer(lrdf), lr,\n    \
-         ifelse(lrp < 0.001, \"< .001\", paste(\"=\", sub(\"^0\", \"\", sprintf(\"%.3f\", lrp)))), {offset_note})\n"
+         ifelse(lrp < 0.001, \"< .001\", paste(\"=\", sub(\"^0\", \"\", sprintf(\"%.3f\", lrp)))), theta, {offset_note})\n"
     ))
 }
 
 /// A table for a paper: the rate ratio, z, p and 95% interval of each slope,
 /// then the note.
-pub fn rate_table(fit: Fit, labels: &[(&str, &str)], offset_note: &str) -> Option<String> {
+pub fn rate_table(
+    fit: Fit,
+    labels: &[(&str, &str)],
+    offset_note: &str,
+    negbin: bool,
+) -> Option<String> {
     let line = fit.line()?;
-    let build = table_build(labels, offset_note)?;
+    let build = table_build(labels, offset_note, negbin)?;
     Some(format!(
         "local({{\n{line}{build}  \
          cat(\"Table 1\\n\\n\")\n  \
@@ -230,17 +248,19 @@ pub fn rate_file_parts(
     fit: Fit,
     labels: &[(&str, &str)],
     offset_note: &str,
+    negbin: bool,
     ext: &str,
 ) -> Option<(String, String)> {
-    file_parts(fit, &table_build(labels, offset_note)?, ext)
+    file_parts(fit, &table_build(labels, offset_note, negbin)?, ext)
 }
 
 /// The expected count at these settings (for one unit of exposure when the
 /// model has an offset), with the 95% interval of the average count and the
 /// range 95% of single cases fall in, from a Poisson distribution with the
 /// expected count as its mean (`qpois`). `note` is words for the heading about
-/// the exposure (or empty).
-pub fn count_if(fit: Fit, values: &[(&str, f64)], note: &str) -> Option<String> {
+/// the exposure (or empty). With `negbin` the range comes from a negative
+/// binomial distribution with the model's theta (`qnbinom`), as R draws it.
+pub fn count_if(fit: Fit, values: &[(&str, f64)], note: &str, negbin: bool) -> Option<String> {
     let line = fit.line()?;
     if values.is_empty()
         || values
@@ -255,15 +275,28 @@ pub fn count_if(fit: Fit, values: &[(&str, f64)], note: &str) -> Option<String> 
         .map(|(n, v)| format!("{n} = {}", r_num(*v)))
         .collect();
     let head = r_string(&format!(
-        "The expected count at these settings{note}, with the 95% interval of the average and the range of counts 95% of single cases fall in (if the counts spread as a Poisson model says)"
+        "The expected count at these settings{note}, with the 95% interval of the average and the range of counts 95% of single cases fall in (if the counts spread {})",
+        if negbin {
+            "as a negative binomial model says, with its theta"
+        } else {
+            "as a Poisson model says"
+        }
     ));
+    let (lo, hi) = if negbin {
+        (
+            "stats::qnbinom(0.025, size = fit$theta, mu = mu)",
+            "stats::qnbinom(0.975, size = fit$theta, mu = mu)",
+        )
+    } else {
+        ("stats::qpois(0.025, mu)", "stats::qpois(0.975, mu)")
+    };
     Some(format!(
         "local({{\n{line}{EXPECT}  \
          new <- data.frame({})\n  \
          p <- expect(new)\n  \
          mu <- exp(unname(p$fit))\n  \
          out <- c(mu, exp(unname(p$fit - z * p$se)), exp(unname(p$fit + z * p$se)),\n    \
-         stats::qpois(0.025, mu), stats::qpois(0.975, mu))\n  \
+         {lo}, {hi})\n  \
          names(out) <- c(\"expected count\", \"average, lower 95%\", \"average, upper 95%\",\n    \
          \"single case, fewest\", \"single case, most\")\n  \
          cat({head}, \"\\n\", sep = \"\")\n  \
@@ -335,16 +368,33 @@ mod tests {
 
     #[test]
     fn the_table_and_the_prediction_are_written_out() {
-        let t = rate_table(FIT, &LABELS, "").unwrap_or_default();
+        let t = rate_table(FIT, &LABELS, "", false).unwrap_or_default();
         assert!(t.contains("names(out)[5] <- \"95% CI\""));
         assert!(t.contains("RR = rate ratio for one unit more of the predictor"));
-        let (before, after) = rate_file_parts(FIT, &LABELS, "", "csv").unwrap_or_default();
+        let (before, after) = rate_file_parts(FIT, &LABELS, "", false, "csv").unwrap_or_default();
         assert!(before.ends_with("path <- ") && after.contains("write.csv"));
-        assert_eq!(rate_file_parts(FIT, &LABELS, "", "xlsx"), None);
-        let c = count_if(FIT, &[("wt", 3.0), ("hp", 150.0)], "").unwrap_or_default();
+        assert_eq!(rate_file_parts(FIT, &LABELS, "", false, "xlsx"), None);
+        let c = count_if(FIT, &[("wt", 3.0), ("hp", 150.0)], "", false).unwrap_or_default();
         assert!(c.contains("new <- data.frame(wt = 3, hp = 150)"));
         assert!(c.contains("stats::qpois(0.025, mu)"));
-        assert_eq!(count_if(FIT, &[("wt", f64::NAN)], ""), None);
-        assert_eq!(count_if(FIT, &[], ""), None);
+        assert_eq!(count_if(FIT, &[("wt", f64::NAN)], "", false), None);
+        assert_eq!(count_if(FIT, &[], "", false), None);
+    }
+
+    #[test]
+    fn a_negative_binomial_models_range_uses_its_theta_and_its_note_says_theta() {
+        let c = count_if(FIT, &[("wt", 3.0)], "", true).unwrap_or_default();
+        assert!(
+            c.contains("stats::qnbinom(0.025, size = fit$theta, mu = mu)"),
+            "{c}"
+        );
+        assert!(c.contains("stats::qnbinom(0.975, size = fit$theta, mu = mu)"));
+        assert!(
+            !c.contains("qpois") && c.contains("a negative binomial model says, with its theta")
+        );
+        let t = rate_table(FIT, &LABELS, "", true).unwrap_or_default();
+        assert!(t.contains("s$theta, s$SE.theta"), "{t}");
+        let p = rate_table(FIT, &LABELS, "", false).unwrap_or_default();
+        assert!(p.contains("theta <- \"\"") && !p.contains("s$SE.theta"));
     }
 }
