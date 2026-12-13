@@ -1,12 +1,11 @@
 //! P8.7o Poisson step 3: the Visualizations shelf of a Poisson model in
 //! Results, the counterpart of [`crate::logit_visuals`] for `glm(..., family =
-//! poisson)` with the log link. Six tiles, each drawn from the model's own
+//! poisson)` with the log link. Five tiles, each drawn from the model's own
 //! numbers (R's, sent with the summary, see [`rcraft_rproto::model`]): the
 //! rate ratios per a step the reader picks, the expected count along one
 //! predictor (with the counts seen as dots when there are few rows), the
-//! expected count at chosen levels of a second predictor, the counts seen
-//! and expected (groups of cases and rows per count), a table for a paper
-//! and a "what would it predict?" panel. Every interval is a Wald 95%
+//! expected count at chosen levels of a second predictor, a table for a
+//! paper and a "what would it predict?" panel. Every interval is a Wald 95%
 //! interval worked on the log scale and turned into rate ratios or counts at
 //! the end, as `predict(..., type = "link", se.fit = TRUE)` gives it; a
 //! single case's range is a Poisson interval (`qpois`) from the expected
@@ -41,9 +40,6 @@ pub fn settings(f: &LmFacts) -> Vec<Setting> {
     lv::settings(f)
 }
 
-/// The fewest rows a figure that groups them is drawn from.
-pub const FEWEST_ROWS: f64 = 20.0;
-
 /// The tiles this model gets: those its numbers can draw, and only for an
 /// unweighted model whose fit R found (the counts are sent then) and, with an
 /// offset, whose offset R measured.
@@ -58,7 +54,6 @@ pub fn offered(f: &LmFacts) -> Vec<Viz> {
             Viz::RateRatio | Viz::RateTable => true,
             Viz::Count | Viz::CountIf => movable > 0,
             Viz::CountAtLevels => movable > 1,
-            Viz::CountsSeen => f.groups.len() >= 2,
             _ => false,
         })
         .collect()
@@ -79,19 +74,6 @@ pub fn gate_notes(f: &LmFacts) -> Vec<String> {
         );
     } else if !shown.contains(&Viz::CountAtLevels) {
         out.push("Count at chosen levels needs two predictors.".to_string());
-    }
-    if !shown.contains(&Viz::CountsSeen) {
-        let rows = f.counts.map_or(0.0, |c| c.rows);
-        out.push(if rows < FEWEST_ROWS {
-            format!(
-                "Counts seen and expected is hidden under {} rows; this model used {}.",
-                num(FEWEST_ROWS, 0),
-                whole(rows)
-            )
-        } else {
-            "Counts seen and expected needs the rows to fall into at least two groups by expected count, and these do not."
-                .to_string()
-        });
     }
     out
 }
@@ -676,85 +658,6 @@ fn worked_example(
     Some((lead, lines))
 }
 
-// ---- counts seen and expected ----
-
-/// The two pictures of "Counts seen and expected": R's groups of rows (each
-/// group's average expected count, average count seen, rows, and the exact
-/// 95% interval of the average seen), and the rows seen and expected with each
-/// count from 0 to 10 (count, seen, expected).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SeenChart {
-    pub groups: Vec<[f64; 5]>,
-    pub bars: Vec<[f64; 3]>,
-}
-
-pub fn seen_chart(f: &LmFacts) -> Option<SeenChart> {
-    (f.groups.len() >= 2).then(|| SeenChart {
-        groups: f.groups.clone(),
-        bars: f.count_table.clone(),
-    })
-}
-
-/// Reading the counts seen and expected: what the pictures show, and nothing
-/// the reader has not looked at judged for them.
-pub fn seen_reading(f: &LmFacts) -> String {
-    let k = f.groups.len();
-    let rows: f64 = f.groups.iter().map(|g| g[2]).sum();
-    let mut text = format!(
-        "The {} rows are sorted into {} groups by the count the model expects for each, about {} rows apiece.",
-        whole(rows),
-        num(k as f64, 0),
-        num(rows / k.max(1) as f64, 0)
-    );
-    // the group furthest from the dashed line, and whether its interval
-    // reaches the expected count
-    if let Some(g) = f
-        .groups
-        .iter()
-        .max_by(|a, b| (a[1] - a[0]).abs().total_cmp(&(b[1] - b[0]).abs()))
-    {
-        let inside = (g[3]..=g[4]).contains(&g[0]);
-        text.push_str(&format!(
-            " The group furthest from the dashed line is the one the model expects {} in, on average, where the average seen was {} ({} rows). Its 95% interval, {} to {}, {} the expected {}.",
-            count_text(g[0]),
-            count_text(g[1]),
-            num(g[2], 0),
-            count_text(g[3]),
-            count_text(g[4]),
-            if inside { "includes" } else { "leaves out" },
-            count_text(g[0])
-        ));
-    }
-    if let Some(zero) = f.count_table.iter().find(|r| r[0] == 0.0) {
-        text.push_str(&format!(
-            " Rows with a count of 0: {} seen, {} expected.",
-            whole(zero[1]),
-            count_text(zero[2])
-        ));
-    }
-    if let Some(r) = f
-        .count_table
-        .iter()
-        .max_by(|a, b| (a[1] - a[2]).abs().total_cmp(&(b[1] - b[2]).abs()))
-    {
-        text.push_str(&format!(
-            " The largest gap between rows seen and expected is at a count of {}: {} seen, {} expected.",
-            whole(r[0]),
-            whole(r[1]),
-            count_text(r[2])
-        ));
-    }
-    if f.counts.is_some_and(|c| c.max > 10.0) {
-        text.push_str(" Counts above 10 are not drawn.");
-    }
-    if !f.offset.is_empty() {
-        text.push_str(" These are counts, each for its row's own exposure, so the expected counts include the offset; the rates in the other pictures leave it out.");
-    }
-    text.push_str(HOW);
-    text.push_str("the left picture groups the cases by the count the model expects for them. Across is the average count the model expects in a group; up is the average count seen. On the dashed line the two match; the line through a dot is the 95% interval of the average seen, worked out as for a Poisson count, so where the counts spread more than a Poisson model says, the true interval is wider. A bigger dot has more rows. The right picture sets the number of rows seen with each count, 0, 1, 2 and up, beside the number the model expects (the chances of that count added up over the rows). Similar bars mean the counts seen are spread across 0, 1, 2 … as the model expects. Both pictures show how the counts and the model's expected counts line up and do not judge it: Model checks has the tests of the spread and the zeros, which you read yourself.");
-    text
-}
-
 // ---- what would it predict ----
 
 /// Notes under the sliders: whether the settings are inside the data, and
@@ -963,7 +866,6 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 (&along.label, &count_label(f), &by.label),
             )?
         }
-        Viz::CountsSeen => poisson_shelf::seen_plot(fit)?,
         Viz::RateTable => {
             let labels = table_labels(f);
             let labels: Vec<(&str, &str)> = labels
@@ -1004,16 +906,12 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
 
 // ---- the words round each tile ----
 
-pub const GARWOOD: &str =
-    "Garwood, F. (1936). Fiducial limits for the Poisson distribution. Biometrika, 28(3–4), 437–442.";
-
 /// Why a tile is drawn, with the references.
 pub fn sources(viz: Viz) -> Vec<&'static str> {
     match viz {
         Viz::RateRatio => vec![GELMAN_PASARICA, KASTELLEC, CAMERON, HILBE],
         Viz::Count | Viz::CountIf => vec![GELMAN_HILL, CAMERON],
         Viz::CountAtLevels => vec![lv::WILLIAMS, GELMAN_HILL],
-        Viz::CountsSeen => vec![CAMERON, HILBE, GARWOOD],
         Viz::RateTable => vec![APA_MANUAL, CAMERON, ASA],
         _ => Vec::new(),
     }
@@ -1058,12 +956,6 @@ mod tests {
         vcov\thp\t-7.61874953446615e-05\t-0.000115261726362404\t2.70321566906749e-06\n\
         xrange\twt\t1.513\t5.424\n\
         xrange\thp\t52\t335\n\
-        pcal\t1.679054809960101\t1.5\t6\t0.685895516229722\t2.847467241903195\n\
-        pcal\t2.013193385883896\t1.4\t5\t0.562872610303973\t2.884535072340475\n\
-        pcal\t2.18639961314155\t3.16666666666667\t6\t1.90654019406112\t4.94514226193093\n\
-        pcal\t2.850545213643\t3\t4\t1.55014377718055\t5.24039626204424\n\
-        pcal\t3.21841630851939\t3\t5\t1.67907722655666\t4.94804377429717\n\
-        pcal\t4.87450735662824\t4.66666666666667\t6\t3.10096610930959\t6.74463265721137\n\
         cnt\t0\t0\t2.978489\n\
         cnt\t1\t7\t6.296785\n\
         cnt\t2\t10\t7.129998\n\
@@ -1082,31 +974,14 @@ mod tests {
     }
 
     #[test]
-    fn the_shelf_offers_six_tiles_for_a_poisson_model() {
+    fn the_shelf_offers_five_tiles_for_a_poisson_model() {
         let f = cars();
         assert!(f.is_poisson());
         assert_eq!(crate::visuals::offered(&f), Viz::POISSON.to_vec());
         // no covariance: only what needs none
         let mut bare = f.clone();
         bare.cov.clear();
-        assert_eq!(
-            offered(&bare),
-            vec![Viz::RateRatio, Viz::CountsSeen, Viz::RateTable]
-        );
-        // under 20 rows R sends no groups: the counts tile is hidden, said why
-        let mut few = f.clone();
-        few.groups.clear();
-        few.counts = few
-            .counts
-            .map(|c| rcraft_rproto::model::CountFacts { rows: 12.0, ..c });
-        assert!(!offered(&few).contains(&Viz::CountsSeen));
-        assert!(
-            gate_notes(&few)
-                .iter()
-                .any(|n| n.contains("hidden under 20 rows; this model used 12")),
-            "{:?}",
-            gate_notes(&few)
-        );
+        assert_eq!(offered(&bare), vec![Viz::RateRatio, Viz::RateTable]);
         // one predictor: no lines at levels of a second
         let mut one = f.clone();
         one.terms.retain(|t| t.name != "hp");
@@ -1118,10 +993,7 @@ mod tests {
             t.mean = None;
             t.sd = None;
         }
-        assert_eq!(
-            offered(&factor),
-            vec![Viz::RateRatio, Viz::CountsSeen, Viz::RateTable]
-        );
+        assert_eq!(offered(&factor), vec![Viz::RateRatio, Viz::RateTable]);
         assert!(gate_notes(&factor)[0].contains("plain number"));
         // a weighted model, or one whose fit was not found: no counts, no shelf
         let mut weighted = f.clone();
@@ -1131,7 +1003,7 @@ mod tests {
         // a model with an offset has the whole shelf, as rates
         let mut off = f.clone();
         off.offset = "log(days)".into();
-        assert_eq!(offered(&off).len(), 6);
+        assert_eq!(offered(&off).len(), 5);
         // no object or call: nothing
         let mut none = f;
         none.object.clear();
@@ -1226,7 +1098,6 @@ mod tests {
         assert!(count_chart(&off, "hp").is_some_and(|c| c.y_label
             == "Expected rate of carburetors per unit of days"
             && c.dots.len() == 5));
-        assert!(seen_reading(&off).contains("These are counts, each for its row's own exposure"));
         let chart = count_chart(&f, "hp").unwrap_or_default();
         assert_eq!(chart.dots.len(), 5);
         assert!(chart.y_top() >= 4.0);
@@ -1301,32 +1172,6 @@ mod tests {
         let mut same = c.clone();
         same.by = same.along.clone();
         assert_eq!(levels_chart(&f, &same), None);
-    }
-
-    #[test]
-    fn counts_seen_and_expected_read_rs_groups() {
-        let f = cars();
-        let chart = seen_chart(&f).unwrap_or_default();
-        assert_eq!((chart.groups.len(), chart.bars.len()), (6, 9));
-        let text = seen_reading(&f);
-        assert!(
-            text.starts_with("The 32 rows are sorted into 6 groups"),
-            "{text}"
-        );
-        assert!(
-            text.contains("Rows with a count of 0: 0 seen, 2.98 expected."),
-            "{text}"
-        );
-        assert!(
-            text.contains("largest gap between rows seen and expected is at a count of 4: 10 seen, 4.02 expected"),
-            "{text}"
-        );
-        assert!(text.contains("includes the expected"), "{text}");
-        assert!(text.contains("do not judge it"), "{text}");
-        assert!(!text.contains("Counts above 10"), "{text}");
-        let mut none = f;
-        none.groups.truncate(1);
-        assert_eq!(seen_chart(&none), None);
     }
 
     #[test]
@@ -1413,7 +1258,6 @@ mod tests {
             .contains("at these settings (one unit of days)"));
         assert_eq!(code(&f, Viz::Coef, &c), None);
         assert!(table_file(&f, "csv").is_some());
-        assert!(sources(Viz::CountsSeen).contains(&GARWOOD));
         assert!(sources(Viz::RateTable).contains(&ASA));
     }
 }

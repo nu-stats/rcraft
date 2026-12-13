@@ -159,47 +159,6 @@ pub fn levels_plot(
     ))
 }
 
-/// The counts seen and expected, in two pictures side by side: the rows in
-/// groups by their expected count (at most 10 groups of about 5 rows or more,
-/// cut at the fitted counts' quantiles, the rule the summary's numbers use),
-/// each group's average expected count against its average count seen with
-/// the exact 95% interval of that average (`qgamma`, the interval
-/// `poisson.test()` gives), the dashed line where the two agree; and, for the
-/// counts 0, 1, 2 and up to 10, the rows seen with each count beside the rows
-/// the model expects (`sum(dpois(count, fitted))`).
-pub fn seen_plot(fit: Fit) -> Option<String> {
-    let line = fit.line()?;
-    Some(format!(
-        "local({{\n{line}  \
-         mu <- stats::fitted(fit)\n  \
-         y <- fit$y\n  \
-         k <- max(2L, min(10L, length(mu) %/% 5L))\n  \
-         br <- unique(stats::quantile(mu, seq(0, 1, length.out = k + 1L), names = FALSE))\n  \
-         g <- cut(mu, br, include.lowest = TRUE)\n  \
-         pred <- tapply(mu, g, mean)\n  \
-         seen <- tapply(y, g, mean)\n  \
-         size <- tabulate(g, nbins = nlevels(g))\n  \
-         total <- tapply(y, g, sum)\n  \
-         ok <- size > 0\n  \
-         lo <- stats::qgamma(0.025, total) / size\n  \
-         hi <- stats::qgamma(0.975, total + 1) / size\n  \
-         top <- max(hi[ok], pred[ok])\n  \
-         op <- graphics::par(mfrow = c(1, 2))\n  \
-         on.exit(graphics::par(op), add = TRUE)\n  \
-         graphics::plot(pred[ok], seen[ok], xlim = c(0, top), ylim = c(0, top), pch = 19,\n    \
-         cex = 0.8 + 1.5 * sqrt(size[ok] / max(size)), xlab = \"Expected count, the group's average\",\n    \
-         ylab = \"Count seen, the group's average\", main = \"Groups of cases\")\n  \
-         graphics::abline(0, 1, lty = 2)\n  \
-         graphics::segments(pred[ok], lo[ok], pred[ok], hi[ok])\n  \
-         v <- 0:min(10, max(y))\n  \
-         rows <- rbind(seen = vapply(v, function(i) sum(y == i), 0),\n    \
-         expected = vapply(v, function(i) sum(stats::dpois(i, mu)), 0))\n  \
-         graphics::barplot(rows, beside = TRUE, names.arg = v, col = c(\"gray35\", \"gray80\"),\n    \
-         xlab = \"Count\", ylab = \"Rows\", main = \"Rows with each count\")\n  \
-         graphics::legend(\"topright\", legend = c(\"seen\", \"expected\"), fill = c(\"gray35\", \"gray80\"), bty = \"n\")\n}})"
-    ))
-}
-
 /// The R that builds the table for a paper of a Poisson model: `out`, a data
 /// frame of each slope's rate ratio, z, p and 95% interval, and `note`. The
 /// numbers are written by the rules the window uses: a rate ratio of 1 or
@@ -350,8 +309,6 @@ mod tests {
             levels_plot(FIT, "wt", "wt", &[(1.0, "a")], &[], ("", "", "")),
             None
         );
-        let seen = seen_plot(FIT).unwrap_or_default();
-        assert!(seen.contains("qgamma(0.975, total + 1)") && seen.contains("dpois(i, mu)"));
     }
 
     #[test]

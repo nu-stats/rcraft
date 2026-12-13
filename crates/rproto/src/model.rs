@@ -66,7 +66,6 @@
 //! offset   <the offset as the call writes it, `log(days)`, when it has one>
 //! pearson  <Pearson's chi-square>        (over the residual df on `df`)
 //! counts   <zeros> <rows> <mean> <largest> <zeros the model expects>   (the outcome's counts)
-//! pcal     <average fitted> <average seen> <rows> <low> <high>          (step 3, from 20 rows)
 //! obsy     <count> ...                                                  (step 3, up to 200 rows)
 //! obsx     <predictor> <value> ...                                      (step 3)
 //! ```
@@ -255,10 +254,6 @@ pub struct LmFacts {
     /// A count from 0 up, the rows observed with it and the rows the model
     /// expects with it (step 2).
     pub count_table: Vec<[f64; 3]>,
-    /// The groups of "Counts seen and expected": each group's average fitted
-    /// count, average count seen, rows, and the exact 95% interval of the
-    /// average seen (step 3). R sends them from 20 rows.
-    pub groups: Vec<[f64; 5]>,
     /// Up to 200 rows' counts (divided by each row's exposure when the model
     /// has an offset, so rates) and each numeric predictor's values, in the
     /// rows' order, for the counts seen as dots (step 3).
@@ -605,17 +600,6 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                 if let (Some(value), Some(seen), Some(expected)) = (value, seen, expected) {
                     if value >= 0.0 && value.fract() == 0.0 && seen >= 0.0 && expected >= 0.0 {
                         facts.count_table.push([value, seen, expected]);
-                    }
-                }
-            }
-            "pcal" if facts.groups.len() < MAX_CAL => {
-                let mut n = || number(next());
-                let (pred, seen, rows, lo, hi) = (n(), n(), n(), n(), n());
-                if let (Some(pred), Some(seen), Some(rows), Some(lo), Some(hi)) =
-                    (pred, seen, rows, lo, hi)
-                {
-                    if pred >= 0.0 && seen >= 0.0 && rows > 0.0 && 0.0 <= lo && lo <= hi {
-                        facts.groups.push([pred, seen, rows, lo, hi]);
                     }
                 }
             }

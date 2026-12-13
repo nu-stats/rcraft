@@ -567,12 +567,6 @@ local({
   # P8.7o Poisson step 3: what the Visualizations shelf draws beside the
   # coefficients' covariance and the predictors' ranges, for an unweighted fit
   # that was found (the shelf's R uses the same rules):
-  # - pcal: from 20 rows, the rows in groups by fitted count (at most 10, about
-  #   5 rows or more each, cut at the fitted counts' quantiles, as a logistic
-  #   model's calibration groups are): the group's average fitted count, the
-  #   average count seen, its rows and the exact (Garwood) 95% interval of the
-  #   average seen, qgamma(0.025, S) / n to qgamma(0.975, S + 1) / n for S the
-  #   group's total, which is poisson.test()'s interval
   # - obsy and obsx: up to 200 rows' counts (each divided by its exposure, exp
   #   of the offset, when the model has an offset, so a rate) and each numeric
   #   predictor's values, to draw the counts or rates seen as dots
@@ -585,22 +579,6 @@ local({
     if (!(is.null(w) || all(w == 1)) || !is.numeric(y) || n < 1L || length(mu) != n ||
         !all(is.finite(y)) || !all(is.finite(mu))) {
       return(out)
-    }
-    if (n >= 20L && all(y == round(y))) {
-      k <- max(2L, min(10L, n %/% 5L))
-      br <- unique(stats::quantile(mu, seq(0, 1, length.out = k + 1L), names = FALSE))
-      if (length(br) >= 3L) {
-        g <- cut(mu, br, include.lowest = TRUE)
-        size <- tabulate(g, nbins = nlevels(g))
-        pred <- tapply(mu, g, mean)
-        seen <- tapply(y, g, mean)
-        tot <- tapply(y, g, sum)
-        lo <- stats::qgamma(0.025, tot) / size
-        hi <- stats::qgamma(0.975, tot + 1) / size
-        out <- c(out, vapply(which(size > 0L), function(j) {
-          line("pcal", num(pred[[j]]), num(seen[[j]]), num(size[[j]]), num(lo[[j]]), num(hi[[j]]))
-        }, ""))
-      }
     }
     xnames <- xnames[xnames %in% colnames(mm)]
     if (n <= 200L && is.matrix(mm) && nrow(mm) == n && length(xnames) > 0L) {
