@@ -10,10 +10,11 @@
 //! "p-value: 0.19876", and "p-value: < .00001" below that.
 
 use rcraft_catalog::model_checks::Fit;
-use rcraft_catalog::model_compare;
+use rcraft_catalog::model_compare::{self, Family};
 pub use rcraft_rproto::compare::{
     parse_compare, Coef, CompareFacts, ModelRow, Step as TestStep, MAX_MODELS,
 };
+pub use rcraft_rproto::model::ModelKind;
 
 use crate::explain::{
     fixed, manual, num, p_label, stars, Elsewhere, LmFacts, ManualLink, Note, Tone,
@@ -34,8 +35,9 @@ pub struct Pin {
     /// Rows used and R², to tell a model pinned twice.
     pub n: Option<f64>,
     pub r2: Option<f64>,
-    /// A logistic regression (`glm(..., family = binomial)`), not a linear model.
-    pub logistic: bool,
+    /// Which kind of model: linear, logistic (`glm(..., family = binomial)`)
+    /// or Poisson (`glm(..., family = poisson)`).
+    pub kind: ModelKind,
 }
 
 impl Eq for Pin {}
@@ -54,7 +56,7 @@ impl Pin {
             formula: f.formula.clone(),
             n: f.n,
             r2: f.r2.or(f.mcfadden),
-            logistic: f.is_logistic(),
+            kind: f.kind,
         })
     }
 
@@ -69,14 +71,21 @@ impl Pin {
 
 /// The R that compares `pins`: the printed version (`show`) or the one run
 /// out of sight to fill the window. `common` fits each model again on the
-/// rows every model can use. `None` when linear and logistic models are mixed.
+/// rows every model can use. `None` when the kinds of model are mixed.
 pub fn code(pins: &[Pin], common: bool, show: bool) -> Option<String> {
-    let logistic = pins.first()?.logistic;
-    if pins.iter().any(|p| p.logistic != logistic) {
+    let kind = pins.first()?.kind;
+    if pins.iter().any(|p| p.kind != kind) {
         return None;
     }
+    let family = match kind {
+        ModelKind::Linear => Family::Linear,
+        ModelKind::Logistic => Family::Logistic,
+        ModelKind::Poisson => Family::Poisson,
+        // a negative binomial model is not compared yet (on hold)
+        ModelKind::NegBin => return None,
+    };
     let fits: Vec<Fit> = pins.iter().map(Pin::fit).collect();
-    model_compare::compare(&fits, common, show, logistic)
+    model_compare::compare(&fits, common, show, family)
 }
 
 /// Whether the models can be fitted again on the rows they share: they all
@@ -118,8 +127,20 @@ pub struct Table {
     pub models: Vec<(String, String)>,
     pub terms: Vec<TermRow>,
     pub fit: Vec<FitRow>,
-    /// Logistic models: the estimates are log odds.
-    pub logistic: bool,
+    /// The kind of model: logistic estimates are log odds, Poisson ones log
+    /// counts.
+    pub kind: ModelKind,
+}
+
+/// The kind of model the facts are of; linear when R did not say.
+pub fn kind_of(f: &CompareFacts) -> ModelKind {
+    if f.is_logistic() {
+        ModelKind::Logistic
+    } else if f.is_poisson() {
+        ModelKind::Poisson
+    } else {
+        ModelKind::Linear
+    }
 }
 
 /// The index of the smallest (or largest) value, when it is alone.
@@ -202,9 +223,24 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
     );
     let ok = comparable(f);
     let pick = |v: &[Option<f64>], lowest: bool| if ok { best_of(v, lowest) } else { None };
-    let logistic = f.is_logistic();
-    let mut fit = if logistic {
+    let kind = kind_of(f);
+    let mut fit = if kind == ModelKind::Poisson {
         // the deviance always falls when a term is added, so it names no best
+        let dev = col(|m| m.deviance);
+        let disp = col(|m| m.dispersion);
+        vec![
+            FitRow {
+                name: "Deviance",
+                cells: shown(&dev, &|x| fixed(x, 2)),
+                best: None,
+            },
+            FitRow {
+                name: "Pearson χ² / df",
+                cells: shown(&disp, &|x| fixed(x, 2)),
+                best: None,
+            },
+        ]
+    } else if kind == ModelKind::Logistic {
         let dev = col(|m| m.deviance);
         vec![
             FitRow {
@@ -257,7 +293,7 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
             .collect(),
         terms,
         fit,
-        logistic,
+        kind,
     }
 }
 
@@ -293,10 +329,10 @@ impl Table {
             }
             out.push('\n');
         }
-        out.push_str(if self.logistic {
-            "Note. Estimates are log odds; standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n"
-        } else {
-            "Note. Standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n"
+        out.push_str(match self.kind {
+            ModelKind::Logistic => "Note. Estimates are log odds; standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
+            ModelKind::Poisson | ModelKind::NegBin => "Note. Estimates are log expected counts (log rates when a model has an offset); standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
+            ModelKind::Linear => "Note. Standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
         });
         out
     }
@@ -394,8 +430,16 @@ fn lowest(f: &CompareFacts, get: fn(&ModelRow) -> Option<f64>) -> Option<usize> 
 /// The verdict in plain words, from fixed rules over R's numbers.
 pub fn verdict(f: &CompareFacts) -> Vec<Note> {
     let mut out = Vec::new();
-    let logistic = f.is_logistic();
-    let (test, test_lead, r2) = if logistic {
+    let kind = kind_of(f);
+    // logistic and Poisson models are worked by the likelihood-ratio test
+    let logistic = kind != ModelKind::Linear;
+    let (test, test_lead, r2) = if kind == ModelKind::Poisson {
+        (
+            "likelihood-ratio test",
+            "Likelihood-ratio test.",
+            "the deviance",
+        )
+    } else if logistic {
         (
             "likelihood-ratio test",
             "Likelihood-ratio test.",
@@ -425,7 +469,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
         out.push(note(
             Tone::Warn,
             "Not the same kind of model.",
-            "Linear and logistic models are not compared: their fit measures and tests are worked on different scales. Pin models of one kind.",
+            "Linear, logistic and Poisson models are not compared with each other: their fit measures and tests are worked on different scales. Pin models of one kind.",
         ));
         return out;
     }
@@ -561,6 +605,24 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
         }
         out.push(note(Tone::Plain, "AIC and BIC.", text));
     }
+    let spread: Vec<String> = f
+        .models
+        .iter()
+        .filter_map(|m| {
+            let d = m.dispersion.filter(|d| *d > 1.5)?;
+            Some(format!("{} ({})", m.label, fixed(d, 2)))
+        })
+        .collect();
+    if kind == ModelKind::Poisson && !spread.is_empty() {
+        out.push(note(
+            Tone::Warn,
+            "The counts vary more than Poisson expects.",
+            format!(
+                "Pearson χ² / df is over 1.5 for {}. The likelihood-ratio test and AIC take the Poisson spread as given, so with more spread than that their p-values are too small and they lean to the larger model. Look at each model's Model checks before you rely on them.",
+                and_list(&spread)
+            ),
+        ));
+    }
     out.push(note(
         Tone::Plain,
         "Read with care.",
@@ -581,11 +643,16 @@ pub const SCHWARZ: &str =
 pub const BURNHAM_ANDERSON: &str = "Burnham, K. P., & Anderson, D. R. (2002). Model Selection and Multimodel Inference: A Practical Information-Theoretic Approach (2nd ed.). Springer.";
 
 /// Why the comparison is worked as it is, with the references; logistic
-/// models add the likelihood-ratio test's and McFadden's R²'s.
-pub fn sources(logistic: bool) -> Vec<&'static str> {
+/// models add the likelihood-ratio test's and McFadden's R²'s, Poisson
+/// models Cameron and Trivedi's and Hilbe's.
+pub fn sources(kind: ModelKind) -> Vec<&'static str> {
     let mut out = vec![crate::explain::FOX, BURNHAM_ANDERSON, AKAIKE, SCHWARZ];
-    if logistic {
-        out.extend([crate::logit::HOSMER, crate::logit::MCFADDEN]);
+    match kind {
+        ModelKind::Linear => {}
+        ModelKind::Logistic => out.extend([crate::logit::HOSMER, crate::logit::MCFADDEN]),
+        ModelKind::Poisson | ModelKind::NegBin => {
+            out.extend([crate::poisson::CAMERON, crate::poisson::HILBE])
+        }
     }
     out
 }
@@ -727,7 +794,10 @@ mod tests {
         assert_eq!(t.fit[0].cells, ["0.556", "0.767"]);
         assert_eq!(t.fit[1].cells, ["19.18", "10.06"]);
         assert!(t.text().contains("Estimates are log odds"));
-        assert_eq!(sources(true).len(), sources(false).len() + 2);
+        assert_eq!(
+            sources(ModelKind::Logistic).len(),
+            sources(ModelKind::Linear).len() + 2
+        );
         // a mix of kinds is not compared
         let mut mixed = logit_pair();
         mixed.kind = "lm + binomial logit".into();
@@ -735,6 +805,70 @@ mod tests {
         assert!(text.contains("Not the same kind of model."), "{text}");
         assert!(!text.contains("prefers"));
         assert!(table(&mixed, 2).fit.iter().all(|r| r.best.is_none()));
+    }
+
+    /// carb ~ wt against carb ~ wt + hp in mtcars, Poisson.
+    fn poisson_pair() -> CompareFacts {
+        let mut f = logit_pair();
+        f.kind = "poisson log".into();
+        for m in &mut f.models {
+            m.response = "carb".into();
+            m.r2 = None;
+        }
+        f.models[0].formula = "carb ~ wt".into();
+        f.models[0].deviance = Some(40.5);
+        f.models[0].dispersion = Some(1.31);
+        f.models[1].formula = "carb ~ wt + hp".into();
+        f.models[1].deviance = Some(30.2);
+        f.models[1].dispersion = Some(0.98);
+        f.steps[0].f = 10.3;
+        f.steps[0].p = 0.00133;
+        f
+    }
+
+    #[test]
+    fn poisson_models_get_the_likelihood_ratio_test_the_deviance_and_the_dispersion() {
+        let f = poisson_pair();
+        let text = words(&verdict(&f));
+        assert!(
+            text.contains("Likelihood-ratio test. Model 2 adds drat to Model 1. χ²(1) = 10.30, p-value: 0.00133."),
+            "{text}"
+        );
+        assert!(text.contains("The likelihood-ratio test prefers Model 2."));
+        assert!(
+            !text.contains("F test") && !text.contains("McFadden"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("vary more than Poisson expects"),
+            "no note while every Pearson χ² / df is 1.5 or less: {text}"
+        );
+        let t = table(&f, 2);
+        let names: Vec<&str> = t.fit.iter().map(|r| r.name).collect();
+        assert_eq!(
+            names,
+            ["Deviance", "Pearson χ² / df", "AIC", "BIC", "Rows used"]
+        );
+        assert_eq!(t.fit[0].cells, ["40.50", "30.20"]);
+        assert_eq!(t.fit[1].cells, ["1.31", "0.98"]);
+        assert!(t.fit[..2].iter().all(|r| r.best.is_none()));
+        assert!(t.text().contains("Estimates are log expected counts"));
+        assert_eq!(
+            sources(ModelKind::Poisson).len(),
+            sources(ModelKind::Linear).len() + 2
+        );
+        // too much spread is said, with the models it holds for
+        let mut wide = poisson_pair();
+        wide.models[0].dispersion = Some(2.346);
+        let text = words(&verdict(&wide));
+        assert!(
+            text.contains("The counts vary more than Poisson expects. Pearson χ² / df is over 1.5 for Model 1 (2.35)."),
+            "{text}"
+        );
+        // a Poisson and a linear model are not compared
+        let mut mixed = poisson_pair();
+        mixed.kind = "lm + poisson log".into();
+        assert!(words(&verdict(&mixed)).contains("Not the same kind of model."));
     }
 
     #[test]

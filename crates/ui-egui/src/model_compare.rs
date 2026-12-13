@@ -1,5 +1,5 @@
 //! P8.7.4: Compare models. A **Pin** button on a linear (or, since P8.7o, a
-//! logistic) model's line keeps the
+//! logistic or Poisson) model's line keeps the
 //! model for the session; **Compare models** opens a card with the pinned
 //! models side by side (each term with its estimate and R's stars, R²,
 //! adjusted R², AIC, BIC and the rows used), a verdict in plain words (whether
@@ -10,7 +10,7 @@
 //! [`Step`](rcraft_engine::explain::Step) to the app, as the checks' do.
 
 use eframe::egui::{self, RichText};
-use rcraft_engine::compare::{self, CompareFacts, Pin};
+use rcraft_engine::compare::{self, CompareFacts, ModelKind, Pin};
 use rcraft_engine::explain::{LmFacts, Step};
 use rcraft_engine::{Engine, QueryId};
 
@@ -79,11 +79,21 @@ fn close(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp::<Option<Open>>(open_id(), None));
 }
 
-/// The Pin and Compare models controls on a linear or logistic model's line.
-/// The two kinds are never pinned together.
+/// What a kind of model is called in the window's words.
+fn kind_word(kind: ModelKind) -> &'static str {
+    match kind {
+        ModelKind::Linear => "linear",
+        ModelKind::Logistic => "logistic",
+        ModelKind::Poisson => "Poisson",
+        ModelKind::NegBin => "negative binomial",
+    }
+}
+
+/// The Pin and Compare models controls on a linear, logistic or Poisson
+/// model's line. The kinds are never pinned together.
 pub fn controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
-    // a count model cannot be pinned yet (on hold, P8.7o Poisson and negative binomial)
-    if facts.is_count() {
+    // a negative binomial model cannot be pinned yet (on hold, P8.7o negative binomial)
+    if facts.is_negbin() {
         return;
     }
     let kept = pins(ui.ctx());
@@ -99,19 +109,19 @@ pub fn controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
             )
         };
         let full = at.is_none() && kept.len() >= compare::MAX_MODELS;
-        let other_kind = at.is_none() && kept.iter().any(|p| p.logistic != this.logistic);
+        let other_kind = at.is_none() && kept.iter().any(|p| p.kind != this.kind);
         if ui
             .add_enabled(!full && !other_kind, egui::Button::new(label))
             .on_hover_text(if other_kind {
-                if this.logistic {
-                    "Compare models holds linear models; unpin them to compare logistic models"
-                } else {
-                    "Compare models holds logistic models; unpin them to compare linear models"
-                }
+                format!(
+                    "Compare models holds {} models; unpin them to compare {} models",
+                    kept.first().map_or("", |p| kind_word(p.kind)),
+                    kind_word(this.kind)
+                )
             } else if full {
-                "Compare models holds five; unpin one first"
+                "Compare models holds five; unpin one first".to_string()
             } else {
-                hover
+                hover.to_string()
             })
             .clicked()
         {
@@ -314,11 +324,10 @@ fn body(
                 .color(pal.text),
         );
         ui.label(
-            RichText::new(if kept.first().is_some_and(|p| p.logistic) {
-                "pinned logistic models side by side · the numbers are R's"
-            } else {
-                "pinned linear models side by side · the numbers are R's"
-            })
+            RichText::new(format!(
+                "pinned {} models side by side · the numbers are R's",
+                kept.first().map_or("linear", |p| kind_word(p.kind))
+            ))
             .color(pal.dim),
         );
     });
@@ -389,10 +398,10 @@ fn body(
     draw_table(ui, pal, &table);
     ui.add_space(4.0);
     ui.label(
-        RichText::new(if table.logistic {
-            "Estimates are log odds · R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC in color"
-        } else {
-            "R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC and highest adjusted R² in color"
+        RichText::new(match table.kind {
+            ModelKind::Logistic => "Estimates are log odds · R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC in color",
+            ModelKind::Poisson | ModelKind::NegBin => "Estimates are log expected counts (log rates when a model has an offset) · R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC in color",
+            ModelKind::Linear => "R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC and highest adjusted R² in color",
         })
             .small()
             .color(pal.dim),
@@ -511,7 +520,7 @@ fn body(
             ui.ctx().open_url(egui::OpenUrl::new_tab(e.url));
         }
     });
-    let sources = compare::sources(kept.first().is_some_and(|p| p.logistic));
+    let sources = compare::sources(kept.first().map_or(ModelKind::Linear, |p| p.kind));
     ui.add_space(4.0);
     ui.label(RichText::new("Why these tests").strong().color(pal.dim));
     for s in &sources {
