@@ -205,6 +205,16 @@ pub fn count_spread(more: bool, less: bool) -> String {
     }
 }
 
+/// A negative binomial model's theta: `extra` when the counts spread beyond
+/// Poisson clearly.
+pub fn extra_spread(extra: bool) -> String {
+    if extra {
+        "Rocky's rounds swing more than a steady count would, and the data show it plainly: that swing is what theta measures, and a plain Poisson count would miss it.".into()
+    } else {
+        "Rocky's rounds go up and down about as much as a steady count's would: the data do not show a clear swing, so theta has little to measure.".into()
+    }
+}
+
 /// The fit of the counts: `look` when the model misses them.
 pub fn count_fit(look: bool) -> String {
     if look {

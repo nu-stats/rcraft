@@ -145,7 +145,8 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
         | CheckKind::Dispersion
         | CheckKind::Counts
         | CheckKind::Zeros
-        | CheckKind::Offset => Vec::new(),
+        | CheckKind::Offset
+        | CheckKind::Theta => Vec::new(),
     };
     steps.into_iter().flatten().collect()
 }
@@ -414,6 +415,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         | CheckKind::Counts
         | CheckKind::Zeros
         | CheckKind::Offset
+        | CheckKind::Theta
         | CheckKind::Tangle => {
             return None;
         }

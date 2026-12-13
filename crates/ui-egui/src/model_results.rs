@@ -163,7 +163,7 @@ fn checks_section(
     }
     ui.add_space(2.0);
     ui.label(
-        RichText::new(if facts.is_poisson() {
+        RichText::new(if facts.is_count() {
             "Click a check for its numbers (the exact p, the counts seen and expected, Cook's D), what it means here and what you could do"
         } else {
             "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and what you could do"
@@ -426,7 +426,7 @@ fn outcome_line(f: &LmFacts) -> String {
     if f.is_logistic() && !f.yes.is_empty() {
         parts.push(format!("the chance that {} is {}", f.response, f.yes));
     }
-    if f.is_poisson() && !f.offset.is_empty() {
+    if f.is_count() && !f.offset.is_empty() {
         parts.push(format!("offset {}", f.offset));
     }
     if !f.data.is_empty() {
@@ -468,6 +468,8 @@ pub fn show(
         ui.label(
             RichText::new(if facts.is_logistic() {
                 "Logistic model"
+            } else if facts.is_negbin() {
+                "Negative binomial model"
             } else if facts.is_poisson() {
                 "Poisson model"
             } else {
@@ -519,7 +521,7 @@ pub fn show(
         cut_cell(cells.get(i).map_or("", String::as_str), places).to_string()
     };
     // a logistic or Poisson model reads its coefficients as ratios (P8.7o)
-    let poisson = facts.is_poisson();
+    let poisson = facts.is_count();
     let logistic = facts.is_logistic() || poisson;
     // the columns after R's three: for a logistic model the odds ratio, and
     // the 95% interval of the odds ratio; for a linear one the interval

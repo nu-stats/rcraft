@@ -24,6 +24,7 @@ pub mod model_shelf;
 pub mod models;
 pub mod multilevel;
 pub mod multivariate;
+pub mod negbin_checks;
 pub mod panel;
 pub mod plan;
 pub mod plan_file;

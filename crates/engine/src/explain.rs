@@ -52,6 +52,9 @@ pub enum Measure {
     /// degrees of freedom (the residual deviance over them when R sent no
     /// Pearson number), a number to read, not a verdict (P8.7o Poisson).
     Dispersion,
+    /// A negative binomial model's theta (P8.7o negative binomial): how far
+    /// the variance runs past the mean.
+    Theta,
 }
 
 impl Measure {
@@ -74,10 +77,22 @@ impl Measure {
         Measure::Rows,
     ];
 
+    /// A negative binomial model's tiles (P8.7o negative binomial): theta in
+    /// the place of the dispersion, which its variance already allows for.
+    pub const NEGBIN: [Measure; 5] = [
+        Measure::Deviance,
+        Measure::Aic,
+        Measure::Lr,
+        Measure::Theta,
+        Measure::Rows,
+    ];
+
     /// The tiles a model of this kind gets.
     pub fn of(facts: &LmFacts) -> &'static [Measure] {
         if facts.is_logistic() {
             &Measure::LOGIT
+        } else if facts.is_negbin() {
+            &Measure::NEGBIN
         } else if facts.is_poisson() {
             &Measure::POISSON
         } else {
@@ -98,6 +113,7 @@ impl Measure {
             Measure::Lr => "LR test",
             Measure::Rows => "Rows used",
             Measure::Dispersion => "Dispersion",
+            Measure::Theta => "Theta",
         }
     }
 
@@ -114,6 +130,7 @@ impl Measure {
             Measure::Lr => facts.lr,
             Measure::Rows => facts.n,
             Measure::Dispersion => facts.pearson_per_df().or_else(|| facts.deviance_per_df()),
+            Measure::Theta => facts.theta.map(|t| t.value),
         }
     }
 
@@ -574,7 +591,7 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
     if f.is_logistic() {
         return crate::logit::card(f, topic, places);
     }
-    if f.is_poisson() {
+    if f.is_count() {
         return crate::poisson::card(f, topic, places);
     }
     match topic {
@@ -889,7 +906,8 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         | Measure::PseudoR2
         | Measure::Lr
         | Measure::Rows
-        | Measure::Dispersion => {
+        | Measure::Dispersion
+        | Measure::Theta => {
             return None;
         }
         Measure::R2 => {

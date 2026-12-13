@@ -2,7 +2,7 @@
 
 After a Poisson model, Results shows its summary with links, as it does for a [linear model](u-reading-a-model) and a [logistic model](u-reading-a-logistic-model). A **Poisson model** line names the outcome (a count), the data and how many rows were used. Under it each term's name, the significance stars, the numbers and the fit measures are links: click one and a card opens just above it. **R's printout** opens R's own table and text; **Copy table** takes R's own cells.
 
-The links come with the summary of a model fitted by `glm(..., family = poisson)` with the log link (the usual one), from **Statistics > Generalized models > Poisson model** with the Poisson family, or typed as `summary(fit)`. Quasi-Poisson and negative binomial fits, and Poisson fits with another link, show R's table without the links. The cards are worked out on this computer from fixed rules and R's numbers; nothing is sent anywhere.
+The links come with the summary of a model fitted by `glm(..., family = poisson)` with the log link (the usual one), from **Statistics > Generalized models > Poisson model** with the Poisson family, or typed as `summary(fit)`. Quasi-Poisson fits and Poisson fits with another link show R's table without the links; a negative binomial fit has its own page, [Reading a negative binomial model](u-reading-a-negative-binomial-model). The cards are worked out on this computer from fixed rules and R's numbers; nothing is sent anywhere.
 
 A card is a general explanation of the number you clicked, with this model's numbers filled in. It does not judge the model for you: what the numbers mean for your question is yours to decide.
 

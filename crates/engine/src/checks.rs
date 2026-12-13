@@ -59,6 +59,7 @@ pub fn name(kind: CheckKind) -> &'static str {
         CheckKind::Counts => "Fit of the counts",
         CheckKind::Zeros => "Zeros",
         CheckKind::Offset => "Offset",
+        CheckKind::Theta => "Extra spread",
     }
 }
 
@@ -77,6 +78,7 @@ pub fn test(kind: CheckKind) -> &'static str {
         CheckKind::Counts => "Deviance fit",
         CheckKind::Zeros => "Zero score test",
         CheckKind::Offset => "Named",
+        CheckKind::Theta => "Likelihood ratio",
     }
 }
 
@@ -247,7 +249,7 @@ pub(crate) fn show_in_data(f: &LmFacts) -> Option<Remedy> {
 
 /// The "you could" steps of a check that is worth a look.
 pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
-    if f.is_poisson() {
+    if f.is_count() {
         return crate::poisson_checks::remedies(f, kind);
     }
     let steps = match kind {
@@ -259,9 +261,11 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
         CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
             return crate::logit_checks::remedies(f, kind);
         }
-        CheckKind::Dispersion | CheckKind::Counts | CheckKind::Zeros | CheckKind::Offset => {
-            Vec::new()
-        }
+        CheckKind::Dispersion
+        | CheckKind::Counts
+        | CheckKind::Zeros
+        | CheckKind::Offset
+        | CheckKind::Theta => Vec::new(),
     };
     steps.into_iter().flatten().collect()
 }
@@ -276,7 +280,7 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
     if f.is_logistic() {
         return crate::logit_checks::card(f, kind, places);
     }
-    if f.is_poisson() {
+    if f.is_count() {
         return crate::poisson_checks::card(f, kind, places);
     }
     lm_card(f, kind, places)
@@ -307,7 +311,8 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
         | CheckKind::Dispersion
         | CheckKind::Counts
         | CheckKind::Zeros
-        | CheckKind::Offset => {
+        | CheckKind::Offset
+        | CheckKind::Theta => {
             return None;
         }
         CheckKind::Spread => {
@@ -512,7 +517,7 @@ pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
         CheckKind::Normal => "the misses were bell-shaped",
         CheckKind::Form => "a straight line fit",
         CheckKind::Logit => "the odds changed in a straight line",
-        CheckKind::Dispersion | CheckKind::Counts | CheckKind::Zeros => {
+        CheckKind::Dispersion | CheckKind::Counts | CheckKind::Zeros | CheckKind::Theta => {
             return crate::poisson_checks::p_meaning(kind, p);
         }
         CheckKind::Offset
@@ -618,6 +623,12 @@ pub(crate) fn words(kind: CheckKind) -> Words {
             "Rates shift with a wrong exposure",
             "Unchanged by the offset itself",
         ),
+        CheckKind::Theta => (
+            "Counts spread beyond Poisson",
+            "No clear extra spread over Poisson, so theta is poorly pinned down",
+            "Unchanged: the same log-linear mean as Poisson",
+            "Close to Poisson's when there is no extra spread",
+        ),
     };
     Words {
         assumption,
@@ -663,13 +674,17 @@ pub fn why(f: &LmFacts, kind: CheckKind) -> String {
     let kurtosis = f.shape.as_ref().map_or(0.0, |s| s.kurtosis);
     let phrase = match kind {
         CheckKind::Separation | CheckKind::Events | CheckKind::Logit | CheckKind::Influence => {
-            return if f.is_poisson() {
+            return if f.is_count() {
                 crate::poisson_checks::why(f, kind)
             } else {
                 crate::logit_checks::why(f, kind)
             };
         }
-        CheckKind::Dispersion | CheckKind::Counts | CheckKind::Zeros | CheckKind::Offset => {
+        CheckKind::Dispersion
+        | CheckKind::Counts
+        | CheckKind::Zeros
+        | CheckKind::Offset
+        | CheckKind::Theta => {
             return crate::poisson_checks::why(f, kind);
         }
         CheckKind::Spread => match (look, ratio) {
@@ -733,7 +748,8 @@ fn seen(f: &LmFacts, kind: CheckKind, places: usize) -> Option<String> {
         | CheckKind::Dispersion
         | CheckKind::Counts
         | CheckKind::Zeros
-        | CheckKind::Offset => {
+        | CheckKind::Offset
+        | CheckKind::Theta => {
             return None;
         }
         CheckKind::Spread => {
@@ -861,7 +877,8 @@ pub(crate) fn picture(f: &LmFacts, kind: CheckKind) -> Option<Picture> {
         | CheckKind::Dispersion
         | CheckKind::Counts
         | CheckKind::Zeros
-        | CheckKind::Offset => {
+        | CheckKind::Offset
+        | CheckKind::Theta => {
             return None;
         }
         CheckKind::Spread | CheckKind::Form => Picture {
@@ -959,7 +976,7 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
     if f.is_logistic() {
         return crate::logit_checks::assumptions(f);
     }
-    if f.is_poisson() {
+    if f.is_count() {
         return crate::poisson_checks::assumptions(f);
     }
     let mut rows = Vec::new();
@@ -980,7 +997,8 @@ pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
             | CheckKind::Dispersion
             | CheckKind::Counts
             | CheckKind::Zeros
-            | CheckKind::Offset => None,
+            | CheckKind::Offset
+            | CheckKind::Theta => None,
         };
         // a Try link only for a check that is worth a look
         let try_it = if c.status == CheckStatus::Look {

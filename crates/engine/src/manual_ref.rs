@@ -99,6 +99,7 @@ pub const VOLUMES: &[Volume] = &[
             "u-reading-a-model",
             "u-reading-a-logistic-model",
             "u-reading-a-poisson-model",
+            "u-reading-a-negative-binomial-model",
             "graphs-dialogs",
         ]),
     },

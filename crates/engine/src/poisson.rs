@@ -37,20 +37,63 @@ pub(crate) const OUTPUT: Elsewhere = Elsewhere {
     label: "UCLA statistics pages › Poisson regression output, annotated",
 };
 
+/// UCLA OARC's R data analysis example of negative binomial regression and
+/// its annotated output (both checked 2026-12-13; listed in
+/// `docs/network.md`).
+pub const UCLA_NEGBIN_R: &str = "https://stats.oarc.ucla.edu/r/dae/negative-binomial-regression/";
+pub const UCLA_NEGBIN_OUTPUT: &str =
+    "https://stats.oarc.ucla.edu/stata/output/negative-binomial-regression/";
+
+/// A negative binomial model's card points at UCLA's pages for that model;
+/// every other card is left as it is.
+pub(crate) fn negbin_links(mut c: Card, f: &LmFacts) -> Card {
+    if f.is_negbin() {
+        if c.elsewhere.url == UCLA_POISSON_R {
+            c.elsewhere = Elsewhere {
+                url: UCLA_NEGBIN_R,
+                label: "UCLA statistics pages › negative binomial regression in R, with an example",
+            };
+        } else if c.elsewhere.url == UCLA_POISSON_OUTPUT {
+            c.elsewhere = Elsewhere {
+                url: UCLA_NEGBIN_OUTPUT,
+                label: "UCLA statistics pages › negative binomial regression output, annotated",
+            };
+        }
+    }
+    c
+}
+
 pub(crate) const CAMERON: &str = "Cameron, A. C., & Trivedi, P. K. (2013). Regression Analysis of Count Data (2nd ed.). Cambridge University Press.";
 pub(crate) const HILBE: &str =
     "Hilbe, J. M. (2014). Modeling Count Data. Cambridge University Press.";
 
-fn manual(section: &str) -> ManualLink {
-    ManualLink {
-        slug: MANUAL_PAGE,
-        label: format!("Reading a Poisson model › {section}"),
+/// The manual page the negative binomial cards' Read more opens.
+pub const NEGBIN_MANUAL_PAGE: &str = "u-reading-a-negative-binomial-model";
+
+pub(crate) fn manual(f: &LmFacts, section: &str) -> ManualLink {
+    if f.is_negbin() {
+        ManualLink {
+            slug: NEGBIN_MANUAL_PAGE,
+            label: format!("Reading a negative binomial model › {section}"),
+        }
+    } else {
+        ManualLink {
+            slug: MANUAL_PAGE,
+            label: format!("Reading a Poisson model › {section}"),
+        }
     }
 }
+
+pub(crate) const VENABLES_RIPLEY: &str = crate::poisson_checks::VENABLES_RIPLEY;
+pub(crate) const HILBE_NB: &str = crate::poisson_checks::HILBE_NB;
 
 /// The Poisson card for `topic`, or `None` when the model has no such
 /// number. A check's card comes from [`crate::poisson_checks`].
 pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
+    card_of(f, topic, places).map(|c| negbin_links(c, f))
+}
+
+fn card_of(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
     match topic {
         Topic::Term(name) => {
             let t = f.term(name)?;
@@ -62,7 +105,7 @@ pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
         }
         Topic::Stars(name) => f.term(name).map(|t| {
             let mut c = stars_card(f, t);
-            c.read_more = manual("Stars and p-values");
+            c.read_more = manual(f, "Stars and p-values");
             c.elsewhere = OUTPUT;
             c
         }),
@@ -296,7 +339,13 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     notes.push(Note {
         tone: Tone::Plain,
         lead: "Spread:".into(),
-        text: "the SE and the interval take the Poisson model's spread as given: a count that varies about as much as its expected value. If the counts vary more than that, the SE and the interval are narrower than the data's spread supports. The Dispersion tile gives a number to look at.".into(),
+        text: match f.theta {
+            Some(th) if f.is_negbin() => format!(
+                "the SE and the interval take theta ({}) as known, though it was estimated from the same data, so they are a little narrower than they would be if its own uncertainty were counted. The Theta tile and the checks look at the spread.",
+                num(th.value, places)
+            ),
+            _ => "the SE and the interval take the Poisson model's spread as given: a count that varies about as much as its expected value. If the counts vary more than that, the SE and the interval are narrower than the data's spread supports. The Dispersion tile gives a number to look at.".into(),
+        },
     });
     notes.push(Note {
         tone: Tone::Plain,
@@ -316,11 +365,14 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         readings,
         table: None,
         notes,
-        read_more: manual(if null {
-            "Results that are not significant"
-        } else {
-            "Coefficients and rate ratios"
-        }),
+        read_more: manual(
+            f,
+            if null {
+                "Results that are not significant"
+            } else {
+                "Coefficients and rate ratios"
+            },
+        ),
         elsewhere: EXAMPLE,
         sources: if null {
             vec![ALTMAN, ASA, CAMERON]
@@ -400,7 +452,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         readings,
         table: None,
         notes,
-        read_more: manual("The intercept"),
+        read_more: manual(f, "The intercept"),
         elsewhere: OUTPUT,
         sources: vec![CAMERON, GELMAN_HILL],
         actions: Vec::new(),
@@ -480,7 +532,11 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 vec![Note {
                     tone: Tone::Plain,
                     lead: "Read against its degrees of freedom:".into(),
-                    text: "for a Poisson model whose expected counts are not small, a residual deviance near its degrees of freedom is what the model itself expects; the Dispersion tile gives it as a ratio. With small expected counts that comparison is rough (Cameron and Trivedi, 2013).".into(),
+                    text: if f.is_negbin() {
+                        "for a negative binomial model, worked out with theta held at its estimate, a residual deviance near its degrees of freedom is what the model itself expects. With small expected counts that comparison is rough (Hilbe, 2011).".into()
+                    } else {
+                        "for a Poisson model whose expected counts are not small, a residual deviance near its degrees of freedom is what the model itself expects; the Dispersion tile gives it as a ratio. With small expected counts that comparison is rough (Cameron and Trivedi, 2013).".into()
+                    },
                 }],
                 "Deviance and AIC",
                 OUTPUT,
@@ -563,10 +619,18 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                     ),
                 });
             }
-            notes.push(Note {
-                tone: Tone::Plain,
-                lead: "Takes the Poisson spread as given:".into(),
-                text: "like the SEs, the test assumes the counts vary about as much as their expected values. If they vary more, the drop looks larger than it should; the Dispersion tile gives a number to look at.".into(),
+            notes.push(if f.is_negbin() {
+                Note {
+                    tone: Tone::Plain,
+                    lead: "Takes theta as given:".into(),
+                    text: "like the SEs, the test holds theta at its estimate; the model with no predictors is fitted with the same theta. The Theta tile says how much the counts spread beyond Poisson.".into(),
+                }
+            } else {
+                Note {
+                    tone: Tone::Plain,
+                    lead: "Takes the Poisson spread as given:".into(),
+                    text: "like the SEs, the test assumes the counts vary about as much as their expected values. If they vary more, the drop looks larger than it should; the Dispersion tile gives a number to look at.".into(),
+                }
             });
             (
                 "Likelihood-ratio test",
@@ -654,6 +718,55 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 vec![CAMERON, HILBE],
             )
         }
+        Measure::Theta => {
+            let th = f.theta?;
+            let mut readings = vec![Reading {
+                value: shown,
+                caption: "theta".into(),
+                text: format!(
+                    "How far the counts spread beyond Poisson. A row's variance is its expected count plus the square of that over theta, so a smaller theta is more spread; a very large theta is a Poisson model.{}",
+                    th.se.map_or_else(String::new, |se| format!(" Its standard error is {}.", num(se, places)))
+                ),
+            }];
+            if let (Some(lr), Some(p)) = (th.lr, th.lr_p) {
+                readings.push(Reading {
+                    value: num(lr, places),
+                    caption: "LR χ² against Poisson".into(),
+                    text: format!(
+                        "Twice the gap between this model's log likelihood and a Poisson model's of the same formula, on 1 degree of freedom. Its p-value is halved, as the Poisson model sits on the edge of the negative binomial (theta at infinity): {}.",
+                        p_label(p)
+                    ),
+                });
+            }
+            let mut notes = vec![Note {
+                tone: Tone::Plain,
+                lead: "Not the dispersion:".into(),
+                text: "the negative binomial model already allows the variance to grow with the mean, so its Pearson χ² / df, about 1 when the model fits, is among the checks, not a tile.".into(),
+            }];
+            if let (Some(lr), Some(p)) = (th.lr, th.lr_p) {
+                notes.push(Note {
+                    tone: Tone::Good,
+                    lead: "Report:".into(),
+                    text: format!(
+                        "θ = {}{}; LR χ²(1) = {} against Poisson, {}.",
+                        num(th.value, places),
+                        th.se.map_or_else(String::new, |se| format!(" (SE {})", num(se, places))),
+                        num(lr, places),
+                        apa_p(p)
+                    ),
+                });
+            }
+            (
+                "Theta",
+                "how far the counts spread beyond Poisson",
+                format!("Theta is {}: the larger it is, the closer the counts are to a Poisson model's.", num(th.value, places)),
+                readings,
+                notes,
+                "Theta",
+                EXAMPLE,
+                vec![crate::poisson::HILBE_NB, VENABLES_RIPLEY, CAMERON],
+            )
+        }
         Measure::Rows => {
             let mut readings = vec![Reading {
                 value: shown,
@@ -696,7 +809,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 vec![Note {
                     tone: Tone::Plain,
                     lead: "Worth looking at:".into(),
-                    text: "the counts themselves. How many are 0, and how far apart the small and the large ones are, show whether a Poisson model's shape suits them; the Dispersion tile gives the spread as one number.".into(),
+                    text: "the counts themselves. How many are 0, and how far apart the small and the large ones are, show whether the model's shape suits them; the Theta or Dispersion tile gives the spread as one number.".into(),
                 }],
                 "Rows used",
                 EXAMPLE,
@@ -715,7 +828,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         readings,
         table: None,
         notes,
-        read_more: manual(section),
+        read_more: manual(f, section),
         elsewhere,
         sources,
         actions: Vec::new(),
@@ -725,6 +838,9 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
             Measure::Deviance => crate::rocky::misfit(),
             Measure::Aic => crate::rocky::simplest(),
             Measure::Lr => crate::rocky::whole_plan(f.lr_p.is_some_and(|p| p < 0.05)),
+            Measure::Theta => crate::rocky::extra_spread(
+                f.theta.is_some_and(|t| t.lr_p.is_some_and(|p| p < 0.05)),
+            ),
             Measure::Dispersion => match f.pearson_per_df() {
                 Some(r) => crate::rocky::count_spread(r > 1.5, r < 1.0 / 1.5),
                 None => String::new(),
