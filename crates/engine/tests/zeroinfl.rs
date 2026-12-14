@@ -371,7 +371,7 @@ fn a_zero_inflated_models_checks_are_rs_numbers() {
 }
 
 #[test]
-fn a_zero_inflated_poisson_model_has_no_theta_and_the_shelf_and_compare_stay_out() {
+fn a_zero_inflated_poisson_model_has_no_theta_and_a_zero_part_without_figures() {
     let Some(mut e) = engine() else { return };
     run(&mut e, DATA);
     let (c, z) = parts(&mut e, "summary(fitp)");
@@ -397,7 +397,15 @@ fn a_zero_inflated_poisson_model_has_no_theta_and_the_shelf_and_compare_stay_out
             .any(|n| n.text.contains("zero-inflated Poisson")),
         "{t:?}"
     );
-    // the shelf and Compare models are on hold
-    assert!(rcraft_engine::visuals::offered(&c).is_empty());
-    assert!(rcraft_engine::visuals::why_none(&c).contains("zero-inflated"));
+    // the zero part has a predictor the count part lacks, so the shelf has
+    // the two tiles that need no setting of both parts; the zero part has none
+    assert_eq!(
+        rcraft_engine::visuals::offered(&c),
+        vec![
+            rcraft_engine::visuals::Viz::RateRatio,
+            rcraft_engine::visuals::Viz::RateTable
+        ]
+    );
+    assert!(rcraft_engine::visuals::offered(&z).is_empty());
+    assert!(rcraft_engine::visuals::why_none(&z).contains("count part"));
 }

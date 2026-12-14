@@ -208,8 +208,9 @@ pub fn predictors(f: &LmFacts) -> Vec<&TermFacts> {
 /// The tiles this model gets: those the model's numbers can draw, and only
 /// when R sent the model's object or call (the code needs one).
 pub fn offered(f: &LmFacts) -> Vec<Viz> {
-    // a zero-inflated model's shelf is on hold (P8.7o zero-inflated)
-    if f.is_zeroinfl() || f.is_zero_part() {
+    // a zero-inflated model's figures are on its count part's table; the
+    // zero part's table has none
+    if f.is_zero_part() {
         return Vec::new();
     }
     if f.is_logistic() {
@@ -903,8 +904,11 @@ pub const ELSEWHERE: Elsewhere = Elsewhere {
 /// What a tile cannot be drawn without, for the line under the shelf when
 /// the shelf is empty.
 pub fn why_none(f: &LmFacts) -> &'static str {
-    if f.is_zeroinfl() || f.is_zero_part() {
-        return "The figures for a zero-inflated model are on hold.";
+    if f.is_zero_part() {
+        return "The figures for a zero-inflated model are on its count part's table.";
+    }
+    if f.is_zeroinfl() {
+        return "The shelf is for a zero-inflated model without weights, whose fit RCraft could find again, and whose zero part has an intercept and only predictors the count part has.";
     }
     if fit_of(f).line().is_none() && (f.is_logistic() || f.is_count()) {
         "The shelf needs the model saved as an object, as in fit <- glm(...) then summary(fit)."
