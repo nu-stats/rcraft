@@ -45,6 +45,33 @@ A zero-inflated model has more numbers than the model without a zero part, and m
 
 Sources: Lambert (1992), Zeileis, Kleiber and Jackman (2008), Vuong (1989), Cameron and Trivedi (2013), Hilbe (2011, 2014), Agresti (2013), and the ASA statement on p-values (Wasserstein and Lazar, 2016).
 
+## Visualizations
+
+Under the model checks of the **count part's table** a **Visualizations** shelf shows the same five tiles as for a Poisson model: **Rate ratios**, **Expected count** along a predictor, **Count at chosen levels**, the **Table for a paper** and **What would it predict?**. The zero part's table has none; its figures are on the count part's. The shelf needs what Model checks needs (a zero-inflated model RCraft can see, fitted without weights). The tiles of expected counts also need every predictor to be a plain number, and the zero part to have an intercept and only predictors the count part has too, so that one setting of the sliders fills both parts; a tile that cannot be drawn says why under the shelf. Click a tile to open its card: the figure, what it shows for your model, then **How to read it**, the R it adds to your Script, and **Add to Results**, **Save as PNG**, **Save as PDF** and **Copy R code**. The R is base R, so it runs in plain R as it stands.
+
+What differs from a Poisson model:
+
+- **Expected count** is the count part's mean times the chance of not being an always-zero case, so it counts the cases that can only show 0. It is worked on the log scale from both parts' coefficients and their joint covariance (the delta method), and the band is the 95% interval of that average. It need not bend the way a plain count model's line does, because both parts move with the predictors.
+- **Rate ratios** are the count part's: they compare cases that can have counts. What moves the chance of an always-zero case is in the zero part's odds ratios, in the **Table for a paper**.
+- **Table for a paper** has a block for each part, rate ratios for the count part and odds ratios for the zero part, with z, p and the 95% interval; a negative binomial model's note also gives theta.
+- **What would it predict?** The range 95% of single cases would fall in comes from a mix: with the chance of an always-zero case, a case is 0; otherwise it comes from the count part's Poisson (`qpois()`) or negative binomial (`qnbinom()` with theta) distribution. The range often starts at 0.
+- With an offset or an exposure every card and picture speaks of an **expected rate per unit of exposure**, as for a Poisson model. A zero part with its own offset has no shelf.
+
+Sources: Lambert (1992), Zeileis, Kleiber and Jackman (2008), Cameron and Trivedi (2013), Hilbe (2011, 2014), Gelman and Hill (2007), APA (2020).
+
+## Compare models
+
+Zero-inflated models are pinned and compared as Poisson ones are (see **Reading a Poisson model**): press **Pin** on the **Zero-inflated model, count part** line of each model's summary, then **Compare models (2) ›**. The kinds are never mixed: Poisson, negative binomial, linear, logistic and zero-inflated models are not compared with each other, and neither is a zero-inflated Poisson model with a zero-inflated negative binomial one. The card puts the models side by side:
+
+- **The table**: each term of both parts in one list, the count part's as `count: x` in log expected counts (with an offset, log rates) and the zero part's as `zero: x` in log odds of an always-zero case, each with R's stars and its standard error (a negative binomial model's `Log(theta)` last); then the log likelihood, Pearson's chi-square over its degrees of freedom, AIC, BIC and the rows used. The lowest AIC and BIC are in color; the log likelihood and the Pearson ratio name no best, since adding a term always raises the first.
+- **The likelihood-ratio test**: when each model is nested in the next (the columns of each part lie inside the larger model's, with the same counts, rows and offset), twice the rise in log likelihood is a chi-square with as many degrees of freedom as the parameters added to either part. A small p says the added terms raise the fit by more than chance would.
+- **AIC and BIC**: lower is better, for any models fitted to the same rows and outcome, nested or not (Burnham and Anderson, 2002).
+- **When the counts vary more than the model expects** (Pearson's chi-square over df above 1.5 for any model) the card says so; look at each model's Model checks first.
+
+Whether the zero part earns its place is a different question, which the Vuong check in Model checks asks of one model. The same checks as for linear models apply: models with different outcomes are not compared, and models that used different rows can be fitted again on the rows they share.
+
+Sources: Burnham and Anderson (2002), Akaike (1974), Schwarz (1978), Zeileis, Kleiber and Jackman (2008), Cameron and Trivedi (2013), Hilbe (2011, 2014).
+
 ## On hold
 
-The Visualizations shelf for a zero-inflated model, Compare models, hurdle models and a zero-inflated model with another link for the zero part are on hold.
+Hurdle models and a zero-inflated model with another link for the zero part are on hold.

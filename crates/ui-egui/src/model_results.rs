@@ -24,7 +24,7 @@ use rcraft_engine::explain::{
 use rcraft_engine::ResultTable;
 
 use crate::look::{self, Palette};
-use crate::result_table::{copy_table, cut_cell, decimals, SHOWN_ROWS};
+use crate::result_table::{copy_table, cut_cell_short, decimals, SHOWN_ROWS};
 
 /// An open card, where it was opened from, and the pane it belongs to.
 #[derive(Clone)]
@@ -522,7 +522,7 @@ pub fn show(
     let faded = look::mix(pal.text, pal.canvas, 45);
     let faded_link = look::mix(pal.link, pal.canvas, 45);
     let cell = |cells: &[String], i: usize| {
-        cut_cell(cells.get(i).map_or("", String::as_str), places).to_string()
+        cut_cell_short(cells.get(i).map_or("", String::as_str), places).to_string()
     };
     // a logistic or Poisson model reads its coefficients as ratios (P8.7o)
     let poisson = facts.is_count();
@@ -583,9 +583,7 @@ pub fn show(
                 shown.extend(computed(t));
                 shown
             }
-            None => (0..3)
-                .map(|j| cells.get(j).cloned().unwrap_or_default())
-                .collect(),
+            None => (0..3).map(|j| cell(cells, j)).collect(),
         };
         for (most, text) in chars.iter_mut().zip(&shown) {
             *most = (*most).max(len(text));
@@ -650,8 +648,8 @@ pub fn show(
                             // a coefficient R left out: its NAs, as R printed them
                             ui.label(RichText::new(name).monospace().color(pal.dim));
                             for j in 0..3 {
-                                let text = cells.get(j).map_or("", String::as_str);
-                                block(ui, width(j), lead(j, room_of(j), len(text)), |ui| {
+                                let text = cell(cells, j);
+                                block(ui, width(j), lead(j, room_of(j), len(&text)), |ui| {
                                     ui.label(RichText::new(text).monospace().color(pal.dim))
                                 });
                             }
