@@ -93,9 +93,8 @@ fn kind_word(kind: ModelKind) -> &'static str {
 /// The Pin and Compare models controls on a linear, logistic or Poisson
 /// model's line. The kinds are never pinned together.
 pub fn controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
-    // a negative binomial model cannot be pinned yet (on hold), and a zero
-    // part is pinned with its count part
-    if facts.is_negbin() || facts.is_zero_part() {
+    // a zero part is pinned with its count part
+    if facts.is_zero_part() {
         return;
     }
     let kept = pins(ui.ctx());

@@ -82,9 +82,9 @@ pub fn code(pins: &[Pin], common: bool, show: bool) -> Option<String> {
         ModelKind::Logistic => Family::Logistic,
         ModelKind::Poisson => Family::Poisson,
         ModelKind::ZeroInfl => Family::ZeroInfl,
-        // a negative binomial model is not compared yet (on hold), and a
-        // zero part is compared with its count part
-        ModelKind::NegBin | ModelKind::ZeroPart => return None,
+        ModelKind::NegBin => Family::NegBin,
+        // a zero part is compared with its count part
+        ModelKind::ZeroPart => return None,
     };
     let fits: Vec<Fit> = pins.iter().map(Pin::fit).collect();
     model_compare::compare(&fits, common, show, family)
@@ -140,6 +140,8 @@ pub fn kind_of(f: &CompareFacts) -> ModelKind {
         ModelKind::Logistic
     } else if f.is_poisson() {
         ModelKind::Poisson
+    } else if f.is_negbin() {
+        ModelKind::NegBin
     } else if f.is_zeroinfl() {
         ModelKind::ZeroInfl
     } else {
@@ -228,7 +230,7 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
     let ok = comparable(f);
     let pick = |v: &[Option<f64>], lowest: bool| if ok { best_of(v, lowest) } else { None };
     let kind = kind_of(f);
-    let mut fit = if kind == ModelKind::ZeroInfl {
+    let mut fit = if matches!(kind, ModelKind::ZeroInfl | ModelKind::NegBin) {
         // the log likelihood always rises when a term is added, so it names no best
         let ll = col(|m| m.log_lik);
         let disp = col(|m| m.dispersion);
@@ -454,7 +456,8 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
     let kind = kind_of(f);
     // logistic and Poisson models are worked by the likelihood-ratio test
     let logistic = kind != ModelKind::Linear;
-    let zero_inflated = kind == ModelKind::ZeroInfl;
+    // these two have a log likelihood and no deviance to compare
+    let zero_inflated = matches!(kind, ModelKind::ZeroInfl | ModelKind::NegBin);
     let (test, test_lead, r2) = if zero_inflated {
         (
             "likelihood-ratio test",
@@ -497,7 +500,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
         out.push(note(
             Tone::Warn,
             "Not the same kind of model.",
-            "Linear, logistic, Poisson and zero-inflated models are not compared with each other (nor a zero-inflated Poisson model with a zero-inflated negative binomial one): their fit measures and tests are worked on different scales. Pin models of one kind.",
+            "Linear, logistic, Poisson, negative binomial and zero-inflated models are not compared with each other (nor a zero-inflated Poisson model with a zero-inflated negative binomial one): their fit measures and tests are worked on different scales. Pin models of one kind.",
         ));
         return out;
     }
@@ -712,6 +715,11 @@ pub fn read_more() -> ManualLink {
 pub fn read_more_for(kind: ModelKind) -> ManualLink {
     if kind == ModelKind::ZeroInfl {
         crate::zeroinfl::manual("Compare models")
+    } else if kind == ModelKind::NegBin {
+        ManualLink {
+            slug: crate::poisson::NEGBIN_MANUAL_PAGE,
+            label: "Reading a negative binomial model › Compare models".to_string(),
+        }
     } else {
         read_more()
     }

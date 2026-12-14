@@ -44,6 +44,15 @@ What differs from a Poisson model:
 
 Sources: Hilbe (2011, 2014), Cameron and Trivedi (2013), Gelman and Hill (2007), Gelman, Pasarica and Dodhia (2002), Kastellec and Leoni (2007), APA (2020).
 
+## Compare models
+
+Negative binomial models are pinned and compared as Poisson ones are (see **Reading a Poisson model**): press **Pin** on the **Negative binomial model** line of each model's summary, then **Compare models (2) ›**. The kinds are never mixed: Poisson, negative binomial, zero-inflated, linear and logistic models are not compared with each other. The card puts the models side by side:
+
+- **The table**: each term's estimate (a log expected count, or a log rate with an offset) with R's stars and its standard error, then the log likelihood, Pearson's chi-square over its degrees of freedom, AIC, BIC and the rows used. The lowest AIC and BIC are in color. The deviance is not shown: each model has its own theta, so deviances do not compare. The log likelihood and the Pearson ratio name no best, since adding a term always raises the first.
+- **The likelihood-ratio test**: when each model is nested in the next (the columns of one lie inside the larger model's, with the same rows and offset), twice the rise in log likelihood is a chi-square with as many degrees of freedom as the terms added. Each model keeps its own theta, as `anova()` in `MASS` does. A small p says the added terms raise the fit by more than chance would.
+- **AIC and BIC**: lower is better, for any models fitted to the same rows and outcome, nested or not (Burnham and Anderson, 2002).
+- **When the counts vary more than the model expects** (Pearson's chi-square over df above 1.5 for any model) the card says so; look at each model's Model checks first.
+
 ## On hold
 
-Compare models for a negative binomial model is on hold, as are a hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.
+A hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts are on hold.

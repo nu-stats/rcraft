@@ -38,6 +38,9 @@ pub enum Family {
     /// likelihood-ratio test worked on both parts together, the log
     /// likelihood and Pearson's chi-square over its degrees of freedom.
     ZeroInfl,
+    /// `MASS::glm.nb()`: the likelihood-ratio test on the log likelihood, the
+    /// log likelihood and Pearson's chi-square over its degrees of freedom.
+    NegBin,
 }
 
 /// The model as R code: its call, else its object.
@@ -170,7 +173,7 @@ const FACTS: &str = "  num <- function(x) if (length(x) == 1L && is.numeric(x) &
     line(\"compare\", length(models), @REFIT@)\n  \
     line(\"rows\", if (same_rows) \"same\" else \"differ\", num(length(every)))\n  \
     line(\"response\", if (same_response) \"same\" else \"differ\")\n  \
-    kind <- vapply(models, function(x) if (inherits(x, \"glm\")) paste(x$family$family, x$family$link) else if (inherits(x, \"zeroinfl\")) paste(\"zeroinfl\", x$dist) else class(x)[1L], \"\")\n  \
+    kind <- vapply(models, function(x) if (inherits(x, \"negbin\")) \"negbin log\" else if (inherits(x, \"glm\")) paste(x$family$family, x$family$link) else if (inherits(x, \"zeroinfl\")) paste(\"zeroinfl\", x$dist) else class(x)[1L], \"\")\n  \
     line(\"kind\", word(paste(unique(kind), collapse = \" + \")))\n  \
     for (i in seq_along(models)) {\n    \
     x <- models[[i]]\n    s <- summary(x)\n    \
@@ -287,6 +290,46 @@ const ZEROINFL: Kind = Kind {
     prelude: PRELUDE_ZEROINFL,
 };
 
+/// A negative binomial model's fit measures, as printed: the log likelihood
+/// (the deviance changes with each model's own theta, so it does not compare)
+/// and Pearson's chi-square over its degrees of freedom.
+const FIT_NEGBIN: &str = "fit <- vapply(models, function(x) {\n    \
+    c(sprintf(\"%.2f\", as.numeric(stats::logLik(x))), sprintf(\"%.2f\", sum(stats::residuals(x, \"pearson\")^2) / x$df.residual),\n      \
+    sprintf(\"%.2f\", stats::AIC(x)), sprintf(\"%.2f\", stats::BIC(x)), sprintf(\"%d\", as.integer(stats::nobs(x))))\n  }, character(5L))\n  \
+    fit <- data.frame(Measure = c(\"Log likelihood\", \"Pearson chi-squared / df\", \"AIC\", \"BIC\", \"Rows used\"), fit, check.names = FALSE)\n  ";
+
+/// The likelihood-ratio test of each negative binomial model against the one
+/// before it, from the log likelihoods (each model has its own theta, which
+/// counts as a parameter in both); the columns of `anova(..., test = "Chisq")`.
+const PRELUDE_NEGBIN: &str = "  nb_lrt <- function(ms) {\n    \
+    ll <- vapply(ms, function(m) as.numeric(stats::logLik(m)), 1)\n    \
+    k <- vapply(ms, function(m) attr(stats::logLik(m), \"df\"), 1)\n    \
+    lr <- c(NA, 2 * diff(ll))\n    \
+    df <- c(NA, diff(k))\n    \
+    data.frame(`Resid. Df` = vapply(ms, function(m) m$df.residual, 1), Df = df, Deviance = lr,\n      \
+    `Pr(>Chi)` = stats::pchisq(lr, df, lower.tail = FALSE), check.names = FALSE)\n  }\n";
+
+/// A negative binomial model is compared by the likelihood-ratio test on the
+/// log likelihoods (`nb_lrt`); like a zero-inflated model it has no deviance
+/// to compare, and its dispersion is Pearson's chi-square over the residual
+/// degrees of freedom.
+const NEGBIN: Kind = Kind {
+    anova: LOGISTIC.anova,
+    test: LOGISTIC.test,
+    test_capital: LOGISTIC.test_capital,
+    r2: "log likelihood",
+    fit: FIT_NEGBIN,
+    r2_facts: "\"NA\", \"NA\", \"NA\"",
+    disp: POISSON.disp,
+    step: LOGISTIC.step,
+    rank: "attr(stats::logLik(x), \"df\")",
+    nobs: LINEAR.nobs,
+    inside: INSIDE_GLM,
+    test_code: "nb_lrt(unname(models[ord]))",
+    coef: LINEAR.coef,
+    prelude: PRELUDE_NEGBIN,
+};
+
 /// The R that compares `models` (two to [`MAX_MODELS`], each its call or
 /// object). `show` gives the version a reader runs, printed as R prints it;
 /// without it the version that prints the numbers, one line each, for the
@@ -317,6 +360,7 @@ pub fn compare(models: &[Fit], common: bool, show: bool, family: Family) -> Opti
         Family::Logistic => &LOGISTIC,
         Family::Poisson => &POISSON,
         Family::ZeroInfl => &ZEROINFL,
+        Family::NegBin => &NEGBIN,
     };
     let tail = if show {
         SHOW.replace("@FIT@", k.fit)
@@ -513,5 +557,22 @@ mod tests {
         // the other families keep their own tests
         let lm = compare(&models, false, true, Family::Linear).unwrap_or_default();
         assert!(lm.contains("do.call(stats::anova, unname(models[ord]))"));
+    }
+
+    #[test]
+    fn negative_binomial_models_are_tested_on_their_log_likelihoods() {
+        let nb = "glm.nb(formula = art ~ fem, data = bio)";
+        let big = "glm.nb(formula = art ~ fem + ment, data = bio)";
+        let models = [fit(nb), fit(big)];
+        let show = compare(&models, false, true, Family::NegBin).unwrap_or_default();
+        assert!(show.contains("nb_lrt(unname(models[ord]))"), "{show}");
+        assert!(show.contains("Log likelihood") && show.contains("stats::nobs"));
+        assert!(!show.contains("x$deviance") && !show.contains("zi_"));
+        let facts = compare(&models, true, false, Family::NegBin).unwrap_or_default();
+        assert!(facts.contains("negbin log"), "{facts}");
+        assert!(
+            facts.contains("common_rows") && !facts.contains("@"),
+            "{facts}"
+        );
     }
 }

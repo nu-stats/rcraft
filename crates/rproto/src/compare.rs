@@ -145,8 +145,19 @@ impl CompareFacts {
     pub fn kind_same(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "" | "lm" | "binomial logit" | "poisson log" | "zeroinfl poisson" | "zeroinfl negbin"
+            "" | "lm"
+                | "binomial logit"
+                | "poisson log"
+                | "negbin log"
+                | "zeroinfl poisson"
+                | "zeroinfl negbin"
         )
+    }
+
+    /// Whether every model is a negative binomial regression (`MASS::glm.nb`,
+    /// log link).
+    pub fn is_negbin(&self) -> bool {
+        self.kind == "negbin log"
     }
 
     /// Whether every model is a zero-inflated regression (`pscl::zeroinfl`),
@@ -394,5 +405,15 @@ mod tests {
         let mixed = LOGIT.replace("binomial logit\n", "zeroinfl poisson + zeroinfl negbin\n");
         let f = parse_compare(&mixed).unwrap_or_default();
         assert!(!f.is_zeroinfl() && !f.kind_same());
+    }
+
+    #[test]
+    fn negative_binomial_models_read_back_as_their_own_kind() {
+        let nb = LOGIT.replace("binomial logit\n", "negbin log\n");
+        let f = parse_compare(&nb).unwrap_or_default();
+        assert!(f.is_negbin() && f.kind_same() && !f.is_poisson() && !f.is_zeroinfl());
+        let mixed = LOGIT.replace("binomial logit\n", "negbin log + poisson log\n");
+        let f = parse_compare(&mixed).unwrap_or_default();
+        assert!(!f.is_negbin() && !f.kind_same());
     }
 }

@@ -822,3 +822,136 @@ fn zero_inflated_models_with_an_offset_and_missing_values_are_compared_fairly() 
     assert_eq!(f.rows_common, Some(237.0));
     assert!(compare::can_refit(&pins));
 }
+
+fn nb_pin(call: &str, data: &str, formula: &str) -> Pin {
+    Pin {
+        kind: rcraft_rproto::model::ModelKind::NegBin,
+        ..pin(call, data, formula)
+    }
+}
+
+const NB_DATA: &str = "suppressMessages(library(MASS)); set.seed(11); n <- 200; \
+    d <- data.frame(x = rnorm(n), w = rnorm(n), z = rnorm(n), expo = runif(n, 1, 5)); \
+    d$y <- rnbinom(n, mu = exp(0.3 + 0.5 * d$x + 0.3 * d$w) * d$expo, size = 3)";
+
+/// Negative binomial models: each pinned model's coefficients, log likelihood,
+/// AIC, BIC and Pearson ratio are R's, and the likelihood-ratio test of nested
+/// models is twice the rise in log likelihood, each model with its own theta
+/// (it agrees with `anova()` of the models).
+#[test]
+fn nested_negative_binomial_models_give_the_likelihood_ratio_test() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    run(&mut e, NB_DATA);
+    let (c1, c2, c3) = (
+        "glm.nb(formula = y ~ x, data = d)",
+        "glm.nb(formula = y ~ x + w, data = d)",
+        "glm.nb(formula = y ~ x + w + z, data = d)",
+    );
+    let pins = [
+        nb_pin(c1, "d", "y ~ x"),
+        nb_pin(c2, "d", "y ~ x + w"),
+        nb_pin(c3, "d", "y ~ x + w + z"),
+    ];
+    let f = facts(&mut e, &pins, false);
+    assert!(f.is_negbin() && f.kind_same() && f.rows_same, "{f:?}");
+    assert!(!f.is_poisson() && !f.is_logistic() && !f.is_zeroinfl());
+    assert_eq!(f.nested, [1, 2, 3], "{f:?}");
+    run(&mut e, &format!("g1 <- {c1}; g2 <- {c2}; g3 <- {c3}"));
+    let nan = f64::NAN;
+    run(&mut e, "a <- anova(g1, g2, g3)");
+    for (k, row) in [2usize, 3].iter().enumerate() {
+        let s = f.steps.get(k).cloned().unwrap_or_else(|| the_step(&f));
+        near(s.f, number(&mut e, &format!("a[{row}, 7]")));
+        near(s.df, number(&mut e, &format!("a[{row}, 6]")));
+        near(s.p, number(&mut e, &format!("a[{row}, 8]")));
+        assert_eq!(s.sum_sq, None);
+    }
+    for (i, name) in [(1usize, "g1"), (2, "g2"), (3, "g3")] {
+        let m = f.model(i).cloned().unwrap_or_default();
+        near(
+            m.log_lik.unwrap_or(nan),
+            number(&mut e, &format!("as.numeric(logLik({name}))")),
+        );
+        near(
+            m.dispersion.unwrap_or(nan),
+            number(
+                &mut e,
+                &format!("sum(residuals({name}, 'pearson')^2) / {name}$df.residual"),
+            ),
+        );
+        near(
+            m.aic.unwrap_or(nan),
+            number(&mut e, &format!("AIC({name})")),
+        );
+        near(
+            m.bic.unwrap_or(nan),
+            number(&mut e, &format!("BIC({name})")),
+        );
+        assert_eq!((m.r2, m.adj_r2), (None, None));
+    }
+    let m3 = f.model(3).cloned().unwrap_or_default();
+    let get = |name: &str| m3.coefs.iter().find(|c| c.name == name).cloned();
+    near(
+        get("x").map_or(nan, |c| c.estimate),
+        number(&mut e, "coef(g3)[['x']]"),
+    );
+    near(
+        get("z").map_or(nan, |c| c.se),
+        number(&mut e, "summary(g3)$coefficients['z', 2]"),
+    );
+
+    let t = compare::table(&f, 2);
+    assert_eq!(t.kind, rcraft_rproto::model::ModelKind::NegBin);
+    let names: Vec<&str> = t.fit.iter().map(|r| r.name).collect();
+    assert_eq!(
+        names,
+        [
+            "Log likelihood",
+            "Pearson χ² / df",
+            "AIC",
+            "BIC",
+            "Rows used"
+        ]
+    );
+    let text = words(&f);
+    assert!(
+        text.contains("raise the log likelihood") && !text.contains("lower the deviance"),
+        "{text}"
+    );
+    // a Poisson model beside them is not the same kind
+    let mixed = [
+        nb_pin(c1, "d", "y ~ x"),
+        Pin {
+            kind: rcraft_rproto::model::ModelKind::Poisson,
+            ..pin(
+                "glm(formula = y ~ x, family = poisson, data = d)",
+                "d",
+                "y ~ x",
+            )
+        },
+    ];
+    assert!(compare::code(&mixed, false, false).is_none());
+}
+
+/// Rows with a missing predictor differ between the models, and one data
+/// frame lets them be fitted again on the rows they share.
+#[test]
+fn negative_binomial_models_with_missing_values_are_compared_fairly() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    run(&mut e, NB_DATA);
+    run(&mut e, "d$w[c(3, 9, 40)] <- NA");
+    let (a, b) = (
+        "glm.nb(formula = y ~ x, data = d)",
+        "glm.nb(formula = y ~ x + w, data = d)",
+    );
+    let pins = [nb_pin(a, "d", "y ~ x"), nb_pin(b, "d", "y ~ x + w")];
+    let f = facts(&mut e, &pins, false);
+    assert!(f.is_negbin() && !f.rows_same, "{f:?}");
+    assert!(f.nested.is_empty(), "{f:?}");
+    let f = facts(&mut e, &pins, true);
+    assert!(f.is_negbin() && f.rows_same && f.refit, "{f:?}");
+    assert_eq!(f.nested, [1, 2], "{f:?}");
+    assert_eq!(f.model(1).and_then(|m| m.n), Some(197.0));
+}
