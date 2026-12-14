@@ -42,12 +42,24 @@ pub(crate) trait PickLater {
     /// one folder in R's file system. Desktop picks one file: the others are
     /// on the disk already.
     fn pick_files_or_later(self) -> Option<PathBuf>;
+    /// Where to save: desktop asks with the system's save dialog. A browser
+    /// cannot ask; it returns the file name the dialog suggests, and the
+    /// file is then downloaded under it ([`write_file`], or [`download`]
+    /// for a file R writes).
+    fn save_file_or_name(self) -> Option<PathBuf>;
 }
 
 /// The bytes of a file (on desktop, read from the disk; in a browser, one
 /// the user gave).
 pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     current::read_file(path)
+}
+
+/// Writes `bytes` to the file at `path`. In a browser the page downloads
+/// them instead, under the file's name: RCraft's own files cannot reach the
+/// user's disk there.
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    current::write_file(path, bytes)
 }
 
 /// Whether a file or a folder is there (in a browser, one the user gave).
@@ -237,6 +249,9 @@ mod desktop {
         fn pick_files_or_later(self) -> Option<PathBuf> {
             self.pick_file()
         }
+        fn save_file_or_name(self) -> Option<PathBuf> {
+            self.save_file()
+        }
     }
 
     pub(super) fn is_file(path: &Path) -> bool {
@@ -245,6 +260,10 @@ mod desktop {
 
     pub(super) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         std::fs::read(path)
+    }
+
+    pub(super) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::write(path, bytes)
     }
 
     pub(super) fn exists(path: &Path) -> bool {
@@ -376,6 +395,9 @@ mod web {
         /// lists those files first (as desktop's first filter does) and
         /// offers all files as well.
         endings: Vec<String>,
+        /// The file name the dialog suggests: in a browser, the name a
+        /// saved file is downloaded under.
+        name: Option<String>,
     }
 
     impl FileDialog {
@@ -398,7 +420,8 @@ mod web {
         pub(crate) fn set_directory<P: AsRef<Path>>(self, _dir: P) -> Self {
             self
         }
-        pub(crate) fn set_file_name(self, _name: impl Into<String>) -> Self {
+        pub(crate) fn set_file_name(mut self, name: impl Into<String>) -> Self {
+            self.name = Some(name.into());
             self
         }
         pub(crate) fn set_title(self, _title: impl Into<String>) -> Self {
@@ -433,6 +456,12 @@ mod web {
         fn pick_files_or_later(self) -> Option<PathBuf> {
             choose(&self, Take::Several);
             None
+        }
+        /// The suggested name: the browser downloads the file under it.
+        fn save_file_or_name(self) -> Option<PathBuf> {
+            Some(PathBuf::from(
+                self.name.unwrap_or_else(|| "download".into()),
+            ))
         }
     }
 
@@ -764,6 +793,14 @@ mod web {
 
     pub(super) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         bytes_of(path).map(|b| b.to_vec()).ok_or_else(missing)
+    }
+
+    /// The page downloads the bytes under the file's name.
+    pub(super) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let name = path
+            .file_name()
+            .map_or_else(|| "download".into(), |n| n.to_string_lossy().into_owned());
+        download(&name, bytes).map_err(std::io::Error::other)
     }
 
     pub(super) fn exists(path: &Path) -> bool {

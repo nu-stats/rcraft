@@ -100,7 +100,7 @@ impl ScriptFile {
         let crlf = if self.path.as_deref() == Some(path) {
             self.crlf
         } else {
-            std::fs::read(path)
+            crate::platform::read_file(path)
                 .map(|b| b.windows(2).any(|w| w == b"\r\n"))
                 .unwrap_or(false)
         };
@@ -109,7 +109,9 @@ impl ScriptFile {
         } else {
             text.to_string()
         };
-        std::fs::write(path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+        // a browser downloads the script under its name
+        crate::platform::write_file(path, body.as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         self.path = Some(path.to_path_buf());
         self.saved = text.to_string();
         self.crlf = crlf;
