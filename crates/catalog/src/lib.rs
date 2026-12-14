@@ -43,6 +43,7 @@ pub mod stats;
 pub mod survey;
 pub mod survival;
 pub mod timeseries;
+pub mod zeroinfl_checks;
 
 /// Where an entry sits in the menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

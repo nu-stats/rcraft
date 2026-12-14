@@ -122,6 +122,14 @@ pub enum ModelKind {
     /// `MASS::glm.nb` with the log link (P8.7o negative binomial): the
     /// `kind negbin` lines, a Poisson model's with `theta` besides.
     NegBin,
+    /// `pscl::zeroinfl` with the logit link for the zero part (P8.7o
+    /// zero-inflated): the `kind zeroinfl` lines hold the count part (log
+    /// link, Poisson or, with `theta`, negative binomial), whose terms are
+    /// rate ratios.
+    ZeroInfl,
+    /// The zero-inflation part of the same model: the `kind zeropart` lines,
+    /// whose terms are log odds of being a case that can only show 0.
+    ZeroPart,
 }
 
 /// A negative binomial model's theta (P8.7o negative binomial): the size
@@ -135,6 +143,16 @@ pub struct Theta {
     pub se: Option<f64>,
     pub lr: Option<f64>,
     pub lr_p: Option<f64>,
+}
+
+/// A zero-inflated model's share of cases the zero part says can only show
+/// 0 (P8.7o zero-inflated): the average over the rows, and the smallest and
+/// largest row's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ZeroShare {
+    pub mean: f64,
+    pub min: f64,
+    pub max: f64,
 }
 
 /// The counts a Poisson model's outcome holds, in the rows used (P8.7o
@@ -281,6 +299,11 @@ pub struct LmFacts {
     pub obs_x: Vec<(String, Vec<f64>)>,
     /// A negative binomial model's theta (P8.7o negative binomial).
     pub theta: Option<Theta>,
+    /// A zero-inflated model's chance of an always-zero case (P8.7o
+    /// zero-inflated).
+    pub zero_share: Option<ZeroShare>,
+    /// A zero-inflated model's log likelihood and the numbers it estimated.
+    pub loglik: Option<(f64, f64)>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -340,10 +363,13 @@ pub enum CheckKind {
     /// A negative binomial model (P8.7o negative binomial): theta, and the
     /// likelihood-ratio test of the extra spread against a Poisson model.
     Theta,
+    /// A zero-inflated model (P8.7o zero-inflated): whether the zero part is
+    /// needed, Vuong's test of the model against the same counts without it.
+    Inflation,
 }
 
 impl CheckKind {
-    pub const ALL: [CheckKind; 14] = [
+    pub const ALL: [CheckKind; 15] = [
         CheckKind::Spread,
         CheckKind::Normal,
         CheckKind::Form,
@@ -358,6 +384,7 @@ impl CheckKind {
         CheckKind::Zeros,
         CheckKind::Offset,
         CheckKind::Theta,
+        CheckKind::Inflation,
     ];
 
     fn from_word(word: &str) -> Option<CheckKind> {
@@ -376,6 +403,7 @@ impl CheckKind {
             "zeros" => CheckKind::Zeros,
             "offset" => CheckKind::Offset,
             "theta" => CheckKind::Theta,
+            "inflation" => CheckKind::Inflation,
             _ => return None,
         })
     }
@@ -499,7 +527,24 @@ impl LmFacts {
     /// Whether these are a model of counts, Poisson or negative binomial:
     /// the same cards, each with its own words for the spread.
     pub fn is_count(&self) -> bool {
-        self.is_poisson() || self.is_negbin()
+        self.is_poisson() || self.is_negbin() || self.is_zeroinfl()
+    }
+
+    /// Whether these are the count part of a zero-inflated model (P8.7o
+    /// zero-inflated).
+    pub fn is_zeroinfl(&self) -> bool {
+        self.kind == ModelKind::ZeroInfl
+    }
+
+    /// Whether these are the zero part of a zero-inflated model.
+    pub fn is_zero_part(&self) -> bool {
+        self.kind == ModelKind::ZeroPart
+    }
+
+    /// Whether the counts of a zero-inflated model are negative binomial
+    /// (it has a theta) and not Poisson.
+    pub fn is_zinb(&self) -> bool {
+        self.is_zeroinfl() && self.theta.is_some()
     }
 
     /// The residual deviance over the residual degrees of freedom.
@@ -588,6 +633,8 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     Some("logit") => Some(ModelKind::Logistic),
                     Some("poisson") => Some(ModelKind::Poisson),
                     Some("negbin") => Some(ModelKind::NegBin),
+                    Some("zeroinfl") => Some(ModelKind::ZeroInfl),
+                    Some("zeropart") => Some(ModelKind::ZeroPart),
                     _ => None,
                 }
             }
@@ -614,6 +661,22 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     lr,
                     lr_p,
                 });
+            }
+            "zshare" => {
+                let (mean, min, max) = (number(next()), number(next()), number(next()));
+                if let (Some(mean), Some(min), Some(max)) = (mean, min, max) {
+                    if (0.0..=1.0).contains(&min) && min <= mean && mean <= max && max <= 1.0 {
+                        facts.zero_share = Some(ZeroShare { mean, min, max });
+                    }
+                }
+            }
+            "loglik" => {
+                let (value, df) = (number(next()), number(next()));
+                if let (Some(value), Some(df)) = (value, df) {
+                    if df >= 1.0 {
+                        facts.loglik = Some((value, df));
+                    }
+                }
             }
             "pearson" => facts.pearson = number(next()).filter(|x| *x >= 0.0),
             "counts" => {
@@ -1178,5 +1241,42 @@ mod tests {
         assert!(
             parse_lm("kind\tpoisson\nterm\tx\t1\t1\t1\t0.5\t0\t2").is_some_and(|f| f.is_count())
         );
+    }
+
+    #[test]
+    fn a_zero_inflated_models_two_parts_and_their_numbers_are_read() {
+        let term = "term\tx\t1\t1\t1\t0.5\t0\t2\n";
+        let f = parse_lm(&format!(
+            "kind\tzeroinfl\n{term}theta\t2.3\t0.5\tNA\tNA\nzshare\t0.3\t0.1\t0.7\nloglik\t-614.8\t5\ncheck\tinflation\tlook\t-1.2\t0.11\t3\t5\t-1.5\t\n"
+        ))
+        .unwrap_or_default();
+        assert!(f.is_zeroinfl() && f.is_zinb() && f.is_count() && !f.is_poisson());
+        assert!(!f.is_zero_part() && !f.is_negbin() && !f.is_logistic());
+        assert_eq!(
+            f.zero_share,
+            Some(ZeroShare {
+                mean: 0.3,
+                min: 0.1,
+                max: 0.7
+            })
+        );
+        assert_eq!(f.loglik, Some((-614.8, 5.0)));
+        assert_eq!(
+            f.check(CheckKind::Inflation).map(|c| c.status),
+            Some(CheckStatus::Look)
+        );
+        // without a theta it is the Poisson counts
+        let p = parse_lm(&format!("kind\tzeroinfl\n{term}")).unwrap_or_default();
+        assert!(p.is_zeroinfl() && !p.is_zinb());
+        // the zero part is its own model
+        let z = parse_lm(&format!("kind\tzeropart\n{term}")).unwrap_or_default();
+        assert!(z.is_zero_part() && !z.is_count());
+        // a share that is out of order or a log likelihood on no numbers is dropped
+        let bad = parse_lm(&format!(
+            "kind\tzeroinfl\n{term}zshare\t0.9\t0.1\t0.5\nloglik\t-3\t0\n"
+        ))
+        .unwrap_or_default();
+        assert_eq!((bad.zero_share, bad.loglik), (None, None));
+        assert_eq!(CheckKind::ALL.len(), 15);
     }
 }

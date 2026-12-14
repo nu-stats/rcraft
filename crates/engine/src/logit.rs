@@ -590,7 +590,8 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         | Measure::Sigma
         | Measure::F
         | Measure::Dispersion
-        | Measure::Theta => {
+        | Measure::Theta
+        | Measure::ZeroShare => {
             return None
         }
     };

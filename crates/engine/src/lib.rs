@@ -25,6 +25,7 @@ pub mod sources;
 pub mod transcript;
 pub mod visuals;
 pub mod workspace;
+pub mod zeroinfl;
 
 pub use engine::{Engine, EngineError, Polled, QueryId, QueryResult};
 pub use history::{CommandId, History, HistoryEntry, Outcome, Recall, Source};

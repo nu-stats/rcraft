@@ -81,8 +81,8 @@ pub fn code(pins: &[Pin], common: bool, show: bool) -> Option<String> {
         ModelKind::Linear => Family::Linear,
         ModelKind::Logistic => Family::Logistic,
         ModelKind::Poisson => Family::Poisson,
-        // a negative binomial model is not compared yet (on hold)
-        ModelKind::NegBin => return None,
+        // a negative binomial or zero-inflated model is not compared yet (on hold)
+        ModelKind::NegBin | ModelKind::ZeroInfl | ModelKind::ZeroPart => return None,
     };
     let fits: Vec<Fit> = pins.iter().map(Pin::fit).collect();
     model_compare::compare(&fits, common, show, family)
@@ -331,7 +331,7 @@ impl Table {
         }
         out.push_str(match self.kind {
             ModelKind::Logistic => "Note. Estimates are log odds; standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
-            ModelKind::Poisson | ModelKind::NegBin => "Note. Estimates are log expected counts (log rates when a model has an offset); standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
+            ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroInfl | ModelKind::ZeroPart => "Note. Estimates are log expected counts (log rates when a model has an offset); standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
             ModelKind::Linear => "Note. Standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
         });
         out
@@ -650,7 +650,7 @@ pub fn sources(kind: ModelKind) -> Vec<&'static str> {
     match kind {
         ModelKind::Linear => {}
         ModelKind::Logistic => out.extend([crate::logit::HOSMER, crate::logit::MCFADDEN]),
-        ModelKind::Poisson | ModelKind::NegBin => {
+        ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroInfl | ModelKind::ZeroPart => {
             out.extend([crate::poisson::CAMERON, crate::poisson::HILBE])
         }
     }

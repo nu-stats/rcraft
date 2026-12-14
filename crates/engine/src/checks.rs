@@ -17,7 +17,7 @@ pub use rcraft_rproto::model::{Case, Check, CheckKind, CheckStatus, Vif};
 
 use crate::explain::{
     in_model, manual, num, p_label, Card, Elsewhere, LmFacts, Note, Picture, PictureKind, Reading,
-    Remedy, Step, Tone, FOX,
+    Remedy, Step, Tone, Topic, FOX,
 };
 
 /// UCLA OARC's chapter on regression diagnostics (checked 2026-12-07; listed
@@ -60,6 +60,7 @@ pub fn name(kind: CheckKind) -> &'static str {
         CheckKind::Zeros => "Zeros",
         CheckKind::Offset => "Offset",
         CheckKind::Theta => "Extra spread",
+        CheckKind::Inflation => "Zero part",
     }
 }
 
@@ -79,6 +80,7 @@ pub fn test(kind: CheckKind) -> &'static str {
         CheckKind::Zeros => "Zero score test",
         CheckKind::Offset => "Named",
         CheckKind::Theta => "Likelihood ratio",
+        CheckKind::Inflation => "Vuong",
     }
 }
 
@@ -101,7 +103,7 @@ pub const SERIOUS_P: f64 = 0.001;
 /// [`SERIOUS_P`]; a VIF of 10 or more; a Cook's D over 1; fewer than 5 events
 /// per predictor; Pearson χ² / df of 2 or more (the standard errors at least
 /// 41% too small); rows the model calls certain (separation) always. The
-/// offset and the negative binomial's θ are named, never serious.
+/// offset, the negative binomial's θ and the zero part's Vuong test are named, never serious.
 pub fn serious(c: &Check) -> bool {
     if c.status != CheckStatus::Look {
         return false;
@@ -119,7 +121,7 @@ pub fn serious(c: &Check) -> bool {
         CheckKind::Events => c.number < 5.0,
         CheckKind::Dispersion => c.number >= 2.0,
         CheckKind::Separation => true,
-        CheckKind::Offset | CheckKind::Theta => false,
+        CheckKind::Offset | CheckKind::Theta | CheckKind::Inflation => false,
     }
 }
 
@@ -146,7 +148,7 @@ fn serious_rule(kind: CheckKind) -> Option<&'static str> {
         CheckKind::Pull | CheckKind::Influence => Some("a Cook's D over 1"),
         CheckKind::Events => Some("fewer than 5 events for each predictor"),
         CheckKind::Dispersion => Some("Pearson χ² / df of 2 or more"),
-        CheckKind::Separation | CheckKind::Offset | CheckKind::Theta => None,
+        CheckKind::Separation | CheckKind::Offset | CheckKind::Theta | CheckKind::Inflation => None,
     }
 }
 
@@ -167,6 +169,8 @@ fn soften(f: &LmFacts, kind: CheckKind, card: Option<Card>) -> Option<Card> {
         });
         let text = if kind == CheckKind::Theta {
             "Nothing is wrong: the model fits as well as a Poisson one would, and its estimates stand. No other way to fit it is suggested.".to_string()
+        } else if kind == CheckKind::Inflation {
+            "Nothing is wrong: the estimates stand, and the zero part adds little over a plain count model. No other way to fit it is suggested.".to_string()
         } else {
             format!(
                 "A mild flag: past its cut, but not far enough to change what the model says, so no other way to fit it is suggested.{rule}"
@@ -343,6 +347,9 @@ pub(crate) fn show_in_data(f: &LmFacts) -> Option<Remedy> {
 
 /// The "you could" steps of a check that is worth a look.
 pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
+    if f.is_zeroinfl() {
+        return crate::zeroinfl::remedies(f, kind);
+    }
     if f.is_count() {
         return crate::poisson_checks::remedies(f, kind);
     }
@@ -359,7 +366,8 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
         | CheckKind::Counts
         | CheckKind::Zeros
         | CheckKind::Offset
-        | CheckKind::Theta => Vec::new(),
+        | CheckKind::Theta
+        | CheckKind::Inflation => Vec::new(),
     };
     steps.into_iter().flatten().collect()
 }
@@ -371,7 +379,9 @@ fn the_rows(f: &LmFacts) -> String {
 
 /// The card for a check, or `None` when R sent none of that kind.
 pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
-    let card = if f.is_logistic() {
+    let card = if f.is_zeroinfl() {
+        crate::zeroinfl::card(f, &Topic::Check(kind), places)
+    } else if f.is_logistic() {
         crate::logit_checks::card(f, kind, places)
     } else if f.is_count() {
         crate::poisson_checks::card(f, kind, places)
@@ -407,7 +417,8 @@ pub(crate) fn lm_card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Car
         | CheckKind::Counts
         | CheckKind::Zeros
         | CheckKind::Offset
-        | CheckKind::Theta => {
+        | CheckKind::Theta
+        | CheckKind::Inflation => {
             return None;
         }
         CheckKind::Spread => {
@@ -612,7 +623,11 @@ pub fn p_meaning(kind: CheckKind, p: Option<f64>) -> String {
         CheckKind::Normal => "the misses were bell-shaped",
         CheckKind::Form => "a straight line fit",
         CheckKind::Logit => "the odds changed in a straight line",
-        CheckKind::Dispersion | CheckKind::Counts | CheckKind::Zeros | CheckKind::Theta => {
+        CheckKind::Dispersion
+        | CheckKind::Counts
+        | CheckKind::Zeros
+        | CheckKind::Theta
+        | CheckKind::Inflation => {
             return crate::poisson_checks::p_meaning(kind, p);
         }
         CheckKind::Offset
@@ -718,6 +733,12 @@ pub(crate) fn words(kind: CheckKind) -> Words {
             "Rates shift with a wrong exposure",
             "Unchanged by the offset itself",
         ),
+        CheckKind::Inflation => (
+            "The zero part earns its place",
+            "No clear gain over the same counts without a zero part",
+            "Unchanged: the count part is read as before",
+            "Close to those of the counts without a zero part when it adds little",
+        ),
         CheckKind::Theta => (
             "Counts spread beyond Poisson",
             "No clear extra spread over Poisson, so theta is poorly pinned down",
@@ -760,6 +781,9 @@ const KURTOSIS: f64 = 1.0;
 /// Why the check was flagged, or not, in a short phrase for the
 /// assumptions table: a link to its card.
 pub fn why(f: &LmFacts, kind: CheckKind) -> String {
+    if f.is_zeroinfl() {
+        return crate::zeroinfl::why(f, kind);
+    }
     let Some(c) = f.check(kind) else {
         return String::new();
     };
@@ -779,7 +803,8 @@ pub fn why(f: &LmFacts, kind: CheckKind) -> String {
         | CheckKind::Counts
         | CheckKind::Zeros
         | CheckKind::Offset
-        | CheckKind::Theta => {
+        | CheckKind::Theta
+        | CheckKind::Inflation => {
             return crate::poisson_checks::why(f, kind);
         }
         CheckKind::Spread => match (look, ratio) {
@@ -844,7 +869,8 @@ fn seen(f: &LmFacts, kind: CheckKind, places: usize) -> Option<String> {
         | CheckKind::Counts
         | CheckKind::Zeros
         | CheckKind::Offset
-        | CheckKind::Theta => {
+        | CheckKind::Theta
+        | CheckKind::Inflation => {
             return None;
         }
         CheckKind::Spread => {
@@ -973,7 +999,8 @@ pub(crate) fn picture(f: &LmFacts, kind: CheckKind) -> Option<Picture> {
         | CheckKind::Counts
         | CheckKind::Zeros
         | CheckKind::Offset
-        | CheckKind::Theta => {
+        | CheckKind::Theta
+        | CheckKind::Inflation => {
             return None;
         }
         CheckKind::Spread | CheckKind::Form => Picture {
@@ -1068,7 +1095,9 @@ pub struct Assumption {
 /// The assumptions table: a row for each check R sent, in the order of the
 /// chips, then independence, which comes from the design.
 pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
-    let mut rows = if f.is_logistic() {
+    let mut rows = if f.is_zeroinfl() {
+        crate::zeroinfl::assumptions(f)
+    } else if f.is_logistic() {
         crate::logit_checks::assumptions(f)
     } else if f.is_count() {
         crate::poisson_checks::assumptions(f)
@@ -1109,7 +1138,8 @@ fn lm_assumptions(f: &LmFacts) -> Vec<Assumption> {
             | CheckKind::Counts
             | CheckKind::Zeros
             | CheckKind::Offset
-            | CheckKind::Theta => None,
+            | CheckKind::Theta
+            | CheckKind::Inflation => None,
         };
         // a Try link only for a check that is worth a look
         let try_it = if c.status == CheckStatus::Look {

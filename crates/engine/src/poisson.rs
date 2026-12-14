@@ -71,7 +71,9 @@ pub(crate) const HILBE: &str =
 pub const NEGBIN_MANUAL_PAGE: &str = "u-reading-a-negative-binomial-model";
 
 pub(crate) fn manual(f: &LmFacts, section: &str) -> ManualLink {
-    if f.is_negbin() {
+    if f.is_zeroinfl() || f.is_zero_part() {
+        crate::zeroinfl::manual(section)
+    } else if f.is_negbin() {
         ManualLink {
             slug: NEGBIN_MANUAL_PAGE,
             label: format!("Reading a negative binomial model › {section}"),
@@ -340,6 +342,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         tone: Tone::Plain,
         lead: "Spread:".into(),
         text: match f.theta {
+            _ if f.is_zeroinfl() => "the SE and the interval are for the count part with the zero part held as estimated, and take the model's spread as given. The checks look at the spread and at the zeros.".into(),
             Some(th) if f.is_negbin() => format!(
                 "the SE and the interval take theta ({}) as known, though it was estimated from the same data, so they are a little narrower than they would be if its own uncertainty were counted. The Theta tile and the checks look at the spread.",
                 num(th.value, places)
@@ -816,9 +819,12 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                 vec![HILBE, CAMERON],
             )
         }
-        Measure::R2 | Measure::AdjR2 | Measure::Sigma | Measure::F | Measure::PseudoR2 => {
-            return None
-        }
+        Measure::R2
+        | Measure::AdjR2
+        | Measure::Sigma
+        | Measure::F
+        | Measure::PseudoR2
+        | Measure::ZeroShare => return None,
     };
     Some(Card {
         title: title.to_string(),
