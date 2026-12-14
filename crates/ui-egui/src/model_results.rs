@@ -1003,6 +1003,49 @@ pub(crate) fn tick(value: f64, span: f64) -> String {
     }
 }
 
+/// Round steps for an axis from `lo` to `hi`: about `want` of them, each 1,
+/// 2 or 5 times a power of ten, at multiples of the step (0, 10, 20, 30 and
+/// 1, 2, 3, 4, 5, never 12.5 or 0.1, 2.6, 5.2). Each comes with its text:
+/// as many decimals as the step needs, and a plain "0".
+pub(crate) fn round_ticks(lo: f64, hi: f64, want: f64) -> Vec<(f64, String)> {
+    if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+        return Vec::new();
+    }
+    let step = rcraft_engine::logit_visuals::nice_step((hi - lo) / want.max(1.0));
+    let places = if step >= 1.0 {
+        0
+    } else {
+        (-step.log10()).ceil().clamp(0.0, 6.0) as usize
+    };
+    let first = (lo / step - 1e-9).ceil();
+    let last = (hi / step + 1e-9).floor();
+    let mut out = Vec::new();
+    let mut k = first;
+    while k <= last && out.len() < 12 {
+        let v = k * step;
+        let text = if v.abs() < step * 1e-6 {
+            "0".to_string()
+        } else {
+            format!("{v:.places$}").replace('-', "−")
+        };
+        out.push((v, text));
+        k += 1.0;
+    }
+    out
+}
+
+/// The top of a count axis and its step: the step is round (1, 2 or 5 times
+/// a power of ten) and the top is a whole number of steps, four or so, that
+/// holds `y`.
+pub(crate) fn round_top(y: f64) -> (f64, f64) {
+    if !(y.is_finite() && y > 0.0) {
+        return (1.0, 0.25);
+    }
+    let step = rcraft_engine::logit_visuals::nice_step(y / 4.0);
+    let n = (y / step - 1e-9).ceil().max(1.0);
+    (n * step, step)
+}
+
 /// A check's picture (P8.7.2): its points or bars on a field, with its
 /// level line, its dashed Q–Q line, its smooth curve, and the marked points
 /// named. Drawn here from R's numbers; nothing is run again.
@@ -1435,6 +1478,38 @@ pub(crate) fn rocky_box(ui: &mut egui::Ui, pal: &Palette, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn words(t: Vec<(f64, String)>) -> Vec<String> {
+        t.into_iter().map(|(_, s)| s).collect()
+    }
+
+    #[test]
+    fn an_axis_takes_round_steps_and_writes_zero_plainly() {
+        assert_eq!(
+            words(round_ticks(0.056, 5.2, 4.0)),
+            ["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            words(round_ticks(0.0, 50.0, 4.0)),
+            ["0", "10", "20", "30", "40", "50"]
+        );
+        assert_eq!(
+            words(round_ticks(0.0, 0.8, 4.0)),
+            ["0", "0.2", "0.4", "0.6", "0.8"]
+        );
+        assert_eq!(
+            words(round_ticks(-2.0, 2.0, 4.0)),
+            ["−2", "−1", "0", "1", "2"]
+        );
+        assert!(round_ticks(1.0, 1.0, 4.0).is_empty());
+    }
+
+    #[test]
+    fn a_count_axis_tops_out_on_a_whole_number_of_round_steps() {
+        assert_eq!(round_top(7.7), (8.0, 2.0));
+        assert_eq!(round_top(46.0), (50.0, 10.0));
+        assert_eq!(round_top(0.0), (1.0, 0.25));
+    }
 
     #[test]
     fn the_outcome_line_says_which_rows() {

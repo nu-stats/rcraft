@@ -283,7 +283,7 @@ fn draw_count(ui: &mut egui::Ui, pal: &Palette, chart: &CountChart) {
         egui::pos2(outer.right() - 16.0 - key_w, outer.bottom() - 40.0),
     );
     let (x0, x1) = x_span(chart);
-    let top = nice_top(chart.y_top());
+    let (top, ystep) = crate::model_results::round_top(chart.y_top());
     let at = |x: f64, y: f64| {
         egui::pos2(
             plot.left() + ((x - x0) / (x1 - x0).max(1e-9)) as f32 * plot.width(),
@@ -292,26 +292,21 @@ fn draw_count(ui: &mut egui::Ui, pal: &Palette, chart: &CountChart) {
     };
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.field, 25));
-    for i in 0..5 {
-        let y = top * f64::from(i) / 4.0;
+    for (y, text) in crate::model_results::round_ticks(0.0, top, top / ystep) {
         painter.hline(plot.x_range(), at(x0, y).y, grid);
         painter.text(
             egui::pos2(plot.left() - 6.0, at(x0, y).y),
             egui::Align2::RIGHT_CENTER,
-            pv::count_text(y),
+            text,
             small.clone(),
             pal.dim,
         );
     }
-    for (x, align) in [
-        (x0, egui::Align2::LEFT_TOP),
-        ((x0 + x1) / 2.0, egui::Align2::CENTER_TOP),
-        (x1, egui::Align2::RIGHT_TOP),
-    ] {
+    for (x, text) in crate::model_results::round_ticks(x0, x1, 4.0) {
         painter.text(
             egui::pos2(at(x, 0.0).x, plot.bottom() + 4.0),
-            align,
-            crate::model_results::tick(x, x1 - x0),
+            egui::Align2::CENTER_TOP,
+            text,
             small.clone(),
             pal.dim,
         );
