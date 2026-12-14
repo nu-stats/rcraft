@@ -35,6 +35,10 @@ local({
   # as <run id>-001.png, <run id>-002.png, ... when a command ends with the
   # page changed, and just before a new page replaces it.
   plot_dir <- Sys.getenv("RCRAFT_PLOT_DIR")
+  # result tables go in the plot folder; a browser's R (console mode, no
+  # plots yet) names a folder for them alone
+  table_dir <- Sys.getenv("RCRAFT_TABLE_DIR")
+  if (!nzchar(table_dir)) table_dir <- plot_dir
   live_dev <- NA_integer_
   last_dl <- NULL
   cur_run <- ""
@@ -1487,7 +1491,7 @@ local({
                paste(as.integer(g$num), collapse = "\t"),
                rows, "TEXT", esc(text), "ABOVE", esc(above), "BELOW", esc(below),
                if (nzchar(model)) c("MODEL", esc(model)))
-    out <- file(file.path(plot_dir, name), open = "wb")
+    out <- file(file.path(table_dir, name), open = "wb")
     on.exit(close(out))
     writeLines(enc2utf8(lines), out, useBytes = TRUE)
     name
@@ -1498,7 +1502,7 @@ local({
   }
   # TRUE when `v` went out as tables; FALSE to print it as usual
   as_tables <- function(id, v) {
-    if (!nzchar(plot_dir) || !isTRUE(getOption("rcraft.tables", TRUE)) || sink.number() > 0L) {
+    if (!nzchar(table_dir) || !isTRUE(getOption("rcraft.tables", TRUE)) || sink.number() > 0L) {
       return(FALSE)
     }
     if (zi_summary(v)) {

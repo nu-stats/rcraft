@@ -165,12 +165,21 @@ pub fn console_run_lines(id: RunId, code: &str) -> Result<Vec<String>, ProtoErro
     Ok(lines)
 }
 
+/// P8.5.3n: where R writes the result tables it prints in console mode (a
+/// browser's R), in its own file system; RCraft reads them from there.
+pub const CONSOLE_TABLE_DIR: &str = "/tmp/rcraft-tables";
+
 /// The console lines that start `bootstrap.R` in console mode with `token`:
 /// the token, then the script in pieces, then one `eval`. R then sends its
 /// `READY` frame on standard output.
 pub fn console_start_lines(token: &str) -> Vec<String> {
     let mut lines = vec![
         format!(".rcraft_console_token <- {}", r_string(token)),
+        // result tables come to RCraft as files in this folder (P8.5.3n)
+        format!(
+            "Sys.setenv(RCRAFT_TABLE_DIR = {dir}); dir.create({dir}, showWarnings = FALSE)",
+            dir = r_string(CONSOLE_TABLE_DIR)
+        ),
         ".rcraft_src <- character()".to_string(),
     ];
     lines.extend(
@@ -517,6 +526,7 @@ mod tests {
             lines.first().map(String::as_str),
             Some(".rcraft_console_token <- \"rcrafttoken\"")
         );
+        assert!(lines.iter().any(|l| l.contains("RCRAFT_TABLE_DIR")));
         assert!(lines.iter().all(|l| l.len() < 4096));
         let pieces_sent = lines
             .iter()

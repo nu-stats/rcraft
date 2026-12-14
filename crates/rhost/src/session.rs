@@ -348,6 +348,28 @@ pub struct Session {
     r_pid: u32,
     /// Where R's graphics device writes each page.
     plot_dir: PathBuf,
+    /// A table file of this run being read (in a browser): R's next lines
+    /// stay in the channel until it is in, so the table keeps its place.
+    table_wait: Option<(RunId, PathBuf)>,
+}
+
+/// The event for a table R printed: the table, or a warning saying why it
+/// could not be shown.
+fn table_event(
+    run: RunId,
+    read: Result<(rcraft_rproto::table::ResultTable, String), String>,
+) -> Event {
+    match read {
+        Ok((table, text)) => Event::Table {
+            run,
+            table: Box::new(table),
+            text,
+        },
+        Err(why) => Event::Warning {
+            run,
+            message: format!("RCraft could not show a table R printed: {why}"),
+        },
+    }
 }
 
 impl Session {
@@ -380,6 +402,7 @@ impl Session {
             r_version: String::new(),
             r_pid: 0,
             plot_dir,
+            table_wait: None,
         }
     }
 
@@ -482,6 +505,14 @@ impl Session {
                 self.finish_exit();
             }
             if !self.pending.is_empty() {
+                continue;
+            }
+            // a table still being read: R's next lines wait for it
+            if let Some((run, path)) = self.table_wait.take() {
+                self.take_table(run, path);
+                if self.table_wait.is_some() {
+                    return None;
+                }
                 continue;
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -750,25 +781,35 @@ impl Session {
         }
     }
 
-    /// Reads and removes a table file R wrote in the plot folder for `run`.
-    fn read_table(
-        &self,
-        run: RunId,
-        file: &str,
-    ) -> Result<(rcraft_rproto::table::ResultTable, String), String> {
-        use rcraft_rproto::table::{is_table_file_name, parse_table, MAX_TABLE_FILE_BYTES};
-        if !is_table_file_name(file, run) {
-            return Err(format!("unexpected file name {file}"));
+    /// Starts reading (and removing) a table file R wrote in the plot folder
+    /// for `run`. On desktop the table is there at once; a browser reads it
+    /// in the background, and R's next lines wait until it is in
+    /// ([`Session::table_wait`]), so the table keeps its place in the output.
+    fn read_table(&mut self, run: RunId, file: &str) {
+        if !rcraft_rproto::table::is_table_file_name(file, run) {
+            self.pending.push_back(table_event(
+                run,
+                Err(format!("unexpected file name {file}")),
+            ));
+            return;
         }
         let path = self.plot_dir.join(file);
-        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-        if size > MAX_TABLE_FILE_BYTES {
-            let _ = std::fs::remove_file(&path);
-            return Err(format!("the table file is too large ({size} bytes)"));
-        }
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string());
-        let _ = std::fs::remove_file(&path);
-        parse_table(&String::from_utf8_lossy(&bytes?))
+        self.take_table(run, path);
+    }
+
+    /// Asks the link for the table file at `path`: its event, or a wait.
+    fn take_table(&mut self, run: RunId, path: PathBuf) {
+        use rcraft_rproto::table::{parse_table, MAX_TABLE_FILE_BYTES};
+        let read = match self.link.take_file(&path, MAX_TABLE_FILE_BYTES) {
+            FileTake::Later => {
+                self.table_wait = Some((run, path));
+                return;
+            }
+            FileTake::Bytes(bytes) => parse_table(&String::from_utf8_lossy(&bytes)),
+            FileTake::TooLarge => Err("the table file is too large".to_string()),
+            FileTake::Failed(why) => Err(why),
+        };
+        self.pending.push_back(table_event(run, read));
     }
 
     fn handle_frame(&mut self, frame: Frame) {
@@ -792,20 +833,7 @@ impl Session {
             Frame::Error { run, message, call } => {
                 self.pending.push_back(Event::Error { run, message, call });
             }
-            Frame::Table { run, file } => {
-                let event = match self.read_table(run, &file) {
-                    Ok((table, text)) => Event::Table {
-                        run,
-                        table: Box::new(table),
-                        text,
-                    },
-                    Err(why) => Event::Warning {
-                        run,
-                        message: format!("RCraft could not show a table R printed: {why}"),
-                    },
-                };
-                self.pending.push_back(event);
-            }
+            Frame::Table { run, file } => self.read_table(run, &file),
             Frame::End { run, status } => {
                 if let Some(state) = self.current.as_mut().filter(|s| s.id == run) {
                     state.end = Some(status);
@@ -1073,6 +1101,96 @@ fn safe_cut(buf: &[u8], marker: &[u8]) -> usize {
 mod tests {
     use super::*;
 
+    /// A browser's link: a table file takes a while to read.
+    struct LaterLink {
+        dir: PathBuf,
+        tries: u32,
+    }
+
+    impl Link for LaterLink {
+        fn send_run(&mut self, _id: RunId, _code: &str) -> Result<(), SessionError> {
+            Ok(())
+        }
+        fn can_wait(&self) -> bool {
+            false
+        }
+        fn can_interrupt(&self) -> bool {
+            false
+        }
+        fn interrupt(&self, _pid: u32) -> bool {
+            false
+        }
+        fn kill(&mut self) {}
+        fn exit_code(&mut self) -> Option<i32> {
+            None
+        }
+        fn stop(&mut self, _idle: bool) {}
+        fn plot_dir(&self) -> &Path {
+            &self.dir
+        }
+        fn take_file(&mut self, _path: &Path, _max: u64) -> FileTake {
+            self.tries += 1;
+            if self.tries < 3 {
+                FileTake::Later
+            } else {
+                FileTake::Bytes(b"RCT1\n\n\nn\n1\nx\t3\nTEXT\nx 3\\n\nABOVE\n\nBELOW\n\n".to_vec())
+            }
+        }
+        fn fresh(
+            &mut self,
+            _config: &SessionConfig,
+            _token: &str,
+        ) -> Result<(Box<dyn Link>, Receiver<Raw>), SessionError> {
+            Err(SessionError::Spawn("no fresh R in a test".into()))
+        }
+    }
+
+    #[test]
+    fn a_table_read_later_keeps_its_place_in_the_output() {
+        let install = RInstall {
+            rscript: PathBuf::new(),
+            version: crate::find::RVersion {
+                major: 4,
+                minor: 4,
+                patch: 0,
+            },
+            path_prepend: Vec::new(),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let link = LaterLink {
+            dir: PathBuf::from("/tmp/rcraft-tables"),
+            tries: 0,
+        };
+        let mut s = Session::with_link(SessionConfig::new(install), Box::new(link), rx);
+        let sent = [
+            Frame::Table {
+                run: 3,
+                file: "3-t1.rct".into(),
+            },
+            Frame::Warning {
+                run: 3,
+                message: "after the table".into(),
+            },
+        ];
+        for frame in sent {
+            assert!(tx.send(Raw::Frame(frame)).is_ok());
+        }
+        assert!(
+            s.next_event(Duration::ZERO).is_none(),
+            "the table is not in yet"
+        );
+        assert!(
+            matches!(
+                s.next_event(Duration::ZERO),
+                Some(Event::Table { run: 3, .. })
+            ),
+            "the table first"
+        );
+        assert!(matches!(
+            s.next_event(Duration::ZERO),
+            Some(Event::Warning { run: 3, message }) if message == "after the table"
+        ));
+    }
     #[test]
     fn long_lines_are_split_not_buffered_whole() {
         let data = vec![b'a'; (MAX_CHUNK_BYTES as usize) * 2 + 10];
