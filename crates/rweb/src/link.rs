@@ -36,8 +36,9 @@ pub(crate) struct WebLink {
     /// Shared with the background start of a restart. A `Cell` (taken and
     /// put back) rather than a `RefCell`, so no borrow can ever panic.
     state: Rc<Cell<State>>,
-    /// R writes plot pages and table files in webR's own file system; the
-    /// browser edition shows them as text for now (P8.5 phases 3 and 4).
+    /// Where R writes its result tables in webR's own file system
+    /// ([`rcraft_rproto::CONSOLE_TABLE_DIR`]); plots are not drawn there yet
+    /// (P8.5 phase 4).
     plot_dir: PathBuf,
     /// Files R wrote that are being read, and what each read gave once it
     /// has (webR's files are reached only by asking, P8.5.3).
@@ -139,7 +140,7 @@ impl WebLink {
     fn with(state: State) -> WebLink {
         WebLink {
             state: Rc::new(Cell::new(state)),
-            plot_dir: PathBuf::new(),
+            plot_dir: PathBuf::from(rcraft_rproto::CONSOLE_TABLE_DIR),
             reads: Rc::default(),
         }
     }
