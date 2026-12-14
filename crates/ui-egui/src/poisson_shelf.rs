@@ -446,7 +446,7 @@ fn count_if(
     let mut copy = None;
     if let Some(p) = pv::predict(facts, &c.values) {
         let label = pv::count_label(facts);
-        let single = pv::single_case_of(facts, p.mu);
+        let single = pv::single_case_at(facts, &p);
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(pv::count_text(p.mu))

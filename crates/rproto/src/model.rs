@@ -302,6 +302,11 @@ pub struct LmFacts {
     /// A zero-inflated model's chance of an always-zero case (P8.7o
     /// zero-inflated).
     pub zero_share: Option<ZeroShare>,
+    /// A zero-inflated model's zero part (P8.7o zero-inflated shelf): its
+    /// terms, and the joint covariance of the count terms followed by the
+    /// zero terms (`jvcov`), so an expected count can be worked on both.
+    pub zero_terms: Vec<TermFacts>,
+    pub jcov: Vec<(String, Vec<f64>)>,
     /// A zero-inflated model's log likelihood and the numbers it estimated.
     pub loglik: Option<(f64, f64)>,
 }
@@ -917,6 +922,15 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     facts.cov.push((name, row));
                 }
             }
+            "jvcov" if facts.jcov.len() < MAX_COV => {
+                let name = words(next());
+                let row: Vec<f64> = std::iter::from_fn(&mut next)
+                    .map_while(|x| number(Some(x)))
+                    .collect();
+                if !name.is_empty() {
+                    facts.jcov.push((name, row));
+                }
+            }
             "xrange" if facts.ranges.len() < MAX_TERMS => {
                 let name = words(next());
                 let (lo, hi) = (number(next()), number(next()));
@@ -926,7 +940,7 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     }
                 }
             }
-            "term" if facts.terms.len() < MAX_TERMS => {
+            "term" | "zterm" if facts.terms.len() < MAX_TERMS => {
                 let name = words(next());
                 let mut n = || number(next());
                 let (estimate, se, t, p, low, high) = (n(), n(), n(), n(), n(), n());
@@ -936,7 +950,12 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     (estimate, se, t, p, low, high)
                 {
                     if !name.is_empty() && (0.0..=1.0).contains(&p) && low <= high {
-                        facts.terms.push(TermFacts {
+                        let into = if key == "zterm" {
+                            &mut facts.zero_terms
+                        } else {
+                            &mut facts.terms
+                        };
+                        into.push(TermFacts {
                             name,
                             estimate,
                             se,
@@ -965,6 +984,23 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             .all(|((name, row), t)| *name == t.name && row.len() == facts.terms.len());
     if !square {
         facts.cov.clear();
+    }
+    // the joint covariance is kept only when it is square over the count
+    // terms and then the zero terms, in order
+    let names: Vec<&str> = facts
+        .terms
+        .iter()
+        .chain(&facts.zero_terms)
+        .map(|t| t.name.as_str())
+        .collect();
+    let joint = facts.jcov.len() == names.len()
+        && facts
+            .jcov
+            .iter()
+            .zip(&names)
+            .all(|((name, row), n)| name == n && row.len() == names.len());
+    if !joint {
+        facts.jcov.clear();
     }
     // the counts' points are drawn only when every predictor has one for each
     // count

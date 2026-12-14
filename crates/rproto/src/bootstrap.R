@@ -707,7 +707,66 @@ local({
     }
     out <- c(out, tryCatch(zi_count_lines(v, m, found, nb, num, word, line),
                            error = function(e) character()))
+    out <- c(out, tryCatch(zi_shelf_lines(v, m, mm, tryCatch(stats::model.matrix(m, model = "zero"), error = function(e) NULL), d, zcrit, num, word, line, label_of),
+                           error = function(e) character()))
     paste(out, collapse = "\n")
+  }
+  # P8.7o zero-inflated shelf: what the Visualizations shelf draws an expected
+  # count from: the zero part's terms, the joint covariance of the count and
+  # zero coefficients, the count predictors' ranges and quartiles, and the
+  # counts seen (up to 200 rows). Sent only when the zero part has no offset.
+  zi_shelf_lines <- function(v, m, mmc, mmz, d, zcrit, num, word, line, label_of) {
+    out <- character()
+    if (!is.null(m$offset$zero)) return(out)
+    cn <- rownames(v$coefficients$count)
+    cn <- cn[cn != "Log(theta)"]
+    zn <- rownames(v$coefficients$zero)
+    V <- stats::vcov(m)
+    cnames <- paste0("count_", cn)
+    znames <- paste0("zero_", zn)
+    if (!all(c(cnames, znames) %in% rownames(V)) || length(cn) + length(zn) > 60L) return(out)
+    zf <- v$coefficients$zero
+    for (i in seq_along(zn)) {
+      b <- zf[i, 1L]
+      se <- zf[i, 2L]
+      out <- c(out, line("zterm", word(zn[[i]]), num(b), num(se), num(zf[i, 3L]), num(zf[i, 4L]),
+                         num(b - zcrit * se), num(b + zcrit * se), "NA", "NA", "NA", ""))
+    }
+    all_names <- c(cnames, znames)
+    labels <- c(cn, zn)
+    for (i in seq_along(all_names)) {
+      out <- c(out, paste(c("jvcov", word(labels[[i]]), vapply(V[all_names[[i]], all_names], num, "")),
+                          collapse = "\t"))
+    }
+    for (i in seq_along(cn)) {
+      out <- c(out, paste(c("vcov", word(cn[[i]]), vapply(V[cnames[[i]], cnames], num, "")),
+                          collapse = "\t"))
+    }
+    xnames <- character()
+    for (name in cn) {
+      xv <- if (is.data.frame(d) && name %in% names(d)) d[[name]] else NULL
+      if (is.numeric(xv) && any(is.finite(xv))) {
+        r <- range(xv[is.finite(xv)])
+        out <- c(out, line("xrange", word(name), num(r[[1L]]), num(r[[2L]])))
+      }
+      if (is.matrix(mmc) && name %in% colnames(mmc) && nrow(mmc) > 1L &&
+          name %in% names(m$model) && is.numeric(m$model[[name]])) {
+        q <- stats::quantile(mmc[, name], c(0.25, 0.5, 0.75), names = FALSE)
+        out <- c(out, line("xq", word(name), num(q[[1L]]), num(q[[2L]]), num(q[[3L]])))
+        xnames <- c(xnames, name)
+      }
+    }
+    y <- m$y
+    n <- length(y)
+    if (n <= 200L && is.matrix(mmc) && nrow(mmc) == n && length(xnames) > 0L && all(is.finite(y))) {
+      off <- m$offset$count
+      rate <- if (!is.null(off) && length(off) == n && all(is.finite(off))) y / exp(off) else y
+      out <- c(out, paste(c("obsy", vapply(rate, num, "")), collapse = "\t"))
+      for (name in xnames) {
+        out <- c(out, paste(c("obsx", word(name), vapply(mmc[, name], num, "")), collapse = "\t"))
+      }
+    }
+    out
   }
   zi_count_lines <- function(v, m, found, nb, num, word, line) {
     out <- character()
