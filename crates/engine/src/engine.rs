@@ -375,6 +375,13 @@ impl Engine {
         self.session.set_working_dir(dir);
     }
 
+    /// P8.5.3l: reads a file R wrote (at most `max` bytes) and deletes it,
+    /// so the browser edition can hand it to the user as a download. In a
+    /// browser the bytes come on a later call ([`FileTake::Later`]).
+    pub fn take_written(&mut self, path: &std::path::Path, max: u64) -> FileTake {
+        self.session.take_file(path, max)
+    }
+
     /// The folder R is working in (what `getwd()` says), once the first
     /// listing of the workspace has come; it follows `setwd()`.
     pub fn working_dir(&self) -> Option<&str> {

@@ -212,6 +212,19 @@ pub(crate) fn unpack_limit() -> u64 {
     current::unpack_limit()
 }
 
+/// Whether a file R writes (File > Save data as) comes to the user as a
+/// download: a browser's R has its own files, which the user cannot reach.
+pub(crate) fn saves_as_download() -> bool {
+    current::saves_as_download()
+}
+
+/// Hands `bytes` to the user as a downloaded file called `name` (the
+/// browser saves it in its downloads folder). Does nothing on desktop, where
+/// R has written the file where the user asked.
+pub(crate) fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
+    current::download(name, bytes)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::*;
@@ -272,6 +285,14 @@ mod desktop {
 
     pub(super) fn installs_from_cran() -> bool {
         true
+    }
+
+    pub(super) fn saves_as_download() -> bool {
+        false
+    }
+
+    pub(super) fn download(_name: &str, _bytes: &[u8]) -> Result<(), String> {
+        Ok(())
     }
 
     pub(super) fn is_large(_path: &Path) -> bool {
@@ -766,6 +787,34 @@ mod web {
 
     pub(super) fn installs_from_cran() -> bool {
         false
+    }
+
+    pub(super) fn saves_as_download() -> bool {
+        true
+    }
+
+    /// The page saves the bytes as a file: a link to them, clicked.
+    pub(super) fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
+        let window = eframe::web_sys::window().ok_or("the page has no window")?;
+        let document = window.document().ok_or("the page has no document")?;
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+        let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(|e| js_text(&e))?;
+        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|e| js_text(&e))?;
+        let link: web_sys::HtmlAnchorElement = document
+            .create_element("a")
+            .map_err(|e| js_text(&e))?
+            .dyn_into()
+            .map_err(|_| "not a link")?;
+        link.set_href(&url);
+        link.set_download(name);
+        link.click();
+        // the browser has the file once the download has started
+        let gone = wasm_bindgen::closure::Closure::once_into_js(move || {
+            let _ = web_sys::Url::revoke_object_url(&url);
+        });
+        let _ = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(gone.unchecked_ref(), 60_000);
+        Ok(())
     }
 
     pub(super) fn is_large(path: &Path) -> bool {

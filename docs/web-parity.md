@@ -33,7 +33,10 @@ installs them) and stay until the page is closed or reloaded.
 
 | Format | Desktop | Browser | Status | Notes |
 |---|---|---|---|---|
-| Every format | R writes the file | none yet | Desktop only for now | Saving from the browser (as a download) comes with the browser edition's file phase |
+| Text, R data | R writes the file where the user chose | R writes the file in its own files; RCraft hands it to the user as a download under the name typed | Same | Checked in the browser with a csv and an .rds |
+| Excel, Stata, SPSS, SAS | same as above | same as above, once the package is installed from webR's package site | Same, not yet tried in the browser | |
+| Parquet, Feather | `arrow` | none | Desktop only | Saving uses `arrow`, which is not on webR's package site |
+| Any file over 1,000 MB | written | not downloaded, with a message | Limited | |
 
 ## Big files, measured
 
