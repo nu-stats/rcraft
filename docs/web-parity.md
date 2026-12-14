@@ -38,6 +38,15 @@ installs them) and stay until the page is closed or reloaded.
 | Parquet, Feather | `arrow` | none | Desktop only | Saving uses `arrow`, which is not on webR's package site |
 | Any file over 1,000 MB | written | not downloaded, with a message | Limited | |
 
+## Saving other files
+
+| What | Desktop | Browser | Status | Notes |
+|---|---|---|---|---|
+| File > Save script, Save script as | the system's save dialog | downloaded under the script's name (`script.R` if new) | Limited | A browser cannot ask where to save; each Save downloads a fresh copy |
+| File > Save session as (R, Quarto, R Markdown) | the system's save dialog | downloaded under the session's name | Limited | Same |
+| Visualizations shelf: picture (PNG, PDF), table (Word, CSV) | the system's save dialog; R writes it | R writes it; downloaded under `model.png`, `table.csv` and so on | Not yet tried | The browser does not show model cards yet (Phase 4) |
+| Quarto project folder, the plan as a pre-registration, the do-file window's R, the graph view, help, package and plug-in windows, result tables | the system's save dialog | nothing yet | Desktop only for now | |
+
 ## Big files, measured
 
 Measured with webR 0.6.1 in Chrome on Windows (see `plan/web-data-formats.md`, sections 10

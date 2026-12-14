@@ -210,6 +210,16 @@ impl SessionUi {
     }
 }
 
+/// P8.5.3m: runs code that writes the file at `path` (a Save as dialog, the
+/// shelf's picture or table). In a browser the file is then downloaded.
+fn writing(source: Source, code: String, path: PathBuf) -> Action {
+    if crate::platform::saves_as_download() {
+        Action::SubmitThenDownload(source, code, path)
+    } else {
+        Action::Submit(source, code)
+    }
+}
+
 /// What a click or key asks for; collected while drawing, done afterwards,
 /// so drawing never needs the engine mutably.
 enum Action {
@@ -1410,7 +1420,7 @@ impl App {
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     self.perform(ctx, Action::SaveScriptTo(path));
                 }
             }
@@ -1521,7 +1531,7 @@ impl App {
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     self.perform(ctx, Action::SaveSessionTo(path));
                 }
             }
@@ -1540,7 +1550,7 @@ impl App {
                     Some("rmd") => engine.document_text(DocKind::RMarkdown, &title),
                     _ => engine.script_text(),
                 };
-                self.message = std::fs::write(&path, text)
+                self.message = crate::platform::write_file(&path, text.as_bytes())
                     .err()
                     .map(|e| format!("{}: {e}", path.display()));
             }
@@ -2804,11 +2814,8 @@ impl App {
                 } else {
                     true
                 };
-                match run
-                    .writes
-                    .filter(|p| !p.is_empty() && crate::platform::saves_as_download())
-                {
-                    Some(path) => actions.push(Action::SubmitThenDownload(
+                match run.writes.filter(|p| !p.is_empty()) {
+                    Some(path) => actions.push(writing(
                         Source::Menu(run.menu),
                         run.code,
                         PathBuf::from(path),
@@ -3765,11 +3772,11 @@ Click to choose another folder"
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     if let Some(code) =
                         rcraft_catalog::model_shelf::to_file(&body, &path.to_string_lossy(), ext)
                     {
-                        out.push(Action::Submit(Source::Menu(what), code));
+                        out.push(writing(Source::Menu(what), code, path));
                     }
                 }
             }
@@ -3794,13 +3801,13 @@ Click to choose another folder"
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     let code = rcraft_catalog::model_shelf::with_path(
                         &before,
                         &after,
                         &path.to_string_lossy(),
                     );
-                    out.push(Action::Submit(Source::Menu(what), code));
+                    out.push(writing(Source::Menu(what), code, path));
                 }
             }
             None => {}
