@@ -180,6 +180,38 @@ pub(crate) fn cut_cell(text: &str, places: usize) -> Cow<'_, str> {
     }
 }
 
+/// Like [`cut_cell`], but a number that is not zero and would show as zero
+/// gets just enough digits to show: two significant ones (0.001793 reads
+/// 0.0018), not all of R's. The model grids use it so every row is short.
+pub(crate) fn cut_cell_short(text: &str, places: usize) -> Cow<'_, str> {
+    let cut = cut_cell(text, places);
+    let t = cut.trim();
+    if t.contains(['e', 'E']) || t.starts_with('<') || !t.contains('.') {
+        return cut;
+    }
+    let Some(v) = t
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v != 0.0)
+    else {
+        return cut;
+    };
+    let (_, fraction) = t.split_once('.').unwrap_or((t, ""));
+    let shown = format!("{v:.places$}");
+    let zero = shown
+        .trim_start_matches('-')
+        .chars()
+        .all(|c| c == '0' || c == '.');
+    if fraction.len() <= places || !zero {
+        return cut;
+    }
+    // the zeros after the point, then two digits
+    let lead = fraction.chars().take_while(|c| *c == '0').count();
+    let want = lead + 2;
+    let out = format!("{v:.want$}");
+    Cow::Owned(out.trim_end_matches('0').trim_end_matches('.').to_string())
+}
+
 /// R's lines around a table with every number of more than `places` decimals
 /// cut to that many. Shorter and whole numbers, numbers in e-notation or
 /// inside names, and R's significance legend stay as R wrote them.
@@ -335,6 +367,14 @@ mod tests {
         }
         // a small number that is not zero keeps R's digits
         assert_eq!(cut_cell("0.000123", 2), "0.000123");
+        // the model grids shorten it to two significant digits
+        assert_eq!(cut_cell_short("0.001793", 2), "0.0018");
+        assert_eq!(cut_cell_short("0.002018", 2), "0.002");
+        assert_eq!(cut_cell_short("-0.000123", 2), "-0.00012");
+        assert_eq!(cut_cell_short("0.346641", 2), "0.35");
+        assert_eq!(cut_cell_short("3.934", 2), "3.93");
+        assert_eq!(cut_cell_short("0.000000", 2), "0.00");
+        assert_eq!(cut_cell_short("12", 2), "12");
         assert_eq!(cut_cell("0.000000", 2), "0.00");
         assert_eq!(cut_cell("0.004", 2), "0.004");
         assert!(matches!(cut_cell("1.25", 2), Cow::Borrowed(_)));
