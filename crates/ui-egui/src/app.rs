@@ -1,5 +1,6 @@
 //! The window: panes, menus and keys.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,6 +58,10 @@ enum SideTab {
     Variables,
     Objects,
 }
+
+/// P8.5.3l: the biggest file the browser edition downloads from R (R itself
+/// has about 2 GB in a browser).
+const DOWNLOAD_MAX_BYTES: u64 = 1_000_000_000;
 
 const COMMAND_ID: &str = "command-line";
 /// The Command panel's starting and smallest heights (the smallest still shows both
@@ -209,6 +214,9 @@ impl SessionUi {
 /// so drawing never needs the engine mutably.
 enum Action {
     Submit(Source, String),
+    /// P8.5.3l: run a Save as dialog's code; in the browser the file it
+    /// writes is then handed to the user as a download.
+    SubmitThenDownload(Source, String, PathBuf),
     /// P1A.10: install a package a command said it needs, from an offer in
     /// Results; then, if given, run that command again.
     InstallNeeded {
@@ -426,6 +434,9 @@ pub struct App {
     tab_pending: Option<TabAsk>,
     /// Installs offered in Results for commands that needed a package.
     offers: InstallOffers,
+    /// P8.5.3l: files a Save as command writes, by the command, to hand to
+    /// the user as downloads once R is done (the browser edition only).
+    downloads: Vec<(CommandId, PathBuf)>,
     /// The cards under errors that name something R could not find (P8.7e).
     fixes: ErrorFixes,
     /// Whether choices (the working folder) are kept between runs. Pictures and
@@ -551,6 +562,7 @@ impl App {
             completions: Vec::new(),
             tab_pending: None,
             offers: InstallOffers::default(),
+            downloads: Vec::new(),
             fixes: ErrorFixes::default(),
             keep_settings: true,
             stata: StataMode::default(),
@@ -930,6 +942,17 @@ impl App {
                 if let EngineState::Ready(engine) = &mut self.engine {
                     match engine.submit(source, &code) {
                         Ok(_) => self.message = None,
+                        Err(e) => self.message = Some(e.to_string()),
+                    }
+                }
+            }
+            Action::SubmitThenDownload(source, code, path) => {
+                if let EngineState::Ready(engine) = &mut self.engine {
+                    match engine.submit(source, &code) {
+                        Ok(id) => {
+                            self.message = None;
+                            self.downloads.push((id, path));
+                        }
                         Err(e) => self.message = Some(e.to_string()),
                     }
                 }
@@ -2037,6 +2060,57 @@ impl App {
         }
     }
 
+    /// P8.5.3l: a Save as command has ended in the browser: the file R wrote
+    /// goes to the user as a download (and out of R's own files). A command
+    /// R stopped in wrote nothing; its message in Results says why.
+    fn follow_downloads(&mut self) {
+        if self.downloads.is_empty() {
+            return;
+        }
+        let EngineState::Ready(engine) = &mut self.engine else {
+            self.downloads.clear();
+            return;
+        };
+        let mut left = Vec::new();
+        for (id, path) in std::mem::take(&mut self.downloads) {
+            match engine.history().get(id).and_then(|h| h.outcome) {
+                None => left.push((id, path)),
+                Some(Outcome::Ok) => {
+                    // a name without a folder is in the folder R works in
+                    let full = match engine.working_dir() {
+                        Some(dir) if path.is_relative() => PathBuf::from(dir).join(&path),
+                        _ => path.clone(),
+                    };
+                    let name = path
+                        .file_name()
+                        .map_or_else(|| "data".into(), |n| n.to_string_lossy().into_owned());
+                    match engine.take_written(&full, DOWNLOAD_MAX_BYTES) {
+                        rcraft_engine::FileTake::Later => left.push((id, path)),
+                        rcraft_engine::FileTake::Bytes(bytes) => {
+                            if let Err(why) = crate::platform::download(&name, &bytes) {
+                                self.message =
+                                    Some(format!("The browser did not download {name}: {why}"));
+                            }
+                        }
+                        rcraft_engine::FileTake::TooLarge => {
+                            self.message = Some(format!(
+                                "{name} is over {} MB, too big for the browser to download. \
+                                 Save part of the data, or use the desktop app.",
+                                DOWNLOAD_MAX_BYTES / 1_000_000
+                            ));
+                        }
+                        rcraft_engine::FileTake::Failed(why) => {
+                            self.message =
+                                Some(format!("The browser could not read {name} from R: {why}"));
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        self.downloads = left;
+    }
+
     /// An install started from an offer in Results has ended: if it worked,
     /// note it and run the command again when that was asked for.
     fn follow_offered_install(&mut self) {
@@ -2248,6 +2322,7 @@ impl App {
         }
         self.poll(ctx);
         self.follow_offered_install();
+        self.follow_downloads();
         self.follow_errors();
         // the dialogs' file choosers open in the folder R is working in
         let folder = self
@@ -2725,7 +2800,17 @@ impl App {
                 } else {
                     true
                 };
-                actions.push(Action::Submit(Source::Menu(run.menu), run.code));
+                match run
+                    .writes
+                    .filter(|p| !p.is_empty() && crate::platform::saves_as_download())
+                {
+                    Some(path) => actions.push(Action::SubmitThenDownload(
+                        Source::Menu(run.menu),
+                        run.code,
+                        PathBuf::from(path),
+                    )),
+                    None => actions.push(Action::Submit(Source::Menu(run.menu), run.code)),
+                }
                 if !run.replaces && follow {
                     actions.push(Action::ShowWhenListed(run.result));
                 }
