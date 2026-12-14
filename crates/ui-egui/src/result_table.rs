@@ -189,11 +189,7 @@ pub(crate) fn cut_cell_short(text: &str, places: usize) -> Cow<'_, str> {
     if t.contains(['e', 'E']) || t.starts_with('<') || !t.contains('.') {
         return cut;
     }
-    let Some(v) = t
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v != 0.0)
-    else {
+    let Some(v) = t.parse::<f64>().ok().filter(|v| v.is_finite() && *v != 0.0) else {
         return cut;
     };
     let (_, fraction) = t.split_once('.').unwrap_or((t, ""));
