@@ -2605,6 +2605,10 @@ impl App {
             match out {
                 DoFileOut::Guide(line) => actions.push(Action::OpenStataGuide(line)),
                 DoFileOut::Follow(name) => self.stata.follow = Some(name),
+                DoFileOut::Install(code) => actions.push(Action::Submit(
+                    Source::Menu("Packages > Install".into()),
+                    code,
+                )),
             }
         }
 
