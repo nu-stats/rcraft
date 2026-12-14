@@ -547,15 +547,15 @@ pub fn count_reading(f: &LmFacts, along: &str, places: usize) -> String {
     );
     if dots_shown(f) {
         text.push_str(if f.offset.is_empty() {
-            " The circles are the counts seen, each at its own values of the other predictors, so they scatter round the line instead of sitting on it."
+            " The circles are the counts seen, each at its own values of the other predictors, so they scatter around the line instead of sitting on it."
         } else {
-            " The circles are the rates seen: each row's count divided by its own exposure, at its own values of the other predictors, so they scatter round the line instead of sitting on it."
+            " The circles are the rates seen: each row's count divided by its own exposure, at its own values of the other predictors, so they scatter around the line instead of sitting on it."
         });
     }
     text.push_str(&rate_words(f));
     text.push_str(HOW);
     text.push_str(&format!(
-        "the line is the model's expected count at each value of {along_words}, and the band is its 95% interval: the range of average counts the data fit. It is the average count of cases like this, not the count one case shows: single cases scatter round it, as the “What would it predict?” panel shows. The line bends because the model multiplies the count by the same rate ratio for each added step: it climbs faster the higher it is when the ratio is above 1, and flattens toward 0 when the ratio is below 1."
+        "the line is the model's expected count at each value of {along_words}, and the band is its 95% interval: the range of average counts the data fit. It is the average count of cases like this, not the count one case shows: single cases scatter around it, as the “What would it predict?” panel shows. The line bends because the model multiplies the count by the same rate ratio for each added step: it climbs faster the higher it is when the ratio is above 1, and flattens toward 0 when the ratio is below 1."
     ));
     text
 }
