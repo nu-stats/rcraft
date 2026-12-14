@@ -164,9 +164,9 @@ fn checks_section(
     ui.add_space(2.0);
     ui.label(
         RichText::new(if facts.is_count() {
-            "Click a check for its numbers (the exact p, the counts seen and expected, Cook's D), what it means here and what you could do"
+            "Click a check for its numbers (the exact p, the counts seen and expected, Cook's D), what it means here and, for a serious problem, what you could do"
         } else {
-            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and what you could do"
+            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and, for a serious problem, what you could do"
         })
         .small()
         .color(pal.dim),
@@ -219,11 +219,7 @@ fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check) -> egui::Response {
         egui::Sense::click(),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(format!(
-        "{}: {}",
-        checks::name(c.kind),
-        checks::status_words(c.status)
-    ))
+    .on_hover_text(format!("{}: {}", checks::name(c.kind), checks::finding(c)))
 }
 
 /// The assumptions table (P8.7k): for each assumption its check and result,

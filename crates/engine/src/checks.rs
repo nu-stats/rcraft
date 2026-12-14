@@ -91,6 +91,96 @@ pub fn status_words(status: CheckStatus) -> &'static str {
     }
 }
 
+/// A test's p-value under this is strong evidence, not just evidence (the
+/// bar for a flag to be called serious).
+pub const SERIOUS_P: f64 = 0.001;
+
+/// Whether a flagged check is serious enough to offer another way to fit:
+/// a mild flag is named and explained, and nothing else is suggested. The
+/// rule is by check (the same for every model type): a test's p under
+/// [`SERIOUS_P`]; a VIF of 10 or more; a Cook's D over 1; fewer than 5 events
+/// per predictor; Pearson χ² / df of 2 or more (the standard errors at least
+/// 41% too small); rows the model calls certain (separation) always. The
+/// offset and the negative binomial's θ are named, never serious.
+pub fn serious(c: &Check) -> bool {
+    if c.status != CheckStatus::Look {
+        return false;
+    }
+    let strong = c.p.is_some_and(|p| p < SERIOUS_P);
+    match c.kind {
+        CheckKind::Spread
+        | CheckKind::Normal
+        | CheckKind::Form
+        | CheckKind::Logit
+        | CheckKind::Counts
+        | CheckKind::Zeros => strong,
+        CheckKind::Tangle => c.number >= 10.0,
+        CheckKind::Pull | CheckKind::Influence => c.number > 1.0,
+        CheckKind::Events => c.number < 5.0,
+        CheckKind::Dispersion => c.number >= 2.0,
+        CheckKind::Separation => true,
+        CheckKind::Offset | CheckKind::Theta => false,
+    }
+}
+
+/// What a check found, in the words a chip, the table and a card's badge
+/// use: "fine", "mild", "serious" or "comes from the design".
+pub fn finding(c: &Check) -> &'static str {
+    match c.status {
+        CheckStatus::Look if serious(c) => "serious",
+        CheckStatus::Look => "mild",
+        other => status_words(other),
+    }
+}
+
+/// Where a flag turns serious, for the note on a mild one.
+fn serious_rule(kind: CheckKind) -> Option<&'static str> {
+    match kind {
+        CheckKind::Spread
+        | CheckKind::Normal
+        | CheckKind::Form
+        | CheckKind::Logit
+        | CheckKind::Counts
+        | CheckKind::Zeros => Some("a p-value under .001"),
+        CheckKind::Tangle => Some("a VIF of 10 or more"),
+        CheckKind::Pull | CheckKind::Influence => Some("a Cook's D over 1"),
+        CheckKind::Events => Some("fewer than 5 events for each predictor"),
+        CheckKind::Dispersion => Some("Pearson χ² / df of 2 or more"),
+        CheckKind::Separation | CheckKind::Offset | CheckKind::Theta => None,
+    }
+}
+
+/// A card for a check, as the reader should meet it: a mild flag gets no
+/// "You could" steps and no "Try" note, only what it means and where it
+/// would turn serious; a serious one keeps them. The badge says which.
+fn soften(f: &LmFacts, kind: CheckKind, card: Option<Card>) -> Option<Card> {
+    let mut card = card?;
+    let Some(c) = f.check(kind) else {
+        return Some(card);
+    };
+    card.badge = Some(capital(finding(c)));
+    if c.status == CheckStatus::Look && !serious(c) {
+        card.actions.clear();
+        card.notes.retain(|n| n.lead != "Try:");
+        let rule = serious_rule(kind).map_or_else(String::new, |r| {
+            format!(" It would count as serious at {r}.")
+        });
+        let text = if kind == CheckKind::Theta {
+            "Nothing is wrong: the model fits as well as a Poisson one would, and its estimates stand. No other way to fit it is suggested.".to_string()
+        } else {
+            format!(
+                "A mild flag: past its cut, but not far enough to change what the model says, so no other way to fit it is suggested.{rule}"
+            )
+        };
+        card.notes.push(Note {
+            tone: Tone::Plain,
+            lead: "How much it matters:".into(),
+            text,
+        });
+    }
+    Some(card)
+}
+
 /// The note's tone for a status.
 pub fn tone(status: CheckStatus) -> Tone {
     match status {
@@ -114,7 +204,7 @@ pub(crate) fn cases_count(k: usize) -> String {
 /// design". Every check reads alike; its numbers (the exact p, the VIF,
 /// Cook's D) are in its card.
 pub fn verdict(c: &Check) -> String {
-    let words = status_words(c.status);
+    let words = finding(c);
     let over = c.df1.map_or(0, |k| k.clamp(0.0, 1e9) as usize);
     if c.kind == CheckKind::Separation && c.status == CheckStatus::Look {
         return crate::logit_checks::separation_verdict(c);
@@ -135,30 +225,34 @@ pub(crate) fn and_list(items: &[&str]) -> String {
     }
 }
 
-/// The checks summed up, after "Model checks": "3 worth a look (normal
-/// residuals, functional form, cases that pull the line) · 2 fine". `None`
-/// when R sent no checks.
+/// The checks summed up, after "Model checks": "1 serious (cases that pull
+/// the line) · 2 mild (normal residuals, functional form) · 2 fine", or
+/// "all 5 fine: no problem found" when nothing is flagged. `None` when R
+/// sent no checks.
 pub fn summary(f: &LmFacts) -> Option<String> {
     if f.checks.is_empty() {
         return None;
     }
+    let none_flagged = f.checks.iter().all(|c| c.status == CheckStatus::Fine);
+    if none_flagged {
+        return Some(format!("all {} fine: no problem found", f.checks.len()));
+    }
     let mut parts = Vec::new();
-    for status in [CheckStatus::Look, CheckStatus::Design, CheckStatus::Fine] {
+    for word in ["serious", "mild", "comes from the design", "fine"] {
         let which: Vec<String> = f
             .checks
             .iter()
-            .filter(|c| c.status == status)
+            .filter(|c| finding(c) == word)
             .map(|c| name(c.kind).to_lowercase())
             .collect();
         if which.is_empty() {
             continue;
         }
-        let words = status_words(status);
-        parts.push(if status == CheckStatus::Fine {
-            format!("{} {words}", which.len())
+        parts.push(if word == "fine" {
+            format!("{} {word}", which.len())
         } else {
             let names: Vec<&str> = which.iter().map(String::as_str).collect();
-            format!("{} {words} ({})", which.len(), and_list(&names))
+            format!("{} {word} ({})", which.len(), and_list(&names))
         });
     }
     Some(parts.join(" · "))
@@ -277,13 +371,14 @@ fn the_rows(f: &LmFacts) -> String {
 
 /// The card for a check, or `None` when R sent none of that kind.
 pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
-    if f.is_logistic() {
-        return crate::logit_checks::card(f, kind, places);
-    }
-    if f.is_count() {
-        return crate::poisson_checks::card(f, kind, places);
-    }
-    lm_card(f, kind, places)
+    let card = if f.is_logistic() {
+        crate::logit_checks::card(f, kind, places)
+    } else if f.is_count() {
+        crate::poisson_checks::card(f, kind, places)
+    } else {
+        lm_card(f, kind, places)
+    };
+    soften(f, kind, card)
 }
 
 /// A linear model's card for a check (and a logistic model's VIF card).
@@ -973,12 +1068,28 @@ pub struct Assumption {
 /// The assumptions table: a row for each check R sent, in the order of the
 /// chips, then independence, which comes from the design.
 pub fn assumptions(f: &LmFacts) -> Vec<Assumption> {
-    if f.is_logistic() {
-        return crate::logit_checks::assumptions(f);
+    let mut rows = if f.is_logistic() {
+        crate::logit_checks::assumptions(f)
+    } else if f.is_count() {
+        crate::poisson_checks::assumptions(f)
+    } else {
+        lm_assumptions(f)
+    };
+    // a Try link only for a serious flag; a mild one is read, not acted on
+    for row in &mut rows {
+        if row
+            .kind
+            .and_then(|k| f.check(k))
+            .is_some_and(|c| !serious(c))
+        {
+            row.try_it = None;
+        }
     }
-    if f.is_count() {
-        return crate::poisson_checks::assumptions(f);
-    }
+    rows
+}
+
+/// A linear model's rows (and a logistic model's VIF row).
+fn lm_assumptions(f: &LmFacts) -> Vec<Assumption> {
     let mut rows = Vec::new();
     for kind in CheckKind::ALL {
         let Some(c) = f.check(kind) else { continue };
@@ -1066,12 +1177,40 @@ mod tests {
         parse_lm(MTCARS).unwrap_or_default()
     }
 
+    /// The same checks, each flagged far enough to count as serious.
+    fn mtcars_serious() -> LmFacts {
+        let mut f = mtcars();
+        for c in &mut f.checks {
+            match c.kind {
+                CheckKind::Normal | CheckKind::Form => c.p = Some(0.0004),
+                CheckKind::Pull => c.number = 1.4,
+                _ => {}
+            }
+        }
+        f
+    }
+
     #[test]
     fn the_checks_line_sums_them_up() {
         let f = mtcars();
         assert_eq!(
             summary(&f).as_deref(),
-            Some("3 worth a look (normal residuals, functional form and cases that pull the line) · 2 fine")
+            Some(
+                "3 mild (normal residuals, functional form and cases that pull the line) · 2 fine"
+            )
+        );
+        assert_eq!(
+            summary(&mtcars_serious()).as_deref(),
+            Some("3 serious (normal residuals, functional form and cases that pull the line) · 2 fine")
+        );
+        // nothing flagged: said plainly
+        let mut clean = mtcars();
+        for c in &mut clean.checks {
+            c.status = CheckStatus::Fine;
+        }
+        assert_eq!(
+            summary(&clean).as_deref(),
+            Some("all 5 fine: no problem found")
         );
         assert_eq!(summary(&LmFacts::default()), None);
         let mut d = mtcars();
@@ -1089,10 +1228,10 @@ mod tests {
         let f = mtcars();
         let chip = |k| f.check(k).map(verdict).unwrap_or_default();
         assert_eq!(chip(CheckKind::Spread), "fine");
-        assert_eq!(chip(CheckKind::Normal), "worth a look");
-        assert_eq!(chip(CheckKind::Form), "worth a look");
+        assert_eq!(chip(CheckKind::Normal), "mild");
+        assert_eq!(chip(CheckKind::Form), "mild");
         assert_eq!(chip(CheckKind::Tangle), "fine");
-        assert_eq!(chip(CheckKind::Pull), "worth a look (4 cases)");
+        assert_eq!(chip(CheckKind::Pull), "mild (4 cases)");
         // the exact p by the owner's rule, in the card
         assert_eq!(
             card_of(&f, CheckKind::Normal)
@@ -1124,10 +1263,23 @@ mod tests {
     }
 
     #[test]
-    fn a_flagged_check_offers_its_steps_and_a_fine_one_none() {
-        let f = mtcars();
+    fn a_serious_check_offers_its_steps_and_a_mild_or_fine_one_none() {
+        // mild: said, with where it turns serious, and no steps
+        let mild = card_of(&mtcars(), CheckKind::Pull);
+        assert_eq!(mild.badge.as_deref(), Some("Mild"));
+        assert!(mild.actions.is_empty());
+        assert!(!mild.notes.iter().any(|n| n.lead == "Try:"));
+        assert!(
+            mild.notes.iter().any(|n| n.lead == "How much it matters:"
+                && n.text
+                    .contains("It would count as serious at a Cook's D over 1.")),
+            "{:?}",
+            mild.notes
+        );
+        let f = mtcars_serious();
         let pull = card_of(&f, CheckKind::Pull);
-        assert_eq!(pull.badge.as_deref(), Some("Worth a look"));
+        assert_eq!(pull.badge.as_deref(), Some("Serious"));
+        assert!(pull.notes.iter().any(|n| n.lead == "Try:"));
         let labels: Vec<&str> = pull.actions.iter().map(|a| a.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -1167,7 +1319,7 @@ mod tests {
         assert_eq!(card_of(&f, CheckKind::Normal).actions.len(), 1);
         assert!(card(&LmFacts::default(), CheckKind::Spread, 2).is_none());
         // no object, no call: only the step that needs no model
-        let mut bare = mtcars();
+        let mut bare = mtcars_serious();
         bare.object.clear();
         bare.call.clear();
         let left: Vec<String> = card_of(&bare, CheckKind::Pull)
@@ -1204,9 +1356,11 @@ mod tests {
         );
         assert_eq!(
             rows.get(4).map(|r| r.result.as_str()),
-            Some("Cook's D · worth a look (4 cases)")
+            Some("Cook's D · mild (4 cases)")
         );
-        // a Try link only where the check is worth a look
+        // a mild flag has no Try link; a serious one has
+        assert!(rows.iter().all(|r| r.try_it.is_none()));
+        let rows = assumptions(&mtcars_serious());
         assert!(rows
             .iter()
             .take(5)
