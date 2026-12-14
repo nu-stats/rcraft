@@ -1025,7 +1025,7 @@ mod tests {
         assert_eq!(f.checks.len(), 5);
         assert_eq!(
             crate::checks::summary(&f).as_deref(),
-            Some("4 worth a look (spread of the counts, fit of the counts, zeros and cases that pull the fit) · 1 comes from the design (offset)")
+            Some("2 serious (spread of the counts and fit of the counts) · 2 mild (zeros and cases that pull the fit) · 1 comes from the design (offset)")
         );
         let rows = assumptions(&f);
         let names: Vec<&str> = rows.iter().map(|r| r.name).collect();

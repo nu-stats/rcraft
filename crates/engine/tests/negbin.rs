@@ -399,10 +399,12 @@ fn a_negative_binomial_fit_with_no_extra_spread_flags_theta() {
         "{}",
         c.lead
     );
-    assert!(!c.actions.is_empty());
-    for r in &c.actions {
-        run(&mut e, &code_of(r));
-    }
+    // nothing is wrong with the model, so no other way to fit it is offered
+    assert!(c.actions.is_empty());
+    assert!(c
+        .notes
+        .iter()
+        .any(|n| n.lead == "How much it matters:" && n.text.contains("Nothing is wrong")));
     // a weighted fit gets no checks
     run(&mut e, "d$w <- runif(150, 1, 3); fw <- suppressWarnings(MASS::glm.nb(y ~ x, data = d, weights = w))");
     let w = facts(&mut e, "summary(fw)").unwrap_or_default();

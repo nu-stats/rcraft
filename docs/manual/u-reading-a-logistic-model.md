@@ -68,7 +68,7 @@ How many rows the model was fitted to, and how many were left out for a missing 
 
 Under the tiles, a **Model checks** line sums up the checks of a logistic model: how many are worth a look and how many are fine. Click it for a chip per check and the assumptions table. Each check reads a number against a usual cut, worked out by fixed rules in base R; it is a tool for you to read, and whether a flagged number matters for your question is yours to judge. The checks come when RCraft can see the fitted model (the object named in `summary(fit)`, or a `glm()` call of plain arguments) and its outcome is rows of 0 and 1 without weights.
 
-Each check's card opens with the answer in one bold line, such as "2 cases pull the fit hard: Toyota Corona and Mazda RX4 Wag.", adds a **Try** line when the check is worth a look, puts the test's own numbers in one gray line, and ends with a **Let's ask Rocky** box.
+Each check's card opens with the answer in one bold line, such as "2 cases pull the fit hard: Toyota Corona and Mazda RX4 Wag.", adds a **Try** line when the check is serious, puts the test's own numbers in one gray line, and ends with a **Let's ask Rocky** box.
 
 ![A logistic model's checks: a chip per check, and the assumptions table](images/logit-checks.png)
 
@@ -80,7 +80,9 @@ Each check's card opens with the answer in one bold line, such as "2 cases pull 
 
 ![The card for cases that pull the fit: Cook's distance for each row, the cut at 4/n, and what you could do](images/logit-check-card.png)
 
-The assumptions table gives, for each check, its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and, for a check that is worth a look, a **Try** link. Independent rows come from how the data were collected and are not tested.
+**Mild and serious.** A check that is worth a look is called **mild** or **serious**, in the Model checks line, on its chip and on its card. A mild flag is past its cut but not far enough to change what the model says: its card explains it and where it would turn serious, and offers no other way to fit the model. A flag is serious at a p-value under .001 for a test, a VIF of 10 or more, a Cook's D over 1, fewer than 5 events for each predictor, Pearson's chi-square over its degrees of freedom of 2 or more, or any rows the model predicts with certainty. Only a serious flag shows **You could** steps and a **Try** link. When nothing is flagged the line says "all 5 fine: no problem found".
+
+The assumptions table gives, for each check, its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and, for a serious check, a **Try** link. Independent rows come from how the data were collected and are not tested.
 
 **You could** steps run base R as a command, shown in Results with the code they ran:
 

@@ -243,7 +243,10 @@ fn a_poisson_models_checks_equal_rs_own_numbers_and_their_steps_run() {
         assert!(c.actions.is_empty(), "{kind:?}");
     }
     assert_eq!(checks::assumptions(&f).len(), 5);
-    assert_eq!(checks::summary(&f).as_deref(), Some("4 fine"));
+    assert_eq!(
+        checks::summary(&f).as_deref(),
+        Some("all 4 fine: no problem found")
+    );
     let cards = [
         Topic::Check(CheckKind::Dispersion),
         Topic::Check(CheckKind::Offset),
