@@ -143,6 +143,16 @@ pub const PAGES: &[Page] = &[
         text: include_str!("../../../docs/manual/u-reading-a-poisson-model.md"),
     },
     Page {
+        slug: "u-reading-a-negative-binomial-model",
+        title: "Reading a negative binomial model",
+        text: include_str!("../../../docs/manual/u-reading-a-negative-binomial-model.md"),
+    },
+    Page {
+        slug: "u-reading-a-zero-inflated-model",
+        title: "Reading a zero-inflated model",
+        text: include_str!("../../../docs/manual/u-reading-a-zero-inflated-model.md"),
+    },
+    Page {
         slug: "u-troubleshooting",
         title: "Troubleshooting",
         text: include_str!("../../../docs/manual/u-troubleshooting.md"),

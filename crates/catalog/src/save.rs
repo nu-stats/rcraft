@@ -15,7 +15,7 @@ const FILE: Widget = Widget::Text {
     label: "Save to",
     default: TextDefault::Empty,
     rule: TextRule::SavePath,
-    hint: "The full path of the file, with its extension.",
+    hint: "The file name with its extension; on desktop, with its folder too.",
 };
 
 const REPLACE: Widget = Widget::Check {

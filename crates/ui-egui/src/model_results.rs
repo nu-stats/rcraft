@@ -24,7 +24,7 @@ use rcraft_engine::explain::{
 use rcraft_engine::ResultTable;
 
 use crate::look::{self, Palette};
-use crate::result_table::{copy_table, cut_cell, decimals, SHOWN_ROWS};
+use crate::result_table::{copy_table, cut_cell_short, decimals, SHOWN_ROWS};
 
 /// An open card, where it was opened from, and the pane it belongs to.
 #[derive(Clone)]
@@ -163,10 +163,12 @@ fn checks_section(
     }
     ui.add_space(2.0);
     ui.label(
-        RichText::new(if facts.is_poisson() {
-            "Click a check for its numbers (the exact p, the counts seen and expected, Cook's D), what it means here and what you could do"
+        RichText::new(if facts.is_zeroinfl() {
+            "Click a check for its numbers (the exact p, the zeros seen and expected), what it means here and, for a serious problem, what you could do"
+        } else if facts.is_count() {
+            "Click a check for its numbers (the exact p, the counts seen and expected, Cook's D), what it means here and, for a serious problem, what you could do"
         } else {
-            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and what you could do"
+            "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and, for a serious problem, what you could do"
         })
         .small()
         .color(pal.dim),
@@ -219,11 +221,7 @@ fn check_chip(ui: &mut egui::Ui, pal: &Palette, c: &Check) -> egui::Response {
         egui::Sense::click(),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(format!(
-        "{}: {}",
-        checks::name(c.kind),
-        checks::status_words(c.status)
-    ))
+    .on_hover_text(format!("{}: {}", checks::name(c.kind), checks::finding(c)))
 }
 
 /// The assumptions table (P8.7k): for each assumption its check and result,
@@ -426,7 +424,7 @@ fn outcome_line(f: &LmFacts) -> String {
     if f.is_logistic() && !f.yes.is_empty() {
         parts.push(format!("the chance that {} is {}", f.response, f.yes));
     }
-    if f.is_poisson() && !f.offset.is_empty() {
+    if f.is_count() && !f.offset.is_empty() {
         parts.push(format!("offset {}", f.offset));
     }
     if !f.data.is_empty() {
@@ -468,6 +466,14 @@ pub fn show(
         ui.label(
             RichText::new(if facts.is_logistic() {
                 "Logistic model"
+            } else if facts.is_zero_part() {
+                "Zero-inflated model, zero part"
+            } else if facts.is_zinb() {
+                "Zero-inflated negative binomial model, count part"
+            } else if facts.is_zeroinfl() {
+                "Zero-inflated Poisson model, count part"
+            } else if facts.is_negbin() {
+                "Negative binomial model"
             } else if facts.is_poisson() {
                 "Poisson model"
             } else {
@@ -515,11 +521,11 @@ pub fn show(
     let faded = look::mix(pal.text, pal.canvas, 45);
     let faded_link = look::mix(pal.link, pal.canvas, 45);
     let cell = |cells: &[String], i: usize| {
-        cut_cell(cells.get(i).map_or("", String::as_str), places).to_string()
+        cut_cell_short(cells.get(i).map_or("", String::as_str), places).to_string()
     };
     // a logistic or Poisson model reads its coefficients as ratios (P8.7o)
-    let poisson = facts.is_poisson();
-    let logistic = facts.is_logistic() || poisson;
+    let poisson = facts.is_count();
+    let logistic = facts.is_logistic() || poisson || facts.is_zero_part();
     // the columns after R's three: for a logistic model the odds ratio, and
     // the 95% interval of the odds ratio; for a linear one the interval
     let titles: &[&str] = if poisson {
@@ -576,9 +582,7 @@ pub fn show(
                 shown.extend(computed(t));
                 shown
             }
-            None => (0..3)
-                .map(|j| cells.get(j).cloned().unwrap_or_default())
-                .collect(),
+            None => (0..3).map(|j| cell(cells, j)).collect(),
         };
         for (most, text) in chars.iter_mut().zip(&shown) {
             *most = (*most).max(len(text));
@@ -643,8 +647,8 @@ pub fn show(
                             // a coefficient R left out: its NAs, as R printed them
                             ui.label(RichText::new(name).monospace().color(pal.dim));
                             for j in 0..3 {
-                                let text = cells.get(j).map_or("", String::as_str);
-                                block(ui, width(j), lead(j, room_of(j), len(text)), |ui| {
+                                let text = cell(cells, j);
+                                block(ui, width(j), lead(j, room_of(j), len(&text)), |ui| {
                                     ui.label(RichText::new(text).monospace().color(pal.dim))
                                 });
                             }
@@ -994,6 +998,49 @@ pub(crate) fn tick(value: f64, span: f64) -> String {
     } else {
         text.replace('-', "−")
     }
+}
+
+/// Round steps for an axis from `lo` to `hi`: about `want` of them, each 1,
+/// 2 or 5 times a power of ten, at multiples of the step (0, 10, 20, 30 and
+/// 1, 2, 3, 4, 5, never 12.5 or 0.1, 2.6, 5.2). Each comes with its text:
+/// as many decimals as the step needs, and a plain "0".
+pub(crate) fn round_ticks(lo: f64, hi: f64, want: f64) -> Vec<(f64, String)> {
+    if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+        return Vec::new();
+    }
+    let step = rcraft_engine::logit_visuals::nice_step((hi - lo) / want.max(1.0));
+    let places = if step >= 1.0 {
+        0
+    } else {
+        (-step.log10()).ceil().clamp(0.0, 6.0) as usize
+    };
+    let first = (lo / step - 1e-9).ceil();
+    let last = (hi / step + 1e-9).floor();
+    let mut out = Vec::new();
+    let mut k = first;
+    while k <= last && out.len() < 12 {
+        let v = k * step;
+        let text = if v.abs() < step * 1e-6 {
+            "0".to_string()
+        } else {
+            format!("{v:.places$}").replace('-', "−")
+        };
+        out.push((v, text));
+        k += 1.0;
+    }
+    out
+}
+
+/// The top of a count axis and its step: the step is round (1, 2 or 5 times
+/// a power of ten) and the top is a whole number of steps, four or so, that
+/// holds `y`.
+pub(crate) fn round_top(y: f64) -> (f64, f64) {
+    if !(y.is_finite() && y > 0.0) {
+        return (1.0, 0.25);
+    }
+    let step = rcraft_engine::logit_visuals::nice_step(y / 4.0);
+    let n = (y / step - 1e-9).ceil().max(1.0);
+    (n * step, step)
 }
 
 /// A check's picture (P8.7.2): its points or bars on a field, with its
@@ -1428,6 +1475,38 @@ pub(crate) fn rocky_box(ui: &mut egui::Ui, pal: &Palette, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn words(t: Vec<(f64, String)>) -> Vec<String> {
+        t.into_iter().map(|(_, s)| s).collect()
+    }
+
+    #[test]
+    fn an_axis_takes_round_steps_and_writes_zero_plainly() {
+        assert_eq!(
+            words(round_ticks(0.056, 5.2, 4.0)),
+            ["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            words(round_ticks(0.0, 50.0, 4.0)),
+            ["0", "10", "20", "30", "40", "50"]
+        );
+        assert_eq!(
+            words(round_ticks(0.0, 0.8, 4.0)),
+            ["0", "0.2", "0.4", "0.6", "0.8"]
+        );
+        assert_eq!(
+            words(round_ticks(-2.0, 2.0, 4.0)),
+            ["−2", "−1", "0", "1", "2"]
+        );
+        assert!(round_ticks(1.0, 1.0, 4.0).is_empty());
+    }
+
+    #[test]
+    fn a_count_axis_tops_out_on_a_whole_number_of_round_steps() {
+        assert_eq!(round_top(7.7), (8.0, 2.0));
+        assert_eq!(round_top(46.0), (50.0, 10.0));
+        assert_eq!(round_top(0.0), (1.0, 0.25));
+    }
 
     #[test]
     fn the_outcome_line_says_which_rows() {

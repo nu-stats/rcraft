@@ -2,7 +2,7 @@
 
 After a Poisson model, Results shows its summary with links, as it does for a [linear model](u-reading-a-model) and a [logistic model](u-reading-a-logistic-model). A **Poisson model** line names the outcome (a count), the data and how many rows were used. Under it each term's name, the significance stars, the numbers and the fit measures are links: click one and a card opens just above it. **R's printout** opens R's own table and text; **Copy table** takes R's own cells.
 
-The links come with the summary of a model fitted by `glm(..., family = poisson)` with the log link (the usual one), from **Statistics > Generalized models > Poisson model** with the Poisson family, or typed as `summary(fit)`. Quasi-Poisson and negative binomial fits, and Poisson fits with another link, show R's table without the links. The cards are worked out on this computer from fixed rules and R's numbers; nothing is sent anywhere.
+The links come with the summary of a model fitted by `glm(..., family = poisson)` with the log link (the usual one), from **Statistics > Generalized models > Poisson model** with the Poisson family, or typed as `summary(fit)`. Quasi-Poisson fits and Poisson fits with another link show R's table without the links; a negative binomial fit has its own page, [Reading a negative binomial model](u-reading-a-negative-binomial-model). The cards are worked out on this computer from fixed rules and R's numbers; nothing is sent anywhere.
 
 A card is a general explanation of the number you clicked, with this model's numbers filled in. It does not judge the model for you: what the numbers mean for your question is yours to decide.
 
@@ -93,9 +93,11 @@ A check reads a number against a usual cut and says so. It is a tool for you to 
 - **Cases that pull the fit** (Cook's D). Worth a look for any case over 4 divided by the number of rows. The card names up to 20 cases, the largest first.
 - **Offset**, when the model has one. It is named and not judged: the card gives the offset, and the exposure it implies (its exponential: days, people, miles), from the smallest to the largest. No check can tell whether it is the right exposure.
 
-The **Assumptions** table gives, for each assumption, the check and its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and, for a check that is worth a look, a **Try** link to the usual remedy. The assumptions are the mean equal to the variance, a log-linear form, no excess zeros, no case that pulls the fit, an exposure counted by the offset, and independent counts (which comes from the design: how the rows were collected, so it is never tested).
+**Mild and serious.** A check that is worth a look is called **mild** or **serious**, in the Model checks line, on its chip and on its card. A mild flag is past its cut but not far enough to change what the model says: its card explains it and where it would turn serious, and offers no other way to fit the model. A flag is serious at a p-value under .001 for a test, a VIF of 10 or more, a Cook's D over 1, fewer than 5 events for each predictor, Pearson's chi-square over its degrees of freedom of 2 or more, or any rows the model predicts with certainty. Only a serious flag shows **You could** steps and a **Try** link. When nothing is flagged the line says "all 5 fine: no problem found".
 
-A chip that is worth a look offers **You could** steps. Each runs as a command, with its R shown in Results, in base R:
+The **Assumptions** table gives, for each assumption, the check and its result, why it was flagged or not, what a failure does to the estimates and to the p-values, and, for a serious check, a **Try** link to the usual remedy. The assumptions are the mean equal to the variance, a log-linear form, no excess zeros, no case that pulls the fit, an exposure counted by the offset, and independent counts (which comes from the design: how the rows were collected, so it is never tested).
+
+A chip that is serious offers **You could** steps. Each runs as a command, with its R shown in Results, in base R:
 
 - **Quasi-Poisson refit**: the model fitted again as quasi-Poisson beside this one. The estimates are the same; each standard error is multiplied by the square root of the dispersion, and the p-values use t in place of z.
 - **Robust errors**: the same coefficients with robust (sandwich) standard errors of the HC3 form, written out in base R: (X'WX)⁻¹ X' diag(((y − μ) / (1 − h))²) X (X'WX)⁻¹, with W = diag(μ) and h the hat values. They need no assumption that the variance follows the mean.
@@ -125,4 +127,4 @@ Sources: Cameron and Trivedi (2013), Hilbe (2014), Gelman and Hill (2007), Gelma
 
 ## On hold
 
-On hold: a hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.
+A hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.

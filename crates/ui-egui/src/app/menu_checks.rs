@@ -883,3 +883,29 @@ fn vignettes_are_listed_and_opened_as_r_has_them() {
     };
     assert_eq!(norm(&shown), norm(&on_disk));
 }
+
+/// The do-file window asks R whether it has the packages the do-file's R
+/// calls (haven for `use`), and learns that it does: no install card then.
+/// (In the browser edition, where they are missing at first, the card
+/// offers Install, which runs as an ordinary command.)
+#[test]
+fn the_do_file_window_asks_r_for_the_packages_it_needs() {
+    let Some((ctx, mut app)) = start() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("rcraft-dopkg-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    assert!(std::fs::write(dir.join("p.do"), "use people.dta, clear\nsummarize\n").is_ok());
+    app.open_dofile(&dir.join("p.do"), false);
+    assert!(
+        app.dofile.scan().packages.contains(&"haven"),
+        "{:?}",
+        app.dofile.scan().packages
+    );
+    assert!(
+        frames_until(&mut app, &ctx, 120, |a| a.dofile.packages_ready()),
+        "R never said it has {:?}",
+        app.dofile.scan().packages
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

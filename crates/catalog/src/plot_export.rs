@@ -35,7 +35,7 @@ pub const EXPORT_PLOT: Spec = Spec {
             label: "Save to",
             default: TextDefault::Empty,
             rule: TextRule::SavePath,
-            hint: "The full path of the file, with its extension.",
+            hint: "The file name with its extension; on desktop, with its folder too.",
         },
         Widget::Choice {
             id: "format",

@@ -605,7 +605,10 @@ fn widget_problem(w: &Widget, ctx: &Context, values: &Values) -> Option<Problem>
                 TextRule::SavePath => {
                     let path = text.trim();
                     if path.is_empty() {
-                        Some(Problem::new(id, "Type where to save it, or use Browse."))
+                        Some(Problem::new(
+                            id,
+                            "Type where to save it, or use the button beside the box.",
+                        ))
                     } else if path.contains(['\n', '\r', '\0']) {
                         Some(Problem::new(id, "A file path cannot have a line break."))
                     } else {

@@ -50,6 +50,8 @@ Go straight to the [Index by volume](manual-index) or the [Index A to Z](manual-
 - [Reading a linear model](u-reading-a-model): the links in a model's summary, and the cards that read each number.
 - [Reading a logistic model](u-reading-a-logistic-model): the same links in a logistic model's summary: odds ratios, deviance, AIC and pseudo R².
 - [Reading a Poisson model](u-reading-a-poisson-model): the same links in a Poisson model's summary: rate ratios, deviance, AIC and the dispersion of the counts.
+- [Reading a negative binomial model](u-reading-a-negative-binomial-model): the same links for counts that spread more than Poisson allows: theta, its test against Poisson and the model checks.
+- [Reading a zero-inflated model](u-reading-a-zero-inflated-model): the same links for counts with a share of cases that can only show 0: the count part, the zero part and the model checks.
 - [The Graphs menu](graphs-dialogs): the plots, and the Graph tab that shows them.
 
 ## Reference volumes

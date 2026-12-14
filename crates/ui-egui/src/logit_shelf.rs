@@ -13,7 +13,7 @@ use rcraft_engine::logit_visuals::{self as lv, ChanceChart, Choices, Levels, Odd
 use rcraft_engine::visuals::Viz;
 
 use crate::look::{self, Palette};
-use crate::model_results::{note, tick};
+use crate::model_results::note;
 use crate::model_shelf::{apa_table, choice, cut, plain_rest, plain_top};
 
 /// The lines' colors after the accent: orange, then aqua (the order R's code
@@ -712,15 +712,10 @@ fn draw_chance(ui: &mut egui::Ui, pal: &Palette, chart: &ChanceChart) {
             pal.dim,
         );
     }
-    for (x, align) in [
-        (x0, egui::Align2::LEFT_TOP),
-        ((x0 + x1) / 2.0, egui::Align2::CENTER_TOP),
-        (x1, egui::Align2::RIGHT_TOP),
-    ] {
-        let text = tick(x, x1 - x0);
+    for (x, text) in crate::model_results::round_ticks(x0, x1, 4.0) {
         painter.text(
             egui::pos2(at(x, 0.0).x, plot.bottom() + 4.0),
-            align,
+            egui::Align2::CENTER_TOP,
             text,
             small.clone(),
             pal.dim,

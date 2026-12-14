@@ -1,6 +1,10 @@
 //! P8.7o Poisson step 3: the Visualizations shelf of a Poisson model in
 //! Results, the counterpart of [`crate::logit_visuals`] for `glm(..., family =
-//! poisson)` with the log link. Five tiles, each drawn from the model's own
+//! poisson)` with the log link. A negative binomial model (`MASS::glm.nb`, log
+//! link; P8.7o negative binomial step 3) has the same five tiles: its
+//! expected counts and rate ratios are worked the same way, and only the
+//! range a single case may show (`qnbinom` with theta, not `qpois`), the
+//! table's note (theta) and the words differ. Five tiles, each drawn from the model's own
 //! numbers (R's, sent with the summary, see [`rcraft_rproto::model`]): the
 //! rate ratios per a step the reader picks, the expected count along one
 //! predictor (with the counts seen as dots when there are few rows), the
@@ -18,7 +22,7 @@
 
 use rcraft_catalog::logit_shelf::Scale;
 use rcraft_catalog::model_shelf::CURVE_POINTS;
-use rcraft_catalog::poisson_shelf;
+use rcraft_catalog::{poisson_shelf, zeroinfl_shelf};
 
 use crate::explain::{
     capital, fixed, num, trimmed, whole, Elsewhere, LmFacts, ManualLink, Note, Tone, ASA,
@@ -27,7 +31,7 @@ use crate::logit_visuals::{self as lv, ChanceLine, Choices, Levels, LevelsTable,
 
 /// How many predictors a reading names before it points to the figure.
 const MAX_SAID: usize = 3;
-use crate::poisson::{self, count_quantity, CAMERON, HILBE, MANUAL_PAGE};
+use crate::poisson::{self, count_or_rate, count_quantity, CAMERON, HILBE};
 use crate::visuals::{
     and_list, fit_of, label_of, Apa, Code, Plain, Setting, Viz, APA_MANUAL, GELMAN_HILL,
     GELMAN_PASARICA, KASTELLEC,
@@ -41,7 +45,24 @@ pub fn choices(f: &LmFacts) -> Choices {
 
 /// The plain numeric predictors an expected count can move.
 pub fn settings(f: &LmFacts) -> Vec<Setting> {
+    if f.is_zeroinfl() && !zero_part_fits(f) {
+        return Vec::new();
+    }
     lv::settings(f)
+}
+
+/// Whether a zero-inflated model's expected count can be worked: R sent the
+/// zero part's terms and the joint covariance, and the zero part has only
+/// the intercept and predictors the count part has too, so one setting of
+/// the sliders fills both.
+pub fn zero_part_fits(f: &LmFacts) -> bool {
+    let names: Vec<&str> = lv::predictors(f).iter().map(|t| t.name.as_str()).collect();
+    f.is_zeroinfl()
+        && !f.zero_terms.is_empty()
+        && f.jcov.len() == f.terms.len() + f.zero_terms.len()
+        && f.zero_terms
+            .iter()
+            .all(|t| t.is_intercept() || names.contains(&t.name.as_str()))
 }
 
 /// The tiles this model gets: those its numbers can draw, and only for an
@@ -51,7 +72,7 @@ pub fn offered(f: &LmFacts) -> Vec<Viz> {
     if fit_of(f).line().is_none() || f.slopes().next().is_none() || f.counts.is_none() {
         return Vec::new();
     }
-    let movable = lv::predictors(f).len();
+    let movable = settings(f).len();
     Viz::POISSON
         .into_iter()
         .filter(|v| match v {
@@ -70,8 +91,13 @@ pub fn gate_notes(f: &LmFacts) -> Vec<String> {
     if shown.is_empty() {
         return out;
     }
-    let movable = lv::predictors(f).len();
-    if movable == 0 {
+    let movable = settings(f).len();
+    if f.is_zeroinfl() && !zero_part_fits(f) {
+        out.push(
+            "Expected count, Count at chosen levels and What would it predict? are on hold for this model: they need the zero part to use only predictors the count part has, and every predictor to be a plain number."
+                .to_string(),
+        );
+    } else if movable == 0 {
         out.push(
             "Expected count, Count at chosen levels and What would it predict? are on hold for this model: they need every predictor to be a plain number, and a factor, or a term such as log(x), is not drawn yet."
                 .to_string(),
@@ -248,9 +274,13 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     }
     let mut text = said.join(" ");
     text.push_str(&rate_words(f));
-    let mut how = String::from(
-        "Right of \"same\" the expected count goes up; left of it, down. A faded dot's line crosses \"same\", so the data can't tell up from down. A ratio multiplies the count, so the same ratio is a bigger change in a bigger count.",
+    let noun = count_or_rate(f);
+    let mut how = format!(
+        "Right of \"same\" the expected {noun} goes up; left of it, down. A faded dot's line crosses \"same\", so the data can't tell up from down. A ratio multiplies the count, so the same ratio is a bigger change in a bigger count.",
     );
+    if f.is_zeroinfl() {
+        how.push_str(" These rate ratios are for the count part: they compare cases that can have counts. What moves the chance of an always-zero case is in the zero part's table, as odds ratios.");
+    }
     if rows.len() > 1 {
         how.push_str(" Each is with the other things in the model held the same.");
     }
@@ -294,7 +324,13 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
 /// the 95% interval of the average.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Count {
+    /// The expected count: for a zero-inflated model, counting the cases
+    /// that can only have zero.
     pub mu: f64,
+    /// A zero-inflated model's count part's mean and its chance of an
+    /// always-zero case (the same mean and 0 for any other model).
+    pub count_mu: f64,
+    pub zero: f64,
     pub low: f64,
     pub high: f64,
 }
@@ -316,6 +352,9 @@ pub fn predict(f: &LmFacts, values: &[f64]) -> Option<Count> {
             values.get(i).copied()
         }
     };
+    if f.is_zeroinfl() {
+        return predict_zeroinfl(f, &x);
+    }
     let mut eta = 0.0;
     let mut var = 0.0;
     for a in &f.terms {
@@ -332,10 +371,94 @@ pub fn predict(f: &LmFacts, values: &[f64]) -> Option<Count> {
     let se = var.max(0.0).sqrt();
     let c = Count {
         mu: eta.exp(),
+        count_mu: eta.exp(),
+        zero: 0.0,
         low: (eta - z * se).exp(),
         high: (eta + z * se).exp(),
     };
     (c.mu.is_finite() && c.low.is_finite() && c.high.is_finite()).then_some(c)
+}
+
+/// A zero-inflated model's expected count at one setting: the count part's
+/// mean times the chance of not being an always-zero case. On the log scale
+/// that is the count part's linear predictor minus ln(1 + e^z), z the zero
+/// part's; its standard error is the delta method's, from the joint
+/// covariance of the count and zero coefficients (the gradient is x for each
+/// count coefficient and minus the chance of a zero case times x for each
+/// zero one). A model's offset is left out: a rate for one unit of exposure.
+fn predict_zeroinfl(f: &LmFacts, x: &dyn Fn(&str) -> Option<f64>) -> Option<Count> {
+    if !zero_part_fits(f) {
+        return None;
+    }
+    let z = f.t_crit?;
+    let (mut eta, mut zeta) = (0.0, 0.0);
+    let mut xs = Vec::with_capacity(f.terms.len() + f.zero_terms.len());
+    for a in &f.terms {
+        let xa = x(&a.name)?;
+        eta += a.estimate * xa;
+        xs.push(xa);
+    }
+    for a in &f.zero_terms {
+        let xa = x(&a.name)?;
+        zeta += a.estimate * xa;
+        xs.push(xa);
+    }
+    // ln(1 + e^zeta) without overflow
+    let soft = zeta.max(0.0) + (-zeta.abs()).exp().ln_1p();
+    let pi = 1.0 / (1.0 + (-zeta).exp());
+    let n = f.terms.len();
+    let grad: Vec<f64> = xs
+        .iter()
+        .enumerate()
+        .map(|(i, v)| if i < n { *v } else { -pi * v })
+        .collect();
+    let mut var = 0.0;
+    for (i, gi) in grad.iter().enumerate() {
+        for (j, gj) in grad.iter().enumerate() {
+            var += gi * gj * f.jcov.get(i)?.1.get(j)?;
+        }
+    }
+    let log_mean = eta - soft;
+    if !(log_mean.is_finite() && var.is_finite()) || var < -1e-9 {
+        return None;
+    }
+    let se = var.max(0.0).sqrt();
+    let c = Count {
+        mu: log_mean.exp(),
+        count_mu: eta.exp(),
+        zero: pi,
+        low: (log_mean - z * se).exp(),
+        high: (log_mean + z * se).exp(),
+    };
+    (c.mu.is_finite() && c.low.is_finite() && c.high.is_finite()).then_some(c)
+}
+
+/// The range of counts 95% of single cases fall in for a zero-inflated
+/// model at this setting: the 2.5th and the 97.5th percentile of a mix of
+/// always-zero cases (chance `zero`) and a Poisson or negative binomial
+/// count with mean `count_mu`.
+fn single_case_zeroinfl(f: &LmFacts, c: &Count) -> Option<(u64, u64)> {
+    let q = |p: f64| -> Option<u64> {
+        if p <= c.zero {
+            return Some(0);
+        }
+        let inner = (p - c.zero) / (1.0 - c.zero);
+        match (f.is_zinb(), f.theta.as_ref()) {
+            (true, Some(t)) => qnbinom(inner, c.count_mu, t.value),
+            (true, None) => None,
+            _ => qpois(inner, c.count_mu),
+        }
+    };
+    Some((q(0.025)?, q(0.975)?))
+}
+
+/// The range of counts 95% of single cases fall in at the setting `c`.
+pub fn single_case_at(f: &LmFacts, c: &Count) -> Option<(u64, u64)> {
+    if f.is_zeroinfl() {
+        single_case_zeroinfl(f, c)
+    } else {
+        single_case_of(f, c.mu)
+    }
 }
 
 /// The largest mean [`qpois`] works with.
@@ -388,6 +511,84 @@ pub fn qpois(p: f64, mu: f64) -> Option<u64> {
 /// percentile. It assumes the model's spread.
 pub fn single_case(mu: f64) -> Option<(u64, u64)> {
     Some((qpois(0.025, mu)?, qpois(0.975, mu)?))
+}
+
+/// The largest mean [`qnbinom`] works with.
+const QNBINOM_MAX: f64 = 1e7;
+/// The most steps [`qnbinom`] takes before it gives up.
+const QNBINOM_STEPS: u64 = 5_000_000;
+
+/// `ln(Gamma(x))` for `x > 0`: the argument is shifted up to 20, then
+/// Stirling's series.
+fn ln_gamma(x: f64) -> f64 {
+    let mut x = x;
+    let mut shift = 0.0;
+    while x < 20.0 {
+        shift += x.ln();
+        x += 1.0;
+    }
+    (x - 0.5) * x.ln() - x + 0.5 * (2.0 * std::f64::consts::PI).ln() + 1.0 / (12.0 * x)
+        - 1.0 / (360.0 * x * x * x)
+        + 1.0 / (1260.0 * x.powi(5))
+        - shift
+}
+
+/// R's `qnbinom(p, size = theta, mu = mu)`: the smallest count whose chance
+/// of being that or fewer reaches `p`, for a negative binomial distribution
+/// with mean `mu` and shape `theta`. `None` for a `p` outside 0 to 1, a `mu`
+/// or `theta` that is not positive and finite, a `mu` over ten million, or a
+/// distribution so wide that it would take millions of steps.
+pub fn qnbinom(p: f64, mu: f64, theta: f64) -> Option<u64> {
+    if !(p > 0.0
+        && p < 1.0
+        && mu.is_finite()
+        && mu > 0.0
+        && mu <= QNBINOM_MAX
+        && theta.is_finite()
+        && theta > 0.0)
+    {
+        return None;
+    }
+    // the chance of a count k: Gamma(k + theta) / (Gamma(theta) k!) q^theta
+    // (1 - q)^k with q = theta / (theta + mu); from 700 the start is 14
+    // spreads below the mean, where what is left out is far under 1e-40
+    let q = theta / (theta + mu);
+    let (ln_q, ln_1q) = (q.ln(), (mu / (theta + mu)).ln());
+    let spread = (mu + mu * mu / theta).sqrt();
+    let mut k: u64 = if mu > 700.0 {
+        (mu - 14.0 * spread).floor().max(0.0) as u64
+    } else {
+        0
+    };
+    let start = k;
+    let mut log_pmf = ln_gamma(k as f64 + theta) - ln_gamma(theta) - ln_factorial(k)
+        + theta * ln_q
+        + k as f64 * ln_1q;
+    let target = p * (1.0 - 64.0 * f64::EPSILON);
+    let mut total = 0.0;
+    loop {
+        total += log_pmf.exp();
+        if total >= target {
+            return Some(k);
+        }
+        log_pmf += ((k as f64 + theta) / (k as f64 + 1.0)).ln() + ln_1q;
+        k += 1;
+        if k - start > QNBINOM_STEPS {
+            return None;
+        }
+    }
+}
+
+/// The range of counts 95% of single cases fall in for this model: from a
+/// Poisson distribution, or, for a negative binomial model, from one with
+/// its theta, whose mean is the expected count. It assumes the model's
+/// spread.
+pub fn single_case_of(f: &LmFacts, mu: f64) -> Option<(u64, u64)> {
+    match (f.is_negbin(), f.theta.as_ref()) {
+        (true, Some(t)) => Some((qnbinom(0.025, mu, t.value)?, qnbinom(0.975, mu, t.value)?)),
+        (true, None) => None,
+        _ => single_case(mu),
+    }
 }
 
 /// The expected count along `along`, the predictor `fixed` names at its value
@@ -520,9 +721,9 @@ pub fn count_reading(f: &LmFacts, along: &str, places: usize) -> Plain {
     );
     if dots_shown(f) {
         text.push_str(if f.offset.is_empty() {
-            " The circles are the counts seen, each at its own values of the other things in the model, so they scatter round the line instead of sitting on it."
+            " The circles are the counts seen, each at its own values of the other things in the model, so they scatter around the line instead of sitting on it."
         } else {
-            " The circles are the rates seen: each row's count divided by its own exposure, at its own values of the other things in the model, so they scatter round the line instead of sitting on it."
+            " The circles are the rates seen: each row's count divided by its own exposure, at its own values of the other things in the model, so they scatter around the line instead of sitting on it."
         });
     }
     text.push_str(&rate_words(f));
@@ -547,7 +748,11 @@ pub fn count_reading(f: &LmFacts, along: &str, places: usize) -> Plain {
     Plain {
         lead,
         text,
-        how: "The line bends because the model multiplies the count by the same amount for each added step, so it climbs faster as it gets higher and flattens toward 0 as it falls. The band is for the average count of cases like this, not for any one case: single cases scatter round it, as the \u{201c}What would it predict?\u{201d} panel shows.".into(),
+        how: if f.is_zeroinfl() {
+            "The line is the expected count, counting the cases that can only have zero. The band is for the average count of cases like this, not for any one case: single cases scatter around it, as the \u{201c}What would it predict?\u{201d} panel shows. Both the count part and the chance of an always-zero case move the line, so it need not bend the way a plain count model's line does.".into()
+        } else {
+            "The line bends because the model multiplies the count by the same amount for each added step, so it climbs faster as it gets higher and flattens toward 0 as it falls. The band is for the average count of cases like this, not for any one case: single cases scatter around it, as the \u{201c}What would it predict?\u{201d} panel shows.".into()
+        },
         raw,
         rocky,
     }
@@ -666,9 +871,13 @@ pub fn levels_reading(f: &LmFacts, c: &Choices) -> Plain {
     Plain {
         lead,
         text,
-        how: format!(
-            "Each line is one level of {by_words}; its band shows how sure the line is. The model multiplies, so the lines are stretched copies of each other: the same ratio apart at every {along_words}, which looks like a bigger gap where the counts are bigger."
-        ),
+        how: if f.is_zeroinfl() {
+            format!("Each line is one level of {by_words}, counting the cases that can only have zero; its band shows how sure the line is. The count part and the chance of an always-zero case both move, so the lines are not stretched copies of each other.")
+        } else {
+            format!(
+                "Each line is one level of {by_words}; its band shows how sure the line is. The model multiplies, so the lines are stretched copies of each other: the same ratio apart at every {along_words}, which looks like a bigger gap where the counts are bigger."
+            )
+        },
         raw,
         rocky,
     }
@@ -826,7 +1035,7 @@ pub fn count_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
 pub fn count_if_reading(f: &LmFacts, values: &[f64]) -> Option<Plain> {
     let c = predict(f, values)?;
     let what = what(f);
-    let single = single_case(c.mu);
+    let single = single_case_at(f, &c);
     let unit = unit_words(f);
     let mut text = format!(
         "The average for cases like this is likely between {} and {}.",
@@ -835,8 +1044,9 @@ pub fn count_if_reading(f: &LmFacts, values: &[f64]) -> Option<Plain> {
     );
     if let Some(r) = single {
         text.push_str(&format!(
-            " A single case with {unit}could show anywhere from {} events: about 95 of every 100 cases like this fall in that range, if the counts vary as much as the model expects.",
-            range_text(r)
+            " A single case with {unit}could show anywhere from {} events: about 95 of every 100 cases like this fall in that range, if the counts spread {}.",
+            range_text(r),
+            spread_words(f)
         ));
     }
     let raw = format!(
@@ -846,8 +1056,9 @@ pub fn count_if_reading(f: &LmFacts, values: &[f64]) -> Option<Plain> {
         count_text(c.low),
         count_text(c.high),
         single.map_or(String::new(), |r| format!(
-            "; a single case {}, from a Poisson distribution with that mean",
-            range_text(r)
+            "; a single case {}, with the counts spreading {}",
+            range_text(r),
+            spread_words(f)
         ))
     );
     Some(Plain {
@@ -876,6 +1087,21 @@ fn unit_words(f: &LmFacts) -> String {
     }
 }
 
+/// How the counts spread, for the single case's range: "as a Poisson model
+/// says", or, for a negative binomial model, "as this model says, with its
+/// theta".
+pub fn spread_words(f: &LmFacts) -> &'static str {
+    if f.is_zinb() {
+        "as a zero-inflated negative binomial model says, with its theta"
+    } else if f.is_zeroinfl() {
+        "as a zero-inflated Poisson model says"
+    } else if f.is_negbin() {
+        "as a negative binomial model says, with its theta"
+    } else {
+        "as a Poisson model says"
+    }
+}
+
 /// The sentence the table's note ends with when the model has an offset.
 pub fn offset_note(f: &LmFacts) -> String {
     if f.offset.is_empty() {
@@ -891,6 +1117,9 @@ pub fn offset_note(f: &LmFacts) -> String {
 /// The table: each slope's rate ratio, z, p and 95% interval, and the note
 /// with N and the likelihood-ratio test.
 pub fn table(f: &LmFacts) -> Option<Apa> {
+    if f.is_zeroinfl() {
+        return table_zeroinfl(f);
+    }
     let z = f.t_crit?;
     let places = ratio_places(f);
     let rows: Vec<Vec<String>> = f
@@ -922,6 +1151,12 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
         note.push_str(&format!(" χ²({}) = {lr:.2}, p {p}.", num(df, 0)));
     }
     note.push_str(" RR = rate ratio for one unit more of the predictor; CI = confidence interval.");
+    if let (true, Some(t)) = (f.is_negbin(), f.theta.as_ref()) {
+        match t.se {
+            Some(se) => note.push_str(&format!(" θ = {:.2} (SE = {se:.2}).", t.value)),
+            None => note.push_str(&format!(" θ = {:.2}.", t.value)),
+        }
+    }
     note.push_str(&offset_note(f));
     Some(Apa {
         header: vec!["Predictor", "RR", "z", "p", "95% CI"],
@@ -930,9 +1165,83 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
     })
 }
 
+/// A zero-inflated model's table: the count part's rate ratios and the
+/// zero part's odds ratios, each under a heading row, with z, p and the 95%
+/// interval; the note has N and, for a negative binomial, theta.
+fn table_zeroinfl(f: &LmFacts) -> Option<Apa> {
+    let z = f.t_crit?;
+    let slopes = |ts: &[rcraft_rproto::model::TermFacts]| -> Vec<rcraft_rproto::model::TermFacts> {
+        ts.iter().filter(|t| !t.is_intercept()).cloned().collect()
+    };
+    let (count, zero) = (slopes(&f.terms), slopes(&f.zero_terms));
+    if count.is_empty() {
+        return None;
+    }
+    let places = if count
+        .iter()
+        .chain(&zero)
+        .any(|t| (t.estimate.exp() - 1.0).abs() < 0.1)
+    {
+        3
+    } else {
+        2
+    };
+    let row = |t: &rcraft_rproto::model::TermFacts| -> Vec<String> {
+        vec![
+            label_of(t),
+            ratio_text(t.estimate.exp(), places),
+            fixed(t.t, 2),
+            lv::p_text(t.p),
+            format!(
+                "[{}, {}]",
+                ratio_text((t.estimate - z * t.se).exp(), places),
+                ratio_text((t.estimate + z * t.se).exp(), places)
+            ),
+        ]
+    };
+    let head = |title: &str| -> Vec<String> {
+        vec![
+            title.to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ]
+    };
+    let mut rows = vec![head("Count part (rate ratios)")];
+    rows.extend(count.iter().map(row));
+    rows.push(head("Zero part (odds ratios)"));
+    rows.extend(zero.iter().map(row));
+    let mut note = format!(
+        "Note. N = {}. Ratios are the exponentials of the coefficients: rate ratios for the count part, odds ratios for the chance of an always-zero case; CI = confidence interval.",
+        num(f.n?, 0)
+    );
+    if let (true, Some(t)) = (f.is_zinb(), f.theta.as_ref()) {
+        match t.se {
+            Some(se) => note.push_str(&format!(" θ = {:.2} (SE = {se:.2}).", t.value)),
+            None => note.push_str(&format!(" θ = {:.2}.", t.value)),
+        }
+    }
+    note.push_str(&offset_note(f));
+    Some(Apa {
+        header: vec!["Predictor", "Ratio", "z", "p", "95% CI"],
+        rows,
+        note,
+    })
+}
+
 /// Each slope's name and the words the table shows for it.
 fn table_labels(f: &LmFacts) -> Vec<(String, String)> {
     f.slopes().map(|t| (t.name.clone(), label_of(t))).collect()
+}
+
+/// The zero part's slopes' names and the words the table shows for them.
+fn zero_labels(f: &LmFacts) -> Vec<(String, String)> {
+    f.zero_terms
+        .iter()
+        .filter(|t| !t.is_intercept())
+        .map(|t| (t.name.clone(), label_of(t)))
+        .collect()
 }
 
 /// The R that writes the table to a `csv` or `docx` file, in two halves with
@@ -943,7 +1252,19 @@ pub fn table_file(f: &LmFacts, ext: &str) -> Option<(String, String)> {
         .iter()
         .map(|(n, l)| (n.as_str(), l.as_str()))
         .collect();
-    poisson_shelf::rate_file_parts(fit_of(f), &labels, &offset_note(f), ext)
+    if f.is_zeroinfl() {
+        let zero = zero_labels(f);
+        let zero: Vec<(&str, &str)> = zero.iter().map(|(n, l)| (n.as_str(), l.as_str())).collect();
+        return zeroinfl_shelf::rate_file_parts(
+            fit_of(f),
+            &labels,
+            &zero,
+            &offset_note(f),
+            f.is_zinb(),
+            ext,
+        );
+    }
+    poisson_shelf::rate_file_parts(fit_of(f), &labels, &offset_note(f), f.is_negbin(), ext)
 }
 
 // ---- the R each tile adds ----
@@ -987,19 +1308,34 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 Per::Unit => Scale::Unit,
                 Per::Round | Per::Step => Scale::Each(&each),
             };
-            poisson_shelf::rate_plot(fit, scale, &labels)?
+            if f.is_zeroinfl() {
+                zeroinfl_shelf::rate_plot(fit, scale, &labels, !f.offset.is_empty())?
+            } else {
+                poisson_shelf::rate_plot(fit, scale, &labels, !f.offset.is_empty())?
+            }
         }
         Viz::Count => {
             let at = lv::setting(&set, &c.along)?;
             let others = others(&[&c.along]);
             let others: Vec<&str> = others.iter().map(String::as_str).collect();
-            poisson_shelf::count_plot(
-                fit,
-                &c.along,
-                &others,
-                (&at.label, &count_label(f)),
-                dots_shown(f),
-            )?
+            let labels = (at.label.as_str(), count_label(f));
+            if f.is_zeroinfl() {
+                zeroinfl_shelf::count_plot(
+                    fit,
+                    &c.along,
+                    &others,
+                    (labels.0, &labels.1),
+                    dots_shown(f),
+                )?
+            } else {
+                poisson_shelf::count_plot(
+                    fit,
+                    &c.along,
+                    &others,
+                    (labels.0, &labels.1),
+                    dots_shown(f),
+                )?
+            }
         }
         Viz::CountAtLevels => {
             let along = lv::setting(&set, &c.along)?;
@@ -1008,14 +1344,13 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
             let levels: Vec<(f64, &str)> = levels.iter().map(|(v, l)| (*v, l.as_str())).collect();
             let others = others(&[&c.along, &c.by]);
             let others: Vec<&str> = others.iter().map(String::as_str).collect();
-            poisson_shelf::levels_plot(
-                fit,
-                &c.along,
-                &c.by,
-                &levels,
-                &others,
-                (&along.label, &count_label(f), &by.label),
-            )?
+            let labels = (along.label.as_str(), count_label(f), by.label.as_str());
+            let labels = (labels.0, labels.1.as_str(), labels.2);
+            if f.is_zeroinfl() {
+                zeroinfl_shelf::levels_plot(fit, &c.along, &c.by, &levels, &others, labels)?
+            } else {
+                poisson_shelf::levels_plot(fit, &c.along, &c.by, &levels, &others, labels)?
+            }
         }
         Viz::RateTable => {
             let labels = table_labels(f);
@@ -1023,10 +1358,15 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 .iter()
                 .map(|(n, l)| (n.as_str(), l.as_str()))
                 .collect();
-            return Some(Code {
-                code: poisson_shelf::rate_table(fit, &labels, &offset_note(f))?,
-                body: None,
-            });
+            let code = if f.is_zeroinfl() {
+                let zero = zero_labels(f);
+                let zero: Vec<(&str, &str)> =
+                    zero.iter().map(|(n, l)| (n.as_str(), l.as_str())).collect();
+                zeroinfl_shelf::rate_table(fit, &labels, &zero, &offset_note(f), f.is_zinb())?
+            } else {
+                poisson_shelf::rate_table(fit, &labels, &offset_note(f), f.is_negbin())?
+            };
+            return Some(Code { code, body: None });
         }
         Viz::CountIf => {
             if set.len() != c.values.len() {
@@ -1043,7 +1383,11 @@ pub fn code(f: &LmFacts, viz: Viz, c: &Choices) -> Option<Code> {
                 format!(" ({})", unit_words(f).trim_end())
             };
             return Some(Code {
-                code: poisson_shelf::count_if(fit, &pairs, &note)?,
+                code: if f.is_zeroinfl() {
+                    zeroinfl_shelf::count_if(fit, &pairs, &note, f.is_zinb())?
+                } else {
+                    poisson_shelf::count_if(fit, &pairs, &note, f.is_negbin())?
+                },
                 body: None,
             });
         }
@@ -1069,14 +1413,23 @@ pub fn sources(viz: Viz) -> Vec<&'static str> {
 }
 
 /// Where the manual says more.
-pub fn read_more() -> ManualLink {
-    ManualLink {
-        slug: MANUAL_PAGE,
-        label: "Reading a Poisson model › Visualizations".into(),
-    }
+pub fn read_more(f: &LmFacts) -> ManualLink {
+    poisson::manual(f, "Visualizations")
 }
 
-pub const ELSEWHERE: Elsewhere = poisson::EXAMPLE;
+/// Where UCLA's pages say more: its R example for this kind of model.
+pub fn elsewhere(f: &LmFacts) -> Elsewhere {
+    if f.is_zeroinfl() {
+        crate::zeroinfl::example(f)
+    } else if f.is_negbin() {
+        Elsewhere {
+            url: poisson::UCLA_NEGBIN_R,
+            label: "UCLA statistics pages › negative binomial regression in R, with an example",
+        }
+    } else {
+        poisson::EXAMPLE
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1269,6 +1622,17 @@ mod tests {
         assert!(count_chart(&off, "hp").is_some_and(|c| c.y_label
             == "Expected rate of carburetors per unit of days"
             && c.dots.len() == 5));
+        let rr = rate_reading(&off, &choices(&off), 2).all();
+        assert!(
+            rr.contains("raises the expected rate")
+                || rr.contains("lowers the expected rate")
+                || rr.contains("expected rate"),
+            "{rr}"
+        );
+        assert!(!rr.contains("expected count goes"), "{rr}");
+        assert!(rate_reading(&f, &choices(&f), 2)
+            .all()
+            .contains("the expected count goes up"));
         let chart = count_chart(&f, "hp").unwrap_or_default();
         assert_eq!(chart.dots.len(), 5);
         assert!(chart.y_top() >= 4.0);
@@ -1294,6 +1658,36 @@ mod tests {
         assert!(count_notes(&f, &[9.0, 150.0])
             .iter()
             .any(|n| n.tone == Tone::Warn));
+    }
+
+    #[test]
+    fn qnbinom_is_rs() {
+        // R: qnbinom(c(0.025, 0.975), size = theta, mu = mu)
+        for (mu, theta, lo, hi) in [
+            (0.3, 0.5, 0, 2),
+            (2.65, 1.5, 0, 10),
+            (2.65, 100.0, 0, 6),
+            (12.0, 0.8, 0, 50),
+            (150.0, 3.0, 30, 363),
+            (1e4, 2.5, 1661, 25667),
+            (5e5, 40.0, 357202, 666435),
+            (40.0, 1e5, 28, 53),
+            (3.0, 0.05, 0, 34),
+        ] {
+            assert_eq!(qnbinom(0.025, mu, theta), Some(lo), "{mu} {theta}");
+            assert_eq!(qnbinom(0.975, mu, theta), Some(hi), "{mu} {theta}");
+        }
+        assert_eq!(qnbinom(0.5, 0.0, 1.0), None);
+        assert_eq!(qnbinom(0.5, 3.0, 0.0), None);
+        assert_eq!(qnbinom(0.5, 3.0, f64::NAN), None);
+        assert_eq!(qnbinom(1.0, 3.0, 1.0), None);
+        assert_eq!(qnbinom(0.5, 1e9, 1.0), None);
+        // too wide to walk: gives up, never loops for long
+        assert_eq!(qnbinom(0.99999, 1e6, 0.001), None);
+        assert_eq!(qnbinom(0.99, 1e6, 0.001), Some(24259));
+        // Gamma(5) = 24, Gamma(0.5) = sqrt(pi)
+        assert!((ln_gamma(5.0) - 24f64.ln()).abs() < 1e-12);
+        assert!((ln_gamma(0.5) - std::f64::consts::PI.sqrt().ln()).abs() < 1e-12);
     }
 
     #[test]

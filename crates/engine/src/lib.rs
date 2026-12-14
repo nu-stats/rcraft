@@ -24,10 +24,12 @@ pub mod sources;
 pub mod transcript;
 pub mod visuals;
 pub mod workspace;
+pub mod zeroinfl;
 
 pub use engine::{Engine, EngineError, Polled, QueryId, QueryResult};
 pub use history::{CommandId, History, HistoryEntry, Outcome, Recall, Source};
 pub use package_index::{PackageIndexService, Status as IndexStatus};
+pub use rcraft_rhost::FileTake;
 pub use results::{Item, ResultBlock, ResultTable, Results};
 pub use rsession::RSession;
 pub use transcript::{DocKind, Transcript};

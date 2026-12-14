@@ -88,7 +88,7 @@ Each card also shows the test's picture, drawn from the model you fitted (nothin
 - **Predictors not tangled**: the variance inflation factor (VIF) of each term; for a term of several columns, such as a factor, the generalized VIF on the same scale. Over 5 is worth a look. When each term over 5 shares a variable with another (x beside its square, or x in an interaction), the tangle comes from the design.
 - **Cases that pull the line**: Cook's distance, with the cases over 4/n named, the largest first.
 
-A p below .05 is worth a look. The card reads the check for this model, and a check that is worth a look offers what **you could** do, each a command Results runs and shows with its R code:
+A p below .05 is worth a look. The card reads the check for this model, and a serious check offers what **you could** do, each a command Results runs and shows with its R code:
 
 - **Robust HC3 errors**: the same coefficients with standard errors that do not assume a constant spread (MacKinnon and White's HC3, written out in base R).
 - **Bootstrap intervals**: 95% intervals from 2,000 resamples of the rows (seed 1), which do not assume normal residuals.
@@ -96,6 +96,8 @@ A p below .05 is worth a look. The card reads the check for this model, and a ch
 - **See how they correlate**: the correlations between the predictors.
 - **Refit without them**: the model again without the cases that pull the line, beside the model with them.
 - **Show them in Data**: a new data frame of those rows (named after the data, for example `mtcars_cases`), shown in Data.
+
+**Mild and serious.** A check that is worth a look is called **mild** or **serious**, in the Model checks line, on its chip and on its card. A mild flag is past its cut but not far enough to change what the model says: its card explains it and where it would turn serious, and offers no other way to fit the model. A flag is serious at a p-value under .001 for a test, a VIF of 10 or more, a Cook's D over 1, fewer than 5 events for each predictor, Pearson's chi-square over its degrees of freedom of 2 or more, or any rows the model predicts with certainty. Only a serious flag shows **You could** steps and a **Try** link. When nothing is flagged the line says "all 5 fine: no problem found".
 
 Under the chips, the **Assumptions** table has a row for each assumption: the check and its result, **why flagged** (a short phrase from this model's results, such as "a long upper tail" or "4 cases pull hard", or why not; click it for the card), what a failure does to the estimates and to the p-values, and, for a check that is worth a look, a **Try** link to the usual remedy. Its last row, independent rows, comes from the design (how the rows were collected), so no test on the residuals settles it and it has no Try link. **Objects > Model > Robust standard errors** names a variable whose groups hold related rows; a mixed model is the other usual answer.
 

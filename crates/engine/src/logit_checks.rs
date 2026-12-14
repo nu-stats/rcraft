@@ -145,7 +145,9 @@ pub fn remedies(f: &LmFacts, kind: CheckKind) -> Vec<Remedy> {
         | CheckKind::Dispersion
         | CheckKind::Counts
         | CheckKind::Zeros
-        | CheckKind::Offset => Vec::new(),
+        | CheckKind::Offset
+        | CheckKind::Theta
+        | CheckKind::Inflation => Vec::new(),
     };
     steps.into_iter().flatten().collect()
 }
@@ -414,6 +416,8 @@ pub fn card(f: &LmFacts, kind: CheckKind, places: usize) -> Option<Card> {
         | CheckKind::Counts
         | CheckKind::Zeros
         | CheckKind::Offset
+        | CheckKind::Theta
+        | CheckKind::Inflation
         | CheckKind::Tangle => {
             return None;
         }
@@ -618,7 +622,7 @@ mod tests {
         assert_eq!(f.checks.len(), 5);
         assert_eq!(
             crate::checks::summary(&f).as_deref(),
-            Some("2 worth a look (events per predictor and cases that pull the fit) · 3 fine")
+            Some("2 mild (events per predictor and cases that pull the fit) · 3 fine")
         );
         let rows = assumptions(&f);
         let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
@@ -640,7 +644,7 @@ mod tests {
         );
         assert_eq!(
             row(CheckKind::Influence).map(|r| r.result),
-            Some("Cook's D · worth a look (2 cases)".into())
+            Some("Cook's D · mild (2 cases)".into())
         );
         assert_eq!(
             row(CheckKind::Separation).map(|r| r.why),

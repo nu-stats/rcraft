@@ -1,5 +1,6 @@
 //! The window: panes, menus and keys.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +33,7 @@ use crate::import_dialog::{DialogAction, ImportDialog};
 use crate::look::{self, Accent, Palette, Panel};
 use crate::package_window::{PackagesWindow, Tab as PackagesTab};
 use crate::plan_window::{PlanData, PlanOut, PlanWindow};
+use crate::platform::PickLater;
 use crate::plugins_window::{PluginsOut, PluginsWindow};
 use crate::portable_offer::PortableOffer;
 use crate::prefs::{Prefs, PrefsOut, PrefsWindow, Theme};
@@ -56,6 +58,10 @@ enum SideTab {
     Variables,
     Objects,
 }
+
+/// P8.5.3l: the biggest file the browser edition downloads from R (R itself
+/// has about 2 GB in a browser).
+const DOWNLOAD_MAX_BYTES: u64 = 1_000_000_000;
 
 const COMMAND_ID: &str = "command-line";
 /// The Command panel's starting and smallest heights (the smallest still shows both
@@ -204,10 +210,23 @@ impl SessionUi {
     }
 }
 
+/// P8.5.3m: runs code that writes the file at `path` (a Save as dialog, the
+/// shelf's picture or table). In a browser the file is then downloaded.
+fn writing(source: Source, code: String, path: PathBuf) -> Action {
+    if crate::platform::saves_as_download() {
+        Action::SubmitThenDownload(source, code, path)
+    } else {
+        Action::Submit(source, code)
+    }
+}
+
 /// What a click or key asks for; collected while drawing, done afterwards,
 /// so drawing never needs the engine mutably.
 enum Action {
     Submit(Source, String),
+    /// P8.5.3l: run a Save as dialog's code; in the browser the file it
+    /// writes is then handed to the user as a download.
+    SubmitThenDownload(Source, String, PathBuf),
     /// P1A.10: install a package a command said it needs, from an offer in
     /// Results; then, if given, run that command again.
     InstallNeeded {
@@ -233,6 +252,8 @@ enum Action {
     OpenImport,
     /// Ask for a do-file and open the do-file window on it (P2C).
     OpenDoFile,
+    /// Give R a whole folder, in a browser (P8.5.3, step 7).
+    OpenFolder,
     /// A typed `rc` command, with the line as typed.
     Rc(Rc, String),
     /// A typed `rc` line that is wrong, with what is wrong.
@@ -423,6 +444,9 @@ pub struct App {
     tab_pending: Option<TabAsk>,
     /// Installs offered in Results for commands that needed a package.
     offers: InstallOffers,
+    /// P8.5.3l: files a Save as command writes, by the command, to hand to
+    /// the user as downloads once R is done (the browser edition only).
+    downloads: Vec<(CommandId, PathBuf)>,
     /// The cards under errors that name something R could not find (P8.7e).
     fixes: ErrorFixes,
     /// Whether choices (the working folder) are kept between runs. Pictures and
@@ -548,6 +572,7 @@ impl App {
             completions: Vec::new(),
             tab_pending: None,
             offers: InstallOffers::default(),
+            downloads: Vec::new(),
             fixes: ErrorFixes::default(),
             keep_settings: true,
             stata: StataMode::default(),
@@ -931,6 +956,17 @@ impl App {
                     }
                 }
             }
+            Action::SubmitThenDownload(source, code, path) => {
+                if let EngineState::Ready(engine) = &mut self.engine {
+                    match engine.submit(source, &code) {
+                        Ok(id) => {
+                            self.message = None;
+                            self.downloads.push((id, path));
+                        }
+                        Err(e) => self.message = Some(e.to_string()),
+                    }
+                }
+            }
             Action::ErrorFix(click) => self.error_click(ctx, click),
             Action::InstallNeeded { package, rerun } => {
                 if let EngineState::Ready(engine) = &mut self.engine {
@@ -1114,10 +1150,13 @@ impl App {
                 if let Some(dir) = self.engine().and_then(|e| e.working_dir()) {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.pick_file() {
+                // in a browser the chooser takes the data files with the
+                // do-file, and they arrive through take_received
+                if let Some(path) = chooser.pick_files_or_later() {
                     self.dofile.open_file(&path);
                 }
             }
+            Action::OpenFolder => crate::platform::open_folder_later(),
             Action::OpenImport => {
                 self.import.set_recent(self.recent.paths());
                 self.import.open_empty();
@@ -1381,7 +1420,7 @@ impl App {
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     self.perform(ctx, Action::SaveScriptTo(path));
                 }
             }
@@ -1492,7 +1531,7 @@ impl App {
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     self.perform(ctx, Action::SaveSessionTo(path));
                 }
             }
@@ -1511,7 +1550,7 @@ impl App {
                     Some("rmd") => engine.document_text(DocKind::RMarkdown, &title),
                     _ => engine.script_text(),
                 };
-                self.message = std::fs::write(&path, text)
+                self.message = crate::platform::write_file(&path, text.as_bytes())
                     .err()
                     .map(|e| format!("{}: {e}", path.display()));
             }
@@ -2031,6 +2070,57 @@ impl App {
         }
     }
 
+    /// P8.5.3l: a Save as command has ended in the browser: the file R wrote
+    /// goes to the user as a download (and out of R's own files). A command
+    /// R stopped in wrote nothing; its message in Results says why.
+    fn follow_downloads(&mut self) {
+        if self.downloads.is_empty() {
+            return;
+        }
+        let EngineState::Ready(engine) = &mut self.engine else {
+            self.downloads.clear();
+            return;
+        };
+        let mut left = Vec::new();
+        for (id, path) in std::mem::take(&mut self.downloads) {
+            match engine.history().get(id).and_then(|h| h.outcome) {
+                None => left.push((id, path)),
+                Some(Outcome::Ok) => {
+                    // a name without a folder is in the folder R works in
+                    let full = match engine.working_dir() {
+                        Some(dir) if path.is_relative() => PathBuf::from(dir).join(&path),
+                        _ => path.clone(),
+                    };
+                    let name = path
+                        .file_name()
+                        .map_or_else(|| "data".into(), |n| n.to_string_lossy().into_owned());
+                    match engine.take_written(&full, DOWNLOAD_MAX_BYTES) {
+                        rcraft_engine::FileTake::Later => left.push((id, path)),
+                        rcraft_engine::FileTake::Bytes(bytes) => {
+                            if let Err(why) = crate::platform::download(&name, &bytes) {
+                                self.message =
+                                    Some(format!("The browser did not download {name}: {why}"));
+                            }
+                        }
+                        rcraft_engine::FileTake::TooLarge => {
+                            self.message = Some(format!(
+                                "{name} is over {} MB, too big for the browser to download. \
+                                 Save part of the data, or use the desktop app.",
+                                DOWNLOAD_MAX_BYTES / 1_000_000
+                            ));
+                        }
+                        rcraft_engine::FileTake::Failed(why) => {
+                            self.message =
+                                Some(format!("The browser could not read {name} from R: {why}"));
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        self.downloads = left;
+    }
+
     /// An install started from an offer in Results has ended: if it worked,
     /// note it and run the command again when that was asked for.
     fn follow_offered_install(&mut self) {
@@ -2242,6 +2332,7 @@ impl App {
         }
         self.poll(ctx);
         self.follow_offered_install();
+        self.follow_downloads();
         self.follow_errors();
         // the dialogs' file choosers open in the folder R is working in
         let folder = self
@@ -2321,25 +2412,43 @@ impl App {
         // a file dropped on the window opens the dialog on it (a do-file, the do-file window)
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         // a browser gives a dropped file's bytes, not a path: they go to R
-        // first and come back through take_received
+        // first and come back through take_received (several dropped
+        // together go to one folder: a do-file and the data it reads)
         if dropped.is_none() {
-            ctx.input(|i| {
-                if let Some(f) = i.raw.dropped_files.first() {
-                    if let Some(bytes) = &f.bytes {
-                        crate::platform::receive_dropped(&f.name, bytes);
-                    }
-                }
+            // taken out of the input first: handing them on may wake the
+            // window, which must not happen while its input is held (in a
+            // browser that is a crash, not a wait)
+            let files: Vec<(String, std::sync::Arc<[u8]>)> = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.bytes.clone().map(|b| (f.name.clone(), b)))
+                    .collect()
             });
+            let files: Vec<(&str, &[u8])> =
+                files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+            crate::platform::receive_dropped(&files);
         }
         let received = match crate::platform::take_received() {
-            Some(Ok(path)) => Some(path),
-            Some(Err(why)) => {
-                self.import.open_failed(why);
-                None
+            Some(got) => {
+                // files given together arrive one a frame: look again soon
+                ctx.request_repaint();
+                match got {
+                    Ok(path) => Some(path),
+                    Err(why) => {
+                        self.import.open_failed(why);
+                        None
+                    }
+                }
             }
             None => None,
         };
-        if let Some(path) = dropped.or(received) {
+        // a SAS format catalogue picked or dropped while a SAS file is open
+        // belongs to that file
+        let arrived = dropped
+            .or(received)
+            .filter(|p| !self.import.take_catalog(p));
+        if let Some(path) = arrived {
             let ext = path
                 .extension()
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -2506,6 +2615,10 @@ impl App {
             match out {
                 DoFileOut::Guide(line) => actions.push(Action::OpenStataGuide(line)),
                 DoFileOut::Follow(name) => self.stata.follow = Some(name),
+                DoFileOut::Install(code) => actions.push(Action::Submit(
+                    Source::Menu("Packages > Install".into()),
+                    code,
+                )),
             }
         }
 
@@ -2701,7 +2814,14 @@ impl App {
                 } else {
                     true
                 };
-                actions.push(Action::Submit(Source::Menu(run.menu), run.code));
+                match run.writes.filter(|p| !p.is_empty()) {
+                    Some(path) => actions.push(writing(
+                        Source::Menu(run.menu),
+                        run.code,
+                        PathBuf::from(path),
+                    )),
+                    None => actions.push(Action::Submit(Source::Menu(run.menu), run.code)),
+                }
                 if !run.replaces && follow {
                     actions.push(Action::ShowWhenListed(run.result));
                 }
@@ -2771,6 +2891,18 @@ impl App {
                     .clicked()
                 {
                     out.push(Action::OpenDoFile);
+                    ui.close_menu();
+                }
+                if crate::platform::opens_folders()
+                    && ui
+                        .button("Open a folder…")
+                        .on_hover_text(
+                            "Give R a whole folder (a do-file and the data it reads); \
+                             its do-file opens",
+                        )
+                        .clicked()
+                {
+                    out.push(Action::OpenFolder);
                     ui.close_menu();
                 }
                 if ui.button("Open script…").clicked() {
@@ -3632,11 +3764,11 @@ Click to choose another folder"
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     if let Some(code) =
                         rcraft_catalog::model_shelf::to_file(&body, &path.to_string_lossy(), ext)
                     {
-                        out.push(Action::Submit(Source::Menu(what), code));
+                        out.push(writing(Source::Menu(what), code, path));
                     }
                 }
             }
@@ -3661,13 +3793,13 @@ Click to choose another folder"
                 if let Some(dir) = self.script_folder() {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     let code = rcraft_catalog::model_shelf::with_path(
                         &before,
                         &after,
                         &path.to_string_lossy(),
                     );
-                    out.push(Action::Submit(Source::Menu(what), code));
+                    out.push(writing(Source::Menu(what), code, path));
                 }
             }
             None => {}

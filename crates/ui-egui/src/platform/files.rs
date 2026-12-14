@@ -37,6 +37,126 @@ pub(crate) trait PickLater {
     /// browser it returns `None`: the file arrives through
     /// [`take_received`] once it has reached R.
     fn pick_file_or_later(self) -> Option<PathBuf>;
+    /// As [`PickLater::pick_file_or_later`], but a browser's chooser takes
+    /// several files at once (a do-file and the data it reads), all put in
+    /// one folder in R's file system. Desktop picks one file: the others are
+    /// on the disk already.
+    fn pick_files_or_later(self) -> Option<PathBuf>;
+    /// Where to save: desktop asks with the system's save dialog. A browser
+    /// cannot ask; it returns the file name the dialog suggests, and the
+    /// file is then downloaded under it ([`write_file`], or [`download`]
+    /// for a file R writes).
+    fn save_file_or_name(self) -> Option<PathBuf>;
+}
+
+/// The bytes of a file (on desktop, read from the disk; in a browser, one
+/// the user gave).
+pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    current::read_file(path)
+}
+
+/// Writes `bytes` to the file at `path`. In a browser the page downloads
+/// them instead, under the file's name: RCraft's own files cannot reach the
+/// user's disk there.
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    current::write_file(path, bytes)
+}
+
+/// Whether a file or a folder is there (in a browser, one the user gave).
+pub(crate) fn exists(path: &Path) -> bool {
+    current::exists(path)
+}
+
+/// Whether File > Open a folder… is offered: in a browser, a folder's files
+/// are given to R that way (on desktop they are on the disk already).
+pub(crate) fn opens_folders() -> bool {
+    current::opens_folders()
+}
+
+/// Opens the browser's folder chooser: every file in the folder chosen goes
+/// to R, keeping the folder's own layout, and the window then opens its
+/// do-file (or its first file). Does nothing on desktop.
+pub(crate) fn open_folder_later() {
+    current::open_folder_later();
+}
+
+/// Of files given at once (several picked, a folder, a packed folder), the
+/// ones the window opens, in order: the do-file nearest the top, so a
+/// do-file given with its data runs where that data is; or else the first
+/// file, followed by the SAS format catalogues when it is a SAS file.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn shown_first(paths: &[String]) -> Vec<String> {
+    let ext = |p: &str| {
+        Path::new(p)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let depth = |p: &str| p.matches('/').count();
+    if let Some(dofile) = paths
+        .iter()
+        .filter(|p| matches!(ext(p).as_str(), "do" | "doh"))
+        .min_by(|a, b| depth(a).cmp(&depth(b)).then(a.cmp(b)))
+    {
+        return vec![dofile.clone()];
+    }
+    let Some(first) = paths.iter().find(|p| ext(p) != "sas7bcat") else {
+        return paths.first().cloned().into_iter().collect();
+    };
+    let mut out = vec![first.clone()];
+    if ext(first) == "sas7bdat" {
+        out.extend(paths.iter().filter(|p| ext(p) == "sas7bcat").cloned());
+    }
+    out
+}
+
+/// Where a file given with others goes, under `folder`: its path in the set
+/// (a folder's own layout, or a packed folder's), each part made safe, so
+/// nothing lands above `folder`. `None` when no name is left.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn path_in_set(folder: &str, rel: &str) -> Option<String> {
+    let parts: Vec<String> = rel
+        .split(['/', '\\'])
+        .filter(|p| !matches!(p.trim(), "" | "." | ".."))
+        .map(rcraft_rdata::unpack::safe_file_name)
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}/{}",
+        folder.trim_end_matches('/'),
+        parts.join("/")
+    ))
+}
+
+/// The folder a packed folder named `name` is unpacked into, under `base`:
+/// `base` itself when its files share one top folder (`proj/...`), so they
+/// keep that folder's name; or else a folder named after the packed file.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn folder_for(base: &str, name: &str, files: &[&str]) -> String {
+    let top = |f: &str| f.split_once(['/', '\\']).map(|(t, _)| t.to_string());
+    let first = files.first().and_then(|f| top(f));
+    if first.is_some() && files.iter().all(|f| top(f) == first) {
+        return base.to_string();
+    }
+    let mut stem = rcraft_rdata::unpack::safe_file_name(name);
+    for end in [
+        ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".zip", ".tar",
+    ] {
+        if stem.to_ascii_lowercase().ends_with(end) {
+            stem.truncate(stem.len() - end.len());
+            break;
+        }
+    }
+    path_in_set(base, &stem).unwrap_or_else(|| format!("{base}/unpacked"))
+}
+
+/// Whether a file is a do-file.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn is_do_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".do") || lower.ends_with(".doh")
 }
 
 /// Whether there is a file at `path`.
@@ -72,16 +192,24 @@ pub(crate) fn take_received() -> Option<Result<PathBuf, String>> {
     current::take_received()
 }
 
-/// A file dropped on the window as bytes (a browser; desktop drops come
-/// with their path).
-pub(crate) fn receive_dropped(name: &str, bytes: &[u8]) {
-    current::receive_dropped(name, bytes);
+/// Files dropped on the window as bytes, with their names (a browser;
+/// desktop drops come with their path). Several dropped together go to one
+/// folder, as several picked do.
+pub(crate) fn receive_dropped(files: &[(&str, &[u8])]) {
+    current::receive_dropped(files);
 }
 
 /// Whether this edition reads Feather files (the browser edition does not
 /// yet: they open in the desktop edition).
 pub(crate) fn reads_feather() -> bool {
     current::reads_feather()
+}
+
+/// Whether R installs packages from CRAN here. In a browser they come from
+/// webR's own package site, for this page only (`bootstrap.R` points
+/// `install.packages` there).
+pub(crate) fn installs_from_cran() -> bool {
+    current::installs_from_cran()
 }
 
 /// Whether the file at `path` is large for this edition: a browser gives R
@@ -96,6 +224,19 @@ pub(crate) fn unpack_limit() -> u64 {
     current::unpack_limit()
 }
 
+/// Whether a file R writes (File > Save data as) comes to the user as a
+/// download: a browser's R has its own files, which the user cannot reach.
+pub(crate) fn saves_as_download() -> bool {
+    current::saves_as_download()
+}
+
+/// Hands `bytes` to the user as a downloaded file called `name` (the
+/// browser saves it in its downloads folder). Does nothing on desktop, where
+/// R has written the file where the user asked.
+pub(crate) fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
+    current::download(name, bytes)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::*;
@@ -105,11 +246,35 @@ mod desktop {
         fn pick_file_or_later(self) -> Option<PathBuf> {
             self.pick_file()
         }
+        fn pick_files_or_later(self) -> Option<PathBuf> {
+            self.pick_file()
+        }
+        fn save_file_or_name(self) -> Option<PathBuf> {
+            self.save_file()
+        }
     }
 
     pub(super) fn is_file(path: &Path) -> bool {
         path.is_file()
     }
+
+    pub(super) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+
+    pub(super) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::write(path, bytes)
+    }
+
+    pub(super) fn exists(path: &Path) -> bool {
+        path.exists()
+    }
+
+    pub(super) fn opens_folders() -> bool {
+        false
+    }
+
+    pub(super) fn open_folder_later() {}
 
     pub(super) fn open_packed(path: &Path, max: u64) -> Result<Option<Vec<Inner>>, UnpackError> {
         unpack::open_path(path, max)
@@ -131,10 +296,22 @@ mod desktop {
         None
     }
 
-    pub(super) fn receive_dropped(_name: &str, _bytes: &[u8]) {}
+    pub(super) fn receive_dropped(_files: &[(&str, &[u8])]) {}
 
     pub(super) fn reads_feather() -> bool {
         true
+    }
+
+    pub(super) fn installs_from_cran() -> bool {
+        true
+    }
+
+    pub(super) fn saves_as_download() -> bool {
+        false
+    }
+
+    pub(super) fn download(_name: &str, _bytes: &[u8]) -> Result<(), String> {
+        Ok(())
     }
 
     pub(super) fn is_large(_path: &Path) -> bool {
@@ -218,6 +395,9 @@ mod web {
         /// lists those files first (as desktop's first filter does) and
         /// offers all files as well.
         endings: Vec<String>,
+        /// The file name the dialog suggests: in a browser, the name a
+        /// saved file is downloaded under.
+        name: Option<String>,
     }
 
     impl FileDialog {
@@ -240,7 +420,8 @@ mod web {
         pub(crate) fn set_directory<P: AsRef<Path>>(self, _dir: P) -> Self {
             self
         }
-        pub(crate) fn set_file_name(self, _name: impl Into<String>) -> Self {
+        pub(crate) fn set_file_name(mut self, name: impl Into<String>) -> Self {
+            self.name = Some(name.into());
             self
         }
         pub(crate) fn set_title(self, _title: impl Into<String>) -> Self {
@@ -257,24 +438,54 @@ mod web {
         }
     }
 
+    /// What a chooser takes.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Take {
+        One,
+        Several,
+        Folder,
+    }
+
     impl PickLater for FileDialog {
         /// Opens the browser's own file chooser (the click that asked for it
         /// lets the page do so). The file comes through [`take_received`].
         fn pick_file_or_later(self) -> Option<PathBuf> {
-            if let Err(why) = open_chooser(&self) {
-                arrived(Err(format!(
-                    "The browser's file chooser did not open: {why}"
-                )));
-            }
+            choose(&self, Take::One);
             None
         }
+        fn pick_files_or_later(self) -> Option<PathBuf> {
+            choose(&self, Take::Several);
+            None
+        }
+        /// The suggested name: the browser downloads the file under it.
+        fn save_file_or_name(self) -> Option<PathBuf> {
+            Some(PathBuf::from(
+                self.name.unwrap_or_else(|| "download".into()),
+            ))
+        }
+    }
+
+    fn choose(dialog: &FileDialog, take: Take) {
+        if let Err(why) = open_chooser(dialog, take) {
+            arrived(Err(format!(
+                "The browser's file chooser did not open: {why}"
+            )));
+        }
+    }
+
+    pub(super) fn opens_folders() -> bool {
+        true
+    }
+
+    pub(super) fn open_folder_later() {
+        choose(&FileDialog::default(), Take::Folder);
     }
 
     fn js_text(e: &JsValue) -> String {
         e.as_string().unwrap_or_else(|| format!("{e:?}"))
     }
 
-    fn open_chooser(dialog: &FileDialog) -> Result<(), String> {
+    fn open_chooser(dialog: &FileDialog, take: Take) -> Result<(), String> {
         let document = eframe::web_sys::window()
             .and_then(|w| w.document())
             .ok_or("the page has no document")?;
@@ -284,14 +495,50 @@ mod web {
             .dyn_into()
             .map_err(|_| "not an input box")?;
         input.set_type("file");
-        if !dialog.endings.is_empty() {
-            let accept: Vec<String> = dialog.endings.iter().map(|e| format!(".{e}")).collect();
-            input.set_accept(&accept.join(","));
+        match take {
+            Take::Folder => input.set_webkitdirectory(true),
+            // several files are a do-file and its data: every kind is listed
+            Take::Several => input.set_multiple(true),
+            Take::One if !dialog.endings.is_empty() => {
+                let accept: Vec<String> = dialog.endings.iter().map(|e| format!(".{e}")).collect();
+                input.set_accept(&accept.join(","));
+            }
+            Take::One => {}
         }
         let chooser = input.clone();
         let changed = wasm_bindgen::closure::Closure::once_into_js(move || {
-            if let Some(file) = chooser.files().and_then(|list| list.get(0)) {
-                wasm_bindgen_futures::spawn_local(read_picked(file));
+            let Some(list) = chooser.files() else {
+                return;
+            };
+            let files: Vec<File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+            match files.as_slice() {
+                [] => {}
+                [file] if take != Take::Folder => {
+                    wasm_bindgen_futures::spawn_local(read_picked(file.clone()));
+                }
+                _ => {
+                    let set = files
+                        .into_iter()
+                        .filter_map(|file| {
+                            // a folder's files come with their path in it
+                            let rel = if take == Take::Folder {
+                                js_sys::Reflect::get(
+                                    &file,
+                                    &JsValue::from_str("webkitRelativePath"),
+                                )
+                                .ok()
+                                .and_then(|p| p.as_string())
+                                .filter(|p| !p.is_empty())
+                                .unwrap_or_else(|| file.name())
+                            } else {
+                                file.name()
+                            };
+                            path_in_set(rcraft_rweb::UPLOAD_FOLDER, &rel)
+                                .map(|path| (path, Given::File(file)))
+                        })
+                        .collect();
+                    wasm_bindgen_futures::spawn_local(send_set(set));
+                }
             }
         });
         input.set_onchange(Some(changed.unchecked_ref()));
@@ -316,7 +563,109 @@ mod web {
                 return;
             }
         };
-        send(&name, read.into(), true);
+        received_one(&name, read.into());
+    }
+
+    /// One file given. A packed folder with a do-file in it is unpacked
+    /// whole, keeping its layout, so the do-file runs beside the data it
+    /// reads; any other file goes to R as it is.
+    fn received_one(name: &str, bytes: Rc<[u8]>) {
+        // a big dropped file is mounted, as a big picked one is: webR's own
+        // copy fails past about 100 MB (P8.5.3, step 8)
+        if bytes.len() as u64 > MOUNT_ABOVE {
+            arrived(
+                mount_bytes(name, &bytes)
+                    .map(PathBuf::from)
+                    .map_err(|e| format!("\"{name}\" could not be given to R: {e}")),
+            );
+            return;
+        }
+        let Some(files) = unpack::open_folder(&bytes, name, BROWSER_UNPACKED)
+            .ok()
+            .flatten()
+            .filter(|files| files.iter().any(|f| is_do_file(&f.name)))
+        else {
+            send(name, bytes, true);
+            return;
+        };
+        let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+        let folder = folder_for(rcraft_rweb::UPLOAD_FOLDER, name, &names);
+        let set = files
+            .into_iter()
+            .filter_map(|f| {
+                path_in_set(&folder, &f.name).map(|path| (path, Given::Bytes(f.bytes.into())))
+            })
+            .collect();
+        wasm_bindgen_futures::spawn_local(send_set(set));
+    }
+
+    /// A file given with others: a browser's `File`, or bytes already read.
+    enum Given {
+        File(File),
+        Bytes(Rc<[u8]>),
+    }
+
+    /// Gives R files given at once, each at its path, then hands the window
+    /// the ones it opens ([`shown_first`]). A file over [`MOUNT_ABOVE`] is
+    /// mounted in a folder of its own, as one given alone is.
+    async fn send_set(set: Vec<(String, Given)>) {
+        bump(&MOUNTING, 1);
+        let mut given: Vec<(String, String)> = Vec::new();
+        let mut problem = None;
+        for (path, item) in set {
+            match put(&path, item).await {
+                Ok(at) => given.push((path, at)),
+                Err(why) => {
+                    problem.get_or_insert(why);
+                }
+            }
+        }
+        bump(&MOUNTING, -1);
+        if let Some(why) = problem {
+            arrived(Err(why));
+        }
+        let paths: Vec<String> = given.iter().map(|(p, _)| p.clone()).collect();
+        for path in shown_first(&paths) {
+            if let Some((_, at)) = given.iter().find(|(p, _)| *p == path) {
+                arrived(Ok(PathBuf::from(at)));
+            }
+        }
+        wake();
+    }
+
+    /// Gives R one file of a set at `path`; says where it is.
+    async fn put(path: &str, item: Given) -> Result<String, String> {
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        let bytes: Rc<[u8]> = match item {
+            Given::File(file) if file.size() > MOUNT_ABOVE as f64 => {
+                let size = file.size() as u64;
+                return mount_and_look(&file, &name, size)
+                    .await
+                    .map(|p| p.to_string_lossy().into_owned());
+            }
+            Given::File(file) => JsFuture::from(file.array_buffer())
+                .await
+                .map(|b| js_sys::Uint8Array::new(&b).to_vec().into())
+                .map_err(|e| format!("\"{name}\" could not be read: {}", js_text(&e)))?,
+            Given::Bytes(bytes) => bytes,
+        };
+        if bytes.len() as u64 > MOUNT_ABOVE {
+            return mount_bytes(&name, &bytes)
+                .map_err(|e| format!("\"{name}\" could not be given to R: {e}"));
+        }
+        SENDING.with(|s| {
+            let mut sending = s.take();
+            sending.insert(path.to_string(), Rc::clone(&bytes));
+            s.set(sending);
+        });
+        let sent = rcraft_rweb::upload(path, bytes).await;
+        SENDING.with(|s| {
+            let mut sending = s.take();
+            sending.remove(path);
+            s.set(sending);
+        });
+        sent.map(|()| path.to_string())
+            .map_err(|why| format!("\"{name}\" could not be given to R: {why}"))
     }
 
     /// Gives R a big file where the browser keeps it, and keeps its start.
@@ -442,8 +791,67 @@ mod web {
         bytes_of(path).is_some() || head_of(path).is_some()
     }
 
+    pub(super) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+        bytes_of(path).map(|b| b.to_vec()).ok_or_else(missing)
+    }
+
+    /// The page downloads the bytes under the file's name.
+    pub(super) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let name = path
+            .file_name()
+            .map_or_else(|| "download".into(), |n| n.to_string_lossy().into_owned());
+        download(&name, bytes).map_err(std::io::Error::other)
+    }
+
+    pub(super) fn exists(path: &Path) -> bool {
+        if is_file(path) {
+            return true;
+        }
+        let folder = path.to_string_lossy();
+        let under = format!("{}/", folder.trim_end_matches('/'));
+        rcraft_rweb::has_folder(&folder)
+            || SENDING.with(|s| {
+                let sending = s.take();
+                let any = sending.keys().any(|p| p.starts_with(&under));
+                s.set(sending);
+                any
+            })
+    }
+
     pub(super) fn reads_feather() -> bool {
         false
+    }
+
+    pub(super) fn installs_from_cran() -> bool {
+        false
+    }
+
+    pub(super) fn saves_as_download() -> bool {
+        true
+    }
+
+    /// The page saves the bytes as a file: a link to them, clicked.
+    pub(super) fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
+        let window = eframe::web_sys::window().ok_or("the page has no window")?;
+        let document = window.document().ok_or("the page has no document")?;
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+        let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(|e| js_text(&e))?;
+        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|e| js_text(&e))?;
+        let link: web_sys::HtmlAnchorElement = document
+            .create_element("a")
+            .map_err(|e| js_text(&e))?
+            .dyn_into()
+            .map_err(|_| "not a link")?;
+        link.set_href(&url);
+        link.set_download(name);
+        link.click();
+        // the browser has the file once the download has started
+        let gone = wasm_bindgen::closure::Closure::once_into_js(move || {
+            let _ = web_sys::Url::revoke_object_url(&url);
+        });
+        let _ = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(gone.unchecked_ref(), 60_000);
+        Ok(())
     }
 
     pub(super) fn is_large(path: &Path) -> bool {
@@ -564,7 +972,76 @@ mod web {
         })
     }
 
-    pub(super) fn receive_dropped(name: &str, bytes: &[u8]) {
-        send(name, bytes.into(), true);
+    pub(super) fn receive_dropped(files: &[(&str, &[u8])]) {
+        match files {
+            [] => {}
+            [(name, bytes)] => received_one(name, Rc::from(*bytes)),
+            several => {
+                let set = several
+                    .iter()
+                    .filter_map(|(name, bytes)| {
+                        path_in_set(rcraft_rweb::UPLOAD_FOLDER, name)
+                            .map(|path| (path, Given::Bytes(Rc::from(*bytes))))
+                    })
+                    .collect();
+                wasm_bindgen_futures::spawn_local(send_set(set));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_do_file_nearest_the_top_opens_first() {
+        let set = strings(&["u/proj/data/a.dta", "u/proj/sub/b.do", "u/proj/run.do"]);
+        assert_eq!(shown_first(&set), ["u/proj/run.do"]);
+        // without a do-file, the first file, and a SAS file's catalogues
+        let set = strings(&["u/formats.sas7bcat", "u/a.sas7bdat", "u/b.csv"]);
+        assert_eq!(shown_first(&set), ["u/a.sas7bdat", "u/formats.sas7bcat"]);
+        assert_eq!(shown_first(&strings(&["u/b.csv", "u/c.csv"])), ["u/b.csv"]);
+        assert_eq!(shown_first(&strings(&["u/f.sas7bcat"])), ["u/f.sas7bcat"]);
+        assert!(shown_first(&[]).is_empty());
+    }
+
+    #[test]
+    fn files_given_together_stay_inside_their_folder() {
+        assert_eq!(
+            path_in_set("/up", "proj/data/a.dta").as_deref(),
+            Some("/up/proj/data/a.dta")
+        );
+        assert_eq!(
+            path_in_set("/up/", "..\\..\\etc/./x:y.do").as_deref(),
+            Some("/up/etc/xy.do")
+        );
+        assert_eq!(path_in_set("/up", "../."), None);
+    }
+
+    #[test]
+    fn a_packed_folder_keeps_its_own_top_folder() {
+        assert_eq!(
+            folder_for("/up", "p.zip", &["proj/run.do", "proj/a.dta"]),
+            "/up"
+        );
+        assert_eq!(
+            folder_for("/up", "My Work.tar.gz", &["run.do", "a.dta"]),
+            "/up/My Work"
+        );
+        assert_eq!(
+            folder_for("/up", "w.zip", &["a/run.do", "b/a.dta"]),
+            "/up/w"
+        );
+        // Windows' own zip tool writes `\` between folders
+        assert_eq!(
+            folder_for("/up", "p.zip", &["proj\\run.do", "proj\\a.dta"]),
+            "/up"
+        );
+        assert!(is_do_file("RUN.DO") && is_do_file("x.doh") && !is_do_file("x.dta"));
     }
 }

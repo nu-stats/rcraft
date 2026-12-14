@@ -80,7 +80,7 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id
         );
         let words = if tiles.is_empty() {
             visuals::why_none(facts)
-        } else if facts.is_poisson() {
+        } else if facts.is_count() {
             "tables and figures usually shown with a count model · drawn from this model · click one to look, then add it"
         } else if facts.is_logistic() {
             "tables and figures usually shown with a logistic model · drawn from this model · click one to look, then add it"
@@ -112,8 +112,8 @@ pub fn section(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts, salt: egui::Id
         });
         ui.add_space(12.0);
     }
-    // what a Poisson model's shelf leaves out, and why
-    if facts.is_poisson() {
+    // what a count model's shelf leaves out, and why
+    if facts.is_count() {
         for line in poisson_visuals::gate_notes(facts) {
             ui.add(egui::Label::new(RichText::new(line).small().color(pal.dim)).wrap());
         }
@@ -799,9 +799,9 @@ fn body(
 
     ui.add_space(6.0);
     let logistic = open.facts.is_logistic();
-    let poisson = open.facts.is_poisson();
+    let poisson = open.facts.is_count();
     let more = if poisson {
-        poisson_visuals::read_more()
+        poisson_visuals::read_more(&open.facts)
     } else if logistic {
         logit_visuals::read_more()
     } else {
@@ -817,7 +817,7 @@ fn body(
     ui.horizontal(|ui| {
         ui.label(RichText::new("Elsewhere").color(pal.dim));
         let e = if poisson {
-            poisson_visuals::ELSEWHERE
+            poisson_visuals::elsewhere(&open.facts)
         } else if logistic {
             logit_visuals::ELSEWHERE
         } else {

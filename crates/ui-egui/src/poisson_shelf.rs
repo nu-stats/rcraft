@@ -214,11 +214,20 @@ pub(crate) fn body(
                 ui,
                 pal,
                 &lv::odds_rows(facts, c, places),
-                Words {
-                    lower: "fewer",
-                    higher: "more",
-                    axis: "How the expected count changes, per step",
-                    noun: "count",
+                if facts.offset.is_empty() {
+                    Words {
+                        lower: "fewer",
+                        higher: "more",
+                        axis: "How the expected count changes, per step",
+                        noun: "count",
+                    }
+                } else {
+                    Words {
+                        lower: "fewer",
+                        higher: "more",
+                        axis: "How the expected rate changes, per step",
+                        noun: "rate",
+                    }
                 },
             );
             let p = pv::rate_reading(facts, c, places);
@@ -281,7 +290,7 @@ fn draw_count(ui: &mut egui::Ui, pal: &Palette, chart: &CountChart) {
         egui::pos2(outer.right() - 16.0 - key_w, outer.bottom() - 40.0),
     );
     let (x0, x1) = x_span(chart);
-    let top = nice_top(chart.y_top());
+    let (top, ystep) = crate::model_results::round_top(chart.y_top());
     let at = |x: f64, y: f64| {
         egui::pos2(
             plot.left() + ((x - x0) / (x1 - x0).max(1e-9)) as f32 * plot.width(),
@@ -290,26 +299,21 @@ fn draw_count(ui: &mut egui::Ui, pal: &Palette, chart: &CountChart) {
     };
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, look::mix(pal.dim, pal.field, 25));
-    for i in 0..5 {
-        let y = top * f64::from(i) / 4.0;
+    for (y, text) in crate::model_results::round_ticks(0.0, top, top / ystep) {
         painter.hline(plot.x_range(), at(x0, y).y, grid);
         painter.text(
             egui::pos2(plot.left() - 6.0, at(x0, y).y),
             egui::Align2::RIGHT_CENTER,
-            pv::count_text(y),
+            text,
             small.clone(),
             pal.dim,
         );
     }
-    for (x, align) in [
-        (x0, egui::Align2::LEFT_TOP),
-        ((x0 + x1) / 2.0, egui::Align2::CENTER_TOP),
-        (x1, egui::Align2::RIGHT_TOP),
-    ] {
+    for (x, text) in crate::model_results::round_ticks(x0, x1, 4.0) {
         painter.text(
             egui::pos2(at(x, 0.0).x, plot.bottom() + 4.0),
-            align,
-            crate::model_results::tick(x, x1 - x0),
+            egui::Align2::CENTER_TOP,
+            text,
             small.clone(),
             pal.dim,
         );
@@ -449,7 +453,7 @@ fn count_if(
     let mut copy = None;
     if let Some(p) = pv::predict(facts, &c.values) {
         let label = pv::count_label(facts);
-        let single = pv::single_case(p.mu);
+        let single = pv::single_case_at(facts, &p);
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(pv::count_text(p.mu))
@@ -536,8 +540,10 @@ fn count_if(
             pv::count_text(p.low),
             pv::count_text(p.high),
             single.map_or(String::new(), |r| format!(
-                "; a single case {} to {}, if the counts vary as much as the model expects",
-                r.0, r.1
+                "; a single case {} to {}, if the counts spread {}",
+                r.0,
+                r.1,
+                pv::spread_words(facts)
             ))
         );
         copy = Some((text, "Copy prediction"));

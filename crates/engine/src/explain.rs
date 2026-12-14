@@ -52,6 +52,12 @@ pub enum Measure {
     /// degrees of freedom (the residual deviance over them when R sent no
     /// Pearson number), a number to read, not a verdict (P8.7o Poisson).
     Dispersion,
+    /// A negative binomial model's theta (P8.7o negative binomial): how far
+    /// the variance runs past the mean.
+    Theta,
+    /// A zero-inflated model's chance of an always-zero case (P8.7o
+    /// zero-inflated): the average over the rows.
+    ZeroShare,
 }
 
 impl Measure {
@@ -74,10 +80,45 @@ impl Measure {
         Measure::Rows,
     ];
 
+    /// A negative binomial model's tiles (P8.7o negative binomial): theta in
+    /// the place of the dispersion, which its variance already allows for.
+    pub const NEGBIN: [Measure; 5] = [
+        Measure::Deviance,
+        Measure::Aic,
+        Measure::Lr,
+        Measure::Theta,
+        Measure::Rows,
+    ];
+
+    /// A zero-inflated Poisson model's tiles (P8.7o zero-inflated).
+    pub const ZEROINFL: [Measure; 4] = [
+        Measure::Aic,
+        Measure::ZeroShare,
+        Measure::Dispersion,
+        Measure::Rows,
+    ];
+
+    /// A zero-inflated negative binomial model's tiles: theta in the place
+    /// of the dispersion.
+    pub const ZINB: [Measure; 4] = [
+        Measure::Aic,
+        Measure::ZeroShare,
+        Measure::Theta,
+        Measure::Rows,
+    ];
+
     /// The tiles a model of this kind gets.
     pub fn of(facts: &LmFacts) -> &'static [Measure] {
-        if facts.is_logistic() {
+        if facts.is_zero_part() {
+            &[]
+        } else if facts.is_zinb() {
+            &Measure::ZINB
+        } else if facts.is_zeroinfl() {
+            &Measure::ZEROINFL
+        } else if facts.is_logistic() {
             &Measure::LOGIT
+        } else if facts.is_negbin() {
+            &Measure::NEGBIN
         } else if facts.is_poisson() {
             &Measure::POISSON
         } else {
@@ -98,6 +139,8 @@ impl Measure {
             Measure::Lr => "LR test",
             Measure::Rows => "Rows used",
             Measure::Dispersion => "Dispersion",
+            Measure::Theta => "Theta",
+            Measure::ZeroShare => "Extra zeros",
         }
     }
 
@@ -114,6 +157,8 @@ impl Measure {
             Measure::Lr => facts.lr,
             Measure::Rows => facts.n,
             Measure::Dispersion => facts.pearson_per_df().or_else(|| facts.deviance_per_df()),
+            Measure::Theta => facts.theta.map(|t| t.value),
+            Measure::ZeroShare => facts.zero_share.map(|z| z.mean),
         }
     }
 
@@ -571,10 +616,13 @@ pub fn apa_line(f: &LmFacts, t: &TermFacts, places: usize) -> String {
 
 /// The card for `topic`, or `None` when the model has no such number.
 pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
+    if f.is_zeroinfl() || f.is_zero_part() {
+        return crate::zeroinfl::card(f, topic, places);
+    }
     if f.is_logistic() {
         return crate::logit::card(f, topic, places);
     }
-    if f.is_poisson() {
+    if f.is_count() {
         return crate::poisson::card(f, topic, places);
     }
     match topic {
@@ -889,7 +937,9 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
         | Measure::PseudoR2
         | Measure::Lr
         | Measure::Rows
-        | Measure::Dispersion => {
+        | Measure::Dispersion
+        | Measure::Theta
+        | Measure::ZeroShare => {
             return None;
         }
         Measure::R2 => {

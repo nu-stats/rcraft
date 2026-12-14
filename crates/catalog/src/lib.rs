@@ -23,6 +23,7 @@ pub mod model_shelf;
 pub mod models;
 pub mod multilevel;
 pub mod multivariate;
+pub mod negbin_checks;
 pub mod panel;
 pub mod plan;
 pub mod plan_file;
@@ -41,6 +42,8 @@ pub mod stats;
 pub mod survey;
 pub mod survival;
 pub mod timeseries;
+pub mod zeroinfl_checks;
+pub mod zeroinfl_shelf;
 
 /// Where an entry sits in the menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

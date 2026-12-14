@@ -23,6 +23,9 @@ pub struct RunRequest {
     pub replaces: bool,
     /// The data frame (or object) the dialog worked on.
     pub dataset: String,
+    /// The file the code writes (a Save as dialog's path, as typed): the
+    /// browser edition hands it to the user as a download once R is done.
+    pub writes: Option<String>,
 }
 
 /// What the dialog asks the window to do.
@@ -347,6 +350,7 @@ impl SpecDialog {
                                     replaces: result == open.ctx.dataset,
                                     result,
                                     dataset: open.ctx.dataset.clone(),
+                                    writes: save_path(open),
                                 });
                             }
                         }
@@ -365,6 +369,19 @@ impl SpecDialog {
         run.map(SpecAction::Run)
             .or_else(|| install.map(|code| SpecAction::Install { code }))
     }
+}
+
+/// The path a Save as dialog's code writes to, as typed (with forward
+/// slashes, as the code has it); `None` for a dialog that saves no file.
+fn save_path(open: &Open) -> Option<String> {
+    open.spec.widgets().iter().find_map(|w| match *w {
+        Widget::Text {
+            id,
+            rule: TextRule::SavePath,
+            ..
+        } => Some(open.values.text(id).trim().replace('\\', "/")),
+        _ => None,
+    })
 }
 
 /// The file ending a save dialog is set to write, from its format or separator
@@ -394,6 +411,12 @@ fn suggested_extension(spec: &dyn Dialog, values: &Values) -> &'static str {
 /// so the dialog's own Replace box is ticked for it.
 fn browse_save(open: &mut Open, id: &str) {
     let ext = suggested_extension(&*open.spec, &open.values);
+    // a browser downloads the file: it needs only a name
+    if crate::platform::saves_as_download() {
+        open.values
+            .set_text(id, format!("{}.{ext}", open.ctx.dataset));
+        return;
+    }
     let mut chooser = crate::platform::FileDialog::new()
         .set_title("Save as")
         .set_file_name(format!("{}.{ext}", open.ctx.dataset))
@@ -558,10 +581,22 @@ fn widget_row(
                     ui.add(
                         egui::TextEdit::singleline(open.values.text_mut(id)).desired_width(260.0),
                     );
-                    if ui.button("Browse…").clicked() {
+                    let browse = if crate::platform::saves_as_download() {
+                        "Suggest a name"
+                    } else {
+                        "Browse…"
+                    };
+                    if ui.button(browse).clicked() {
                         browse_save(open, id);
                     }
                 });
+                if crate::platform::saves_as_download() {
+                    ui.label(
+                        RichText::new("The browser downloads the file under this name.")
+                            .small()
+                            .color(pal.dim),
+                    );
+                }
             }
             Widget::Text {
                 id,
@@ -690,6 +725,22 @@ mod tests {
             };
         });
         out
+    }
+
+    #[test]
+    fn a_save_dialog_says_which_file_it_writes() {
+        use rcraft_catalog::save::SAVE_TEXT;
+        let mut d = SpecDialog::default();
+        d.open(&SAVE_TEXT, ctx());
+        if let Some(v) = d.values_mut() {
+            v.set_text("file", " C:\\data\\people.csv ");
+        }
+        let open = d.open.as_ref().expect("open");
+        assert_eq!(save_path(open).as_deref(), Some("C:/data/people.csv"));
+        let mut d = SpecDialog::default();
+        d.open(&SORT, ctx());
+        let open = d.open.as_ref().expect("open");
+        assert_eq!(save_path(open), None, "a dialog that saves no file");
     }
 
     #[test]
