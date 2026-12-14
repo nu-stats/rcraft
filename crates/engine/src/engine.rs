@@ -582,12 +582,7 @@ impl Engine {
                 if !self.watched.contains(&name) {
                     self.session.delete_file(&path);
                 } else if done.failed {
-                    let why = done.out.trim();
-                    let why = if why.is_empty() {
-                        "R could not send this object".to_string()
-                    } else {
-                        why.to_string()
-                    };
+                    let why = fetch_failed(done.out.trim());
                     self.tables.remove(&name);
                     self.table_errors.insert(name, why);
                     self.session.delete_file(&path);
@@ -902,8 +897,37 @@ fn next_table_number() -> u64 {
     COUNTER.fetch_add(1, Ordering::SeqCst)
 }
 
+/// Why R could not send a table to the window, in plain words: running out
+/// of memory (a very big table, most often in the browser edition, where R
+/// has about 2 GB) says what still works.
+fn fetch_failed(why: &str) -> String {
+    if why.is_empty() {
+        return "R could not send this object".to_string();
+    }
+    let lower = why.to_ascii_lowercase();
+    if lower.contains("could not allocate memory") || lower.contains("cannot allocate vector") {
+        return "R ran out of memory bringing this table over, so it is not shown here. \
+                The table is still in R: commands and models can use it. The desktop app \
+                has more memory for very big tables."
+            .to_string();
+    }
+    why.to_string()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn running_out_of_memory_is_said_in_plain_words() {
+        let r = "Error: 'R_Calloc' could not allocate memory (18326023 of 4 bytes)";
+        assert!(super::fetch_failed(r).starts_with("R ran out of memory"));
+        assert!(
+            super::fetch_failed("Error: cannot allocate vector of size 2 Gb")
+                .starts_with("R ran out of memory")
+        );
+        assert_eq!(super::fetch_failed(""), "R could not send this object");
+        assert_eq!(super::fetch_failed("Error: other"), "Error: other");
+    }
+
     use super::*;
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

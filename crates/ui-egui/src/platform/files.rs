@@ -520,6 +520,16 @@ mod web {
     /// whole, keeping its layout, so the do-file runs beside the data it
     /// reads; any other file goes to R as it is.
     fn received_one(name: &str, bytes: Rc<[u8]>) {
+        // a big dropped file is mounted, as a big picked one is: webR's own
+        // copy fails past about 100 MB (P8.5.3, step 8)
+        if bytes.len() as u64 > MOUNT_ABOVE {
+            arrived(
+                mount_bytes(name, &bytes)
+                    .map(PathBuf::from)
+                    .map_err(|e| format!("\"{name}\" could not be given to R: {e}")),
+            );
+            return;
+        }
         let Some(files) = unpack::open_folder(&bytes, name, BROWSER_UNPACKED)
             .ok()
             .flatten()

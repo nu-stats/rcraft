@@ -1,0 +1,58 @@
+# What the browser edition does, next to the desktop app
+
+Each row says whether a feature works the same in the browser edition, works with a limit (and
+what to do instead), or is desktop only (and why). The rest of the file, one row per menu item,
+window and catalog entry, and the `cargo xtask parity` check that keeps it complete, come with
+Phase 6 of `plan/web-edition.md`. This first part covers opening data files (P8.5.3, step 8 of
+`plan/web-data-formats.md`).
+
+**Same** means the same R code runs and gives the same result. In the browser, R packages come
+from webR's own package site the first time a file needs them (the "needs the R package" card
+installs them) and stay until the page is closed or reloaded.
+
+## Opening data files (File > Use my file)
+
+| Format | Desktop | Browser | Status | Notes |
+|---|---|---|---|---|
+| Text: csv, tsv, txt, tab, dat, psv | base R (`read.csv` family) | same | Same | RCraft guesses the layout from the file's first bytes in both |
+| Packed text: gzip, bzip2, xz, zstd, zip, tar and nested | RCraft unpacks, R reads the file inside | same | Limited | The browser unpacks up to 1,000 MB (desktop 4 GB), and does not unpack a packed file over 64 MB: unpack it on the computer first, or use the desktop app |
+| 7-Zip, RAR | refused, with why | same | Same | |
+| Excel: xlsx, xlsm, xls | `readxl` | same | Same | Sheet list and preview as on desktop |
+| Stata dta | `haven` | same | Same | Value and variable labels kept |
+| SPSS sav, zsav | `haven` | same | Same | Labels kept |
+| SPSS por | `haven` | same | Same | Not tried in the browser: no `.por` file at hand |
+| SAS xpt | `haven` | same | Same | |
+| SAS sas7bdat, with a format catalogue (sas7bcat) | `haven`; the catalogue is found next to the file | `haven`; the catalogue is given with the file (picked or dropped together, or in the same folder or zip) | Limited | A browser cannot look next to a file. Not tried with a real catalogue |
+| R: rds, RData, rda | base R | same | Same | |
+| Parquet | `nanoparquet` | same | Same | Flat tables; nested columns are not read (in either edition) |
+| Feather, Arrow IPC | `arrow` | none | Desktop only | `arrow` is not on webR's package site. A Rust reader is on hold |
+| A do-file and the data it reads | files on the disk | Run do-file… with several files, a whole folder (File > Open a folder…), or a zip of the folder | Limited | In the browser, a data file over 64 MB in the folder is not found beside the do-file, and the R packages a do-file needs are installed by typing `install.packages(...)` |
+| Big files | limited by the computer's memory | R runs out near 2 GB: a text table up to about 300 MB opens and shows; at 500 MB R reads it but cannot show it in the Data view | Limited | See "Big files, measured" below. Above 200 MB the dialog notes the browser's limited memory and points to the desktop app; it never refuses |
+
+## Saving data (File > Save data as)
+
+| Format | Desktop | Browser | Status | Notes |
+|---|---|---|---|---|
+| Every format | R writes the file | none yet | Desktop only for now | Saving from the browser (as a download) comes with the browser edition's file phase |
+
+## Big files, measured
+
+Measured with webR 0.6.1 in Chrome on Windows (see `plan/web-data-formats.md`, sections 10
+and 12).
+
+A table of four columns (whole number, two decimals, short text), saved as csv, opened with
+File > Use my file and imported, in a fresh page each time:
+
+| File | Rows | Import, with the table in the Data view | R's memory at its peak | R's memory after | RCraft's own memory in the page |
+|---|---|---|---|---|---|
+| 100 MB | 3.8 million | under 30 seconds | 455 MB | 115 MB | 419 MB |
+| 300 MB | 11.2 million | about 2 minutes | 1,262 MB | 332 MB | 1,021 MB |
+| 500 MB | 18.3 million | R read it in about 3 minutes, then ran out of memory bringing it to the Data view | 1,858 MB | 497 MB | not reached |
+
+- R in webR ran out near 2 GB, well short of the 4 GB a browser program can have in theory.
+- At 500 MB the table stays in R, and R keeps working: commands and models can use it. The Data
+  view says so in plain words, and points to the desktop app for very big tables.
+- RCraft's own memory in the page holds the table for the Data view: about four times its size
+  in R. It is on hold as a later improvement.
+- The note in the dialog (above 200 MB: "This is a large file…") stays where it is: below
+  300 MB everything worked, and above it the time grows quickly.
