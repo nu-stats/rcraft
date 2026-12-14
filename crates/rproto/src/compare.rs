@@ -11,6 +11,9 @@
 //!           logistic model, "poisson log" for a Poisson model>
 //! model     <i> <label> <formula> <outcome> <n> <rank> <df resid> <deviance>
 //!           <R²> <adjusted R²> <sigma> <logLik> <AIC> <BIC> <Pearson χ² over df>
+//!           (a zero-inflated model: kind "zeroinfl poisson" or "zeroinfl negbin",
+//!           rank = its parameters, both parts' terms in `coef` as "count: x" and
+//!           "zero: x", its test the likelihood-ratio test of both parts together)
 //! coef      <i> <term> <estimate> <se> <p>
 //! nested    none | <model numbers, smallest model first>
 //! step      <from> <to> <df> <res df> <sum of squares> <F> <p>
@@ -142,8 +145,14 @@ impl CompareFacts {
     pub fn kind_same(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "" | "lm" | "binomial logit" | "poisson log"
+            "" | "lm" | "binomial logit" | "poisson log" | "zeroinfl poisson" | "zeroinfl negbin"
         )
+    }
+
+    /// Whether every model is a zero-inflated regression (`pscl::zeroinfl`),
+    /// all Poisson or all negative binomial.
+    pub fn is_zeroinfl(&self) -> bool {
+        self.kind == "zeroinfl poisson" || self.kind == "zeroinfl negbin"
     }
 }
 
@@ -373,5 +382,17 @@ mod tests {
         assert!(f.is_poisson() && !f.is_logistic() && f.kind_same());
         assert_eq!(f.models[1].dispersion, Some(1.2345));
         assert_eq!(f.models[0].dispersion, None);
+    }
+
+    #[test]
+    fn zero_inflated_models_are_one_kind_only_when_their_counts_are_too() {
+        let zi = LOGIT.replace("binomial logit\n", "zeroinfl negbin\n");
+        let f = parse_compare(&zi).unwrap_or_default();
+        assert!(f.is_zeroinfl() && f.kind_same() && !f.is_poisson() && !f.is_logistic());
+        let zp = LOGIT.replace("binomial logit\n", "zeroinfl poisson\n");
+        assert!(parse_compare(&zp).is_some_and(|f| f.is_zeroinfl() && f.kind_same()));
+        let mixed = LOGIT.replace("binomial logit\n", "zeroinfl poisson + zeroinfl negbin\n");
+        let f = parse_compare(&mixed).unwrap_or_default();
+        assert!(!f.is_zeroinfl() && !f.kind_same());
     }
 }

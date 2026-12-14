@@ -34,6 +34,10 @@ pub enum Family {
     /// `glm(..., family = poisson)`: the likelihood-ratio test, the deviance
     /// and Pearson's chi-square over its degrees of freedom.
     Poisson,
+    /// `pscl::zeroinfl()` (Poisson or negative binomial counts): the
+    /// likelihood-ratio test worked on both parts together, the log
+    /// likelihood and Pearson's chi-square over its degrees of freedom.
+    ZeroInfl,
 }
 
 /// The model as R code: its call, else its object.
@@ -66,22 +70,52 @@ const WORK: &str = "  rows <- lapply(models, function(x) rownames(stats::model.f
     every <- Reduce(intersect, rows)\n  \
     response <- vapply(models, function(x) paste(deparse(stats::formula(x)[[2L]]), collapse = \"\"), \"\")\n  \
     same_response <- length(unique(response)) == 1L\n  \
-    size <- vapply(models, function(x) x$rank, 1)\n  \
+    size <- vapply(models, function(x) @RANK@, 1)\n  \
     ord <- order(size)\n  \
     inside <- function(small, big) {\n    \
-    xb <- stats::model.matrix(big)\n    \
-    xs <- stats::model.matrix(small)[rownames(xb), , drop = FALSE]\n    \
-    qr(cbind(xb, xs))$rank == qr(xb)$rank\n  }\n  \
+    @INSIDE@}\n  \
     nested <- same_rows && same_response && all(diff(size[ord]) > 0) &&\n    \
     length(unique(lapply(models, function(x) unname(stats::weights(x))))) == 1L &&\n    \
     length(unique(lapply(models, function(x) unname(x$offset)))) == 1L &&\n    \
     all(vapply(seq_len(length(ord) - 1L), function(i) inside(models[[ord[i]]], models[[ord[i + 1L]]]), NA))\n  \
-    test <- if (nested) do.call(stats::anova, @ANOVA@) else NULL\n";
+    test <- if (nested) @TEST_CODE@ else NULL\n";
+
+/// A linear or generalized linear model's design: each model's columns lie
+/// inside the next larger model's.
+const INSIDE_GLM: &str = "xb <- stats::model.matrix(big)\n    \
+    xs <- stats::model.matrix(small)[rownames(xb), , drop = FALSE]\n    \
+    qr(cbind(xb, xs))$rank == qr(xb)$rank\n  ";
+
+/// A zero-inflated model's design: both parts lie inside the larger model's.
+const INSIDE_ZEROINFL: &str = "all(vapply(c(\"count\", \"zero\"), function(part) {\n      \
+    xb <- stats::model.matrix(big, model = part)\n      \
+    xs <- stats::model.matrix(small, model = part)[rownames(xb), , drop = FALSE]\n      \
+    qr(cbind(xb, xs))$rank == qr(xb)$rank\n    }, NA))\n  ";
+
+/// What a zero-inflated model needs before the tables: its coefficients of
+/// both parts in one matrix (the count part's as `count: x`, the zero part's
+/// as `zero: x`), and the likelihood-ratio test of each model against the one
+/// before it, which has the columns of `anova(..., test = "Chisq")`.
+const PRELUDE_ZEROINFL: &str = "  zi_coef <- function(x) {\n    \
+    cf <- stats::coef(summary(x))\n    \
+    count <- cf$count[rownames(cf$count) != \"Log(theta)\", , drop = FALSE]\n    \
+    theta <- cf$count[rownames(cf$count) == \"Log(theta)\", , drop = FALSE]\n    \
+    rownames(count) <- paste0(\"count: \", rownames(count))\n    \
+    zero <- cf$zero\n    \
+    rownames(zero) <- paste0(\"zero: \", rownames(zero))\n    \
+    rbind(count, zero, theta)\n  }\n  \
+    zi_lrt <- function(ms) {\n    \
+    ll <- vapply(ms, function(m) as.numeric(stats::logLik(m)), 1)\n    \
+    k <- vapply(ms, function(m) attr(stats::logLik(m), \"df\"), 1)\n    \
+    lr <- c(NA, 2 * diff(ll))\n    \
+    df <- c(NA, diff(k))\n    \
+    data.frame(`Resid. Df` = ms[[1L]]$n - k, Df = df, Deviance = lr,\n      \
+    `Pr(>Chi)` = stats::pchisq(lr, df, lower.tail = FALSE), check.names = FALSE)\n  }\n";
 
 /// The printed version: tables and the test, as R prints them.
 const SHOW: &str = "  stars <- function(p) trimws(as.character(stats::symnum(p, corr = FALSE, na = FALSE,\n    \
     cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1), symbols = c(\"***\", \"**\", \"*\", \".\", \" \"))))\n  \
-    cf <- lapply(models, function(x) stats::coef(summary(x)))\n  \
+    cf <- lapply(models, function(x) @COEF@)\n  \
     terms <- unique(unlist(lapply(cf, rownames)))\n  \
     cell <- function(m, t) if (t %in% rownames(m)) paste0(sprintf(\"%.3f\", m[t, 1L]), stars(m[t, 4L])) else \"\"\n  \
     coefs <- data.frame(Term = terms, matrix(unlist(lapply(cf, function(m) vapply(terms, cell, m = m, \"\"))),\n    \
@@ -121,6 +155,14 @@ const FIT_POISSON: &str = "fit <- vapply(models, function(x) {\n    \
     sprintf(\"%.2f\", stats::AIC(x)), sprintf(\"%.2f\", stats::BIC(x)), sprintf(\"%d\", as.integer(stats::nobs(x))))\n  }, character(5L))\n  \
     fit <- data.frame(Measure = c(\"Deviance\", \"Pearson chi-squared / df\", \"AIC\", \"BIC\", \"Rows used\"), fit, check.names = FALSE)\n  ";
 
+/// A zero-inflated model's fit measures, as printed: the log likelihood and
+/// Pearson's chi-square over its degrees of freedom in place of R² and
+/// adjusted R².
+const FIT_ZEROINFL: &str = "fit <- vapply(models, function(x) {\n    \
+    c(sprintf(\"%.2f\", as.numeric(stats::logLik(x))), sprintf(\"%.2f\", sum(stats::residuals(x, \"pearson\")^2) / x$df.residual),\n      \
+    sprintf(\"%.2f\", stats::AIC(x)), sprintf(\"%.2f\", stats::BIC(x)), sprintf(\"%d\", as.integer(x$n)))\n  }, character(5L))\n  \
+    fit <- data.frame(Measure = c(\"Log likelihood\", \"Pearson chi-squared / df\", \"AIC\", \"BIC\", \"Rows used\"), fit, check.names = FALSE)\n  ";
+
 /// The version run out of sight: the numbers, one line each.
 const FACTS: &str = "  num <- function(x) if (length(x) == 1L && is.numeric(x) && is.finite(x)) sprintf(\"%.15g\", x) else \"NA\"\n  \
     word <- function(x) substr(gsub(\"[[:cntrl:]]\", \" \", paste(as.character(x), collapse = \" \")), 1L, 200L)\n  \
@@ -128,15 +170,15 @@ const FACTS: &str = "  num <- function(x) if (length(x) == 1L && is.numeric(x) &
     line(\"compare\", length(models), @REFIT@)\n  \
     line(\"rows\", if (same_rows) \"same\" else \"differ\", num(length(every)))\n  \
     line(\"response\", if (same_response) \"same\" else \"differ\")\n  \
-    kind <- vapply(models, function(x) if (inherits(x, \"glm\")) paste(x$family$family, x$family$link) else class(x)[1L], \"\")\n  \
+    kind <- vapply(models, function(x) if (inherits(x, \"glm\")) paste(x$family$family, x$family$link) else if (inherits(x, \"zeroinfl\")) paste(\"zeroinfl\", x$dist) else class(x)[1L], \"\")\n  \
     line(\"kind\", word(paste(unique(kind), collapse = \" + \")))\n  \
     for (i in seq_along(models)) {\n    \
     x <- models[[i]]\n    s <- summary(x)\n    \
     line(\"model\", i, word(names(models)[i]), word(paste(deparse(stats::formula(x), width.cutoff = 500L), collapse = \"\")),\n      \
-    word(response[i]), num(stats::nobs(x)), num(x$rank), num(x$df.residual), num(stats::deviance(x)),\n      \
+    word(response[i]), num(@NOBS@), num(@RANK@), num(x$df.residual), num(stats::deviance(x)),\n      \
     @R2_FACTS@, num(as.numeric(stats::logLik(x))),\n      \
     num(stats::AIC(x)), num(stats::BIC(x)), @DISP@)\n    \
-    cf <- s$coefficients\n    \
+    cf <- @COEF@\n    \
     for (j in seq_len(min(nrow(cf), 100L))) {\n      \
     line(\"coef\", i, word(rownames(cf)[j]), num(cf[j, 1L]), num(cf[j, 2L]), num(cf[j, 4L]))\n    }\n  }\n  \
     if (is.null(test)) {\n    line(\"nested\", \"none\")\n  } else {\n    \
@@ -155,6 +197,15 @@ struct Kind {
     r2_facts: &'static str,
     disp: &'static str,
     step: &'static str,
+    /// A model's number of parameters, the columns of its design inside the
+    /// next larger model's, the test of each model against the one before, the
+    /// coefficients as one matrix, and what is defined before the tables.
+    rank: &'static str,
+    nobs: &'static str,
+    inside: &'static str,
+    test_code: &'static str,
+    coef: &'static str,
+    prelude: &'static str,
 }
 
 const LINEAR: Kind = Kind {
@@ -167,6 +218,12 @@ const LINEAR: Kind = Kind {
     disp: "\"NA\"",
     step: "num(test[i, \"Df\"]), num(test[i, \"Res.Df\"]),\n        \
            num(test[i, \"Sum of Sq\"]), num(test[i, \"F\"]), num(test[i, \"Pr(>F)\"])",
+    rank: "x$rank",
+    nobs: "stats::nobs(x)",
+    inside: INSIDE_GLM,
+    test_code: "do.call(stats::anova, unname(models[ord]))",
+    coef: "stats::coef(summary(x))",
+    prelude: "",
 };
 
 /// A logistic model's likelihood-ratio test: `anova(..., test = "Chisq")`
@@ -182,6 +239,12 @@ const LOGISTIC: Kind = Kind {
     disp: "\"NA\"",
     step: "num(test[i, \"Df\"]), num(test[i, \"Resid. Df\"]),\n        \
            \"NA\", num(test[i, \"Deviance\"]), num(test[i, \"Pr(>Chi)\"])",
+    rank: LINEAR.rank,
+    nobs: LINEAR.nobs,
+    inside: INSIDE_GLM,
+    test_code: "do.call(stats::anova, c(unname(models[ord]), list(test = \"Chisq\")))",
+    coef: LINEAR.coef,
+    prelude: "",
 };
 
 /// A Poisson model is compared as a logistic one is, by the likelihood-ratio
@@ -195,6 +258,33 @@ const POISSON: Kind = Kind {
     r2_facts: "\"NA\", \"NA\", \"NA\"",
     disp: "num(sum(stats::residuals(x, \"pearson\")^2) / x$df.residual)",
     step: LOGISTIC.step,
+    rank: LINEAR.rank,
+    nobs: LINEAR.nobs,
+    inside: INSIDE_GLM,
+    test_code: LOGISTIC.test_code,
+    coef: LINEAR.coef,
+    prelude: "",
+};
+
+/// A zero-inflated model is compared by the likelihood-ratio test too, worked
+/// on both parts together (`zi_lrt`, the columns of `anova(..., test = "Chisq")`);
+/// it has no deviance, its log likelihood is sent in the model line, and its
+/// dispersion is Pearson's chi-square over the residual degrees of freedom.
+const ZEROINFL: Kind = Kind {
+    anova: LOGISTIC.anova,
+    test: LOGISTIC.test,
+    test_capital: LOGISTIC.test_capital,
+    r2: "log likelihood",
+    fit: FIT_ZEROINFL,
+    r2_facts: "\"NA\", \"NA\", \"NA\"",
+    disp: POISSON.disp,
+    step: LOGISTIC.step,
+    rank: "attr(stats::logLik(x), \"df\")",
+    nobs: "x$n",
+    inside: INSIDE_ZEROINFL,
+    test_code: "zi_lrt(unname(models[ord]))",
+    coef: "zi_coef(x)",
+    prelude: PRELUDE_ZEROINFL,
 };
 
 /// The R that compares `models` (two to [`MAX_MODELS`], each its call or
@@ -226,6 +316,7 @@ pub fn compare(models: &[Fit], common: bool, show: bool, family: Family) -> Opti
         Family::Linear => &LINEAR,
         Family::Logistic => &LOGISTIC,
         Family::Poisson => &POISSON,
+        Family::ZeroInfl => &ZEROINFL,
     };
     let tail = if show {
         SHOW.replace("@FIT@", k.fit)
@@ -239,9 +330,17 @@ pub fn compare(models: &[Fit], common: bool, show: bool, family: Family) -> Opti
             .replace("@DISP@", k.disp)
             .replace("@STEP@", k.step)
     };
-    let work = WORK.replace("@ANOVA@", k.anova);
+    let work = WORK
+        .replace("@RANK@", k.rank)
+        .replace("@INSIDE@", k.inside)
+        .replace("@TEST_CODE@", k.test_code);
+    let tail = tail
+        .replace("@COEF@", k.coef)
+        .replace("@RANK@", k.rank)
+        .replace("@NOBS@", k.nobs);
+    let prelude = k.prelude;
     Some(format!(
-        "local({{\n  models <- list(\n    {list})\n{refit}{work}{tail}}})"
+        "local({{\n  models <- list(\n    {list})\n{prelude}{refit}{work}{tail}}})"
     ))
 }
 
@@ -393,5 +492,26 @@ mod tests {
         let six = vec![fit(SMALL); MAX_MODELS + 1];
         assert_eq!(compare(&six, false, true, Family::Linear), None);
         assert!(compare(&six[..MAX_MODELS], false, true, Family::Linear).is_some());
+    }
+
+    #[test]
+    fn zero_inflated_models_are_tested_on_both_parts_together() {
+        let zi = "zeroinfl(formula = art ~ fem | ment, data = bio, dist = \"negbin\")";
+        let big = "zeroinfl(formula = art ~ fem + ment | ment, data = bio, dist = \"negbin\")";
+        let models = [fit(zi), fit(big)];
+        let show = compare(&models, false, true, Family::ZeroInfl).unwrap_or_default();
+        assert!(show.contains("zi_lrt(unname(models[ord]))"), "{show}");
+        assert!(show.contains("model = part") && show.contains("Log likelihood"));
+        assert!(show.contains("cf <- lapply(models, function(x) zi_coef(x))"));
+        assert!(!show.contains("x$rank") && !show.contains("stats::nobs"));
+        let facts = compare(&models, true, false, Family::ZeroInfl).unwrap_or_default();
+        assert!(facts.contains("paste(\"zeroinfl\", x$dist)") && facts.contains("common_rows"));
+        assert!(
+            facts.contains("num(x$n)") && !facts.contains("@"),
+            "{facts}"
+        );
+        // the other families keep their own tests
+        let lm = compare(&models, false, true, Family::Linear).unwrap_or_default();
+        assert!(lm.contains("do.call(stats::anova, unname(models[ord]))"));
     }
 }

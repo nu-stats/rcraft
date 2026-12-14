@@ -59,6 +59,19 @@ What differs from a Poisson model:
 
 Sources: Lambert (1992), Zeileis, Kleiber and Jackman (2008), Cameron and Trivedi (2013), Hilbe (2011, 2014), Gelman and Hill (2007), APA (2020).
 
+## Compare models
+
+Zero-inflated models are pinned and compared as Poisson ones are (see **Reading a Poisson model**): press **Pin** on the **Zero-inflated model, count part** line of each model's summary, then **Compare models (2) ›**. The kinds are never mixed: Poisson, negative binomial, linear, logistic and zero-inflated models are not compared with each other, and neither is a zero-inflated Poisson model with a zero-inflated negative binomial one. The card puts the models side by side:
+
+- **The table**: each term of both parts in one list, the count part's as `count: x` in log expected counts (with an offset, log rates) and the zero part's as `zero: x` in log odds of an always-zero case, each with R's stars and its standard error (a negative binomial model's `Log(theta)` last); then the log likelihood, Pearson's chi-square over its degrees of freedom, AIC, BIC and the rows used. The lowest AIC and BIC are in color; the log likelihood and the Pearson ratio name no best, since adding a term always raises the first.
+- **The likelihood-ratio test**: when each model is nested in the next (the columns of each part lie inside the larger model's, with the same counts, rows and offset), twice the rise in log likelihood is a chi-square with as many degrees of freedom as the parameters added to either part. A small p says the added terms raise the fit by more than chance would.
+- **AIC and BIC**: lower is better, for any models fitted to the same rows and outcome, nested or not (Burnham and Anderson, 2002).
+- **When the counts vary more than the model expects** (Pearson's chi-square over df above 1.5 for any model) the card says so; look at each model's Model checks first.
+
+Whether the zero part earns its place is a different question, which the Vuong check in Model checks asks of one model. The same checks as for linear models apply: models with different outcomes are not compared, and models that used different rows can be fitted again on the rows they share.
+
+Sources: Burnham and Anderson (2002), Akaike (1974), Schwarz (1978), Zeileis, Kleiber and Jackman (2008), Cameron and Trivedi (2013), Hilbe (2011, 2014).
+
 ## On hold
 
-Compare models, hurdle models and a zero-inflated model with another link for the zero part are on hold.
+Hurdle models and a zero-inflated model with another link for the zero part are on hold.

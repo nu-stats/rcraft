@@ -39,7 +39,7 @@ pub const UCLA_ZINB_OUTPUT: &str =
     "https://stats.oarc.ucla.edu/stata/output/zero-inflated-negative-binomial-regression/";
 
 const LAMBERT: &str = "Lambert, D. (1992). Zero-inflated Poisson regression, with an application to defects in manufacturing. Technometrics, 34(1), 1–14.";
-const ZEILEIS: &str = "Zeileis, A., Kleiber, C., & Jackman, S. (2008). Regression models for count data in R. Journal of Statistical Software, 27(8), 1–25.";
+pub(crate) const ZEILEIS: &str = "Zeileis, A., Kleiber, C., & Jackman, S. (2008). Regression models for count data in R. Journal of Statistical Software, 27(8), 1–25.";
 const VUONG: &str = "Vuong, Q. H. (1989). Likelihood ratio tests for model selection and non-nested hypotheses. Econometrica, 57(2), 307–333.";
 
 pub(crate) fn manual(section: &str) -> ManualLink {

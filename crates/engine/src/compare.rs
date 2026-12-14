@@ -81,8 +81,10 @@ pub fn code(pins: &[Pin], common: bool, show: bool) -> Option<String> {
         ModelKind::Linear => Family::Linear,
         ModelKind::Logistic => Family::Logistic,
         ModelKind::Poisson => Family::Poisson,
-        // a negative binomial or zero-inflated model is not compared yet (on hold)
-        ModelKind::NegBin | ModelKind::ZeroInfl | ModelKind::ZeroPart => return None,
+        ModelKind::ZeroInfl => Family::ZeroInfl,
+        // a negative binomial model is not compared yet (on hold), and a
+        // zero part is compared with its count part
+        ModelKind::NegBin | ModelKind::ZeroPart => return None,
     };
     let fits: Vec<Fit> = pins.iter().map(Pin::fit).collect();
     model_compare::compare(&fits, common, show, family)
@@ -138,6 +140,8 @@ pub fn kind_of(f: &CompareFacts) -> ModelKind {
         ModelKind::Logistic
     } else if f.is_poisson() {
         ModelKind::Poisson
+    } else if f.is_zeroinfl() {
+        ModelKind::ZeroInfl
     } else {
         ModelKind::Linear
     }
@@ -178,10 +182,10 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
             }
         }
     }
-    if let Some(at) = names.iter().position(|n| *n == "(Intercept)") {
-        let name = names.remove(at);
-        names.insert(0, name);
-    }
+    // the intercepts first (a zero-inflated model has one for each part)
+    let (first, rest): (Vec<&str>, Vec<&str>) =
+        names.iter().partition(|n| n.ends_with("(Intercept)"));
+    names = first.into_iter().chain(rest).collect();
     let terms = names
         .into_iter()
         .map(|name| TermRow {
@@ -224,7 +228,23 @@ pub fn table(f: &CompareFacts, places: usize) -> Table {
     let ok = comparable(f);
     let pick = |v: &[Option<f64>], lowest: bool| if ok { best_of(v, lowest) } else { None };
     let kind = kind_of(f);
-    let mut fit = if kind == ModelKind::Poisson {
+    let mut fit = if kind == ModelKind::ZeroInfl {
+        // the log likelihood always rises when a term is added, so it names no best
+        let ll = col(|m| m.log_lik);
+        let disp = col(|m| m.dispersion);
+        vec![
+            FitRow {
+                name: "Log likelihood",
+                cells: shown(&ll, &|x| fixed(x, 2)),
+                best: None,
+            },
+            FitRow {
+                name: "Pearson χ² / df",
+                cells: shown(&disp, &|x| fixed(x, 2)),
+                best: None,
+            },
+        ]
+    } else if kind == ModelKind::Poisson {
         // the deviance always falls when a term is added, so it names no best
         let dev = col(|m| m.deviance);
         let disp = col(|m| m.dispersion);
@@ -331,7 +351,8 @@ impl Table {
         }
         out.push_str(match self.kind {
             ModelKind::Logistic => "Note. Estimates are log odds; standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
-            ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroInfl | ModelKind::ZeroPart => "Note. Estimates are log expected counts (log rates when a model has an offset); standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
+            ModelKind::ZeroInfl => "Note. Estimates are log expected counts (log rates when a model has an offset) for the count part and log odds of an always-zero case for the zero part; standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
+            ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroPart => "Note. Estimates are log expected counts (log rates when a model has an offset); standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
             ModelKind::Linear => "Note. Standard errors in parentheses. *** p < .001. ** p < .01. * p < .05. . p < .1.\n",
         });
         out
@@ -433,7 +454,14 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
     let kind = kind_of(f);
     // logistic and Poisson models are worked by the likelihood-ratio test
     let logistic = kind != ModelKind::Linear;
-    let (test, test_lead, r2) = if kind == ModelKind::Poisson {
+    let zero_inflated = kind == ModelKind::ZeroInfl;
+    let (test, test_lead, r2) = if zero_inflated {
+        (
+            "likelihood-ratio test",
+            "Likelihood-ratio test.",
+            "the log likelihood",
+        )
+    } else if kind == ModelKind::Poisson {
         (
             "likelihood-ratio test",
             "Likelihood-ratio test.",
@@ -469,7 +497,7 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
         out.push(note(
             Tone::Warn,
             "Not the same kind of model.",
-            "Linear, logistic and Poisson models are not compared with each other: their fit measures and tests are worked on different scales. Pin models of one kind.",
+            "Linear, logistic, Poisson and zero-inflated models are not compared with each other (nor a zero-inflated Poisson model with a zero-inflated negative binomial one): their fit measures and tests are worked on different scales. Pin models of one kind.",
         ));
         return out;
     }
@@ -538,6 +566,8 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
             let reading = match (better, logistic) {
                 (true, false) => "The extra terms improve the fit by more than chance would (p below .05), so the larger model fits better.",
                 (false, false) => "The extra terms do not improve the fit by more than chance would (p of .05 or more), so the smaller model is enough.",
+                (true, true) if zero_inflated => "The extra terms raise the log likelihood (the fit) by more than chance would (p below .05), so the larger model fits better.",
+                (false, true) if zero_inflated => "The extra terms do not raise the log likelihood (the fit) by more than chance would (p of .05 or more), so the smaller model is enough.",
                 (true, true) => "The extra terms lower the deviance (the misfit) by more than chance would (p below .05), so the larger model fits better.",
                 (false, true) => "The extra terms do not lower the deviance (the misfit) by more than chance would (p of .05 or more), so the smaller model is enough.",
             };
@@ -623,6 +653,16 @@ pub fn verdict(f: &CompareFacts) -> Vec<Note> {
             ),
         ));
     }
+    if zero_inflated && !spread.is_empty() {
+        out.push(note(
+            Tone::Warn,
+            "The counts vary more than the model expects.",
+            format!(
+                "Pearson χ² / df is over 1.5 for {}. The likelihood-ratio test and AIC take the model's spread as given, so with more spread than that their p-values are too small and they lean to the larger model. Look at each model's Model checks before you rely on them.",
+                and_list(&spread)
+            ),
+        ));
+    }
     out.push(note(
         Tone::Plain,
         "Read with care.",
@@ -650,9 +690,14 @@ pub fn sources(kind: ModelKind) -> Vec<&'static str> {
     match kind {
         ModelKind::Linear => {}
         ModelKind::Logistic => out.extend([crate::logit::HOSMER, crate::logit::MCFADDEN]),
-        ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroInfl | ModelKind::ZeroPart => {
+        ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroPart => {
             out.extend([crate::poisson::CAMERON, crate::poisson::HILBE])
         }
+        ModelKind::ZeroInfl => out.extend([
+            crate::poisson::CAMERON,
+            crate::poisson::HILBE,
+            crate::zeroinfl::ZEILEIS,
+        ]),
     }
     out
 }
@@ -660,6 +705,16 @@ pub fn sources(kind: ModelKind) -> Vec<&'static str> {
 /// Where the manual says more.
 pub fn read_more() -> ManualLink {
     manual("Compare models")
+}
+
+/// Where the manual says more for this kind of model: a zero-inflated model has
+/// its own page.
+pub fn read_more_for(kind: ModelKind) -> ManualLink {
+    if kind == ModelKind::ZeroInfl {
+        crate::zeroinfl::manual("Compare models")
+    } else {
+        read_more()
+    }
 }
 
 pub const ELSEWHERE: Elsewhere = Elsewhere {

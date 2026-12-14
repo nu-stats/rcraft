@@ -592,3 +592,233 @@ fn poisson_models_with_an_offset_and_too_much_spread_say_so() {
     let f = facts(&mut e, &other, false);
     assert!(f.nested.is_empty() && f.steps.is_empty(), "{f:?}");
 }
+
+fn zi_pin(call: &str, data: &str, formula: &str) -> Pin {
+    Pin {
+        kind: rcraft_rproto::model::ModelKind::ZeroInfl,
+        ..pin(call, data, formula)
+    }
+}
+
+const ZI_DATA: &str = "suppressMessages(library(pscl)); set.seed(5); n <- 240; \
+    d <- data.frame(x = rnorm(n), w = rnorm(n), z = rnorm(n), expo = runif(n, 1, 5)); \
+    zero <- rbinom(n, 1, plogis(-0.5 + 0.7 * d$z)); \
+    d$y <- ifelse(zero == 1, 0, rnbinom(n, mu = exp(0.4 + 0.5 * d$x + 0.3 * d$w) * d$expo, size = 2)); \
+    d$yp <- ifelse(zero == 1, 0, rpois(n, exp(0.4 + 0.5 * d$x) * d$expo))";
+
+fn zi_call(formula: &str, dist: &str, extra: &str) -> String {
+    format!("zeroinfl(formula = {formula}, data = d, dist = \"{dist}\"{extra})")
+}
+
+/// Zero-inflated models: each pinned model's coefficients of both parts, its
+/// log likelihood, AIC, BIC and Pearson ratio are R's, and the
+/// likelihood-ratio test of nested models is twice the rise in log likelihood
+/// (worked here by hand), with as many degrees of freedom as parameters added.
+#[test]
+fn nested_zero_inflated_models_give_the_likelihood_ratio_test_on_both_parts() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    run(&mut e, ZI_DATA);
+    let (c1, c2, c3) = (
+        zi_call("y ~ x | z", "negbin", ""),
+        zi_call("y ~ x + w | z", "negbin", ""),
+        zi_call("y ~ x + w | z + x", "negbin", ""),
+    );
+    let pins = [
+        zi_pin(&c1, "d", "y ~ x | z"),
+        zi_pin(&c2, "d", "y ~ x + w | z"),
+        zi_pin(&c3, "d", "y ~ x + w | z + x"),
+    ];
+    let f = facts(&mut e, &pins, false);
+    assert!(f.is_zeroinfl() && f.kind_same() && f.rows_same, "{f:?}");
+    assert!(!f.is_poisson() && !f.is_logistic());
+    assert_eq!(f.nested, [1, 2, 3], "{f:?}");
+    run(&mut e, &format!("g1 <- {c1}; g2 <- {c2}; g3 <- {c3}"));
+    let nan = f64::NAN;
+    // each step: twice the rise in log likelihood, df the parameters added
+    for (k, (from, to)) in [("g1", "g2"), ("g2", "g3")].iter().enumerate() {
+        let s = f.steps.get(k).cloned().unwrap_or_else(|| the_step(&f));
+        near(
+            s.f,
+            number(
+                &mut e,
+                &format!("2 * (as.numeric(logLik({to})) - as.numeric(logLik({from})))"),
+            ),
+        );
+        near(
+            s.df,
+            number(
+                &mut e,
+                &format!("attr(logLik({to}), 'df') - attr(logLik({from}), 'df')"),
+            ),
+        );
+        near(
+            s.p,
+            number(
+                &mut e,
+                &format!(
+                    "pchisq(2 * (as.numeric(logLik({to})) - as.numeric(logLik({from}))), \
+                     attr(logLik({to}), 'df') - attr(logLik({from}), 'df'), lower.tail = FALSE)"
+                ),
+            ),
+        );
+        assert_eq!(s.sum_sq, None);
+    }
+    for (i, name) in [(1usize, "g1"), (2, "g2"), (3, "g3")] {
+        let m = f.model(i).cloned().unwrap_or_default();
+        near(
+            m.log_lik.unwrap_or(nan),
+            number(&mut e, &format!("as.numeric(logLik({name}))")),
+        );
+        near(
+            m.rank.unwrap_or(nan),
+            number(&mut e, &format!("attr(logLik({name}), 'df')")),
+        );
+        near(
+            m.dispersion.unwrap_or(nan),
+            number(
+                &mut e,
+                &format!("sum(residuals({name}, 'pearson')^2) / {name}$df.residual"),
+            ),
+        );
+        near(
+            m.aic.unwrap_or(nan),
+            number(&mut e, &format!("AIC({name})")),
+        );
+        near(
+            m.bic.unwrap_or(nan),
+            number(&mut e, &format!("BIC({name})")),
+        );
+        assert_eq!((m.r2, m.adj_r2, m.deviance), (None, None, None));
+    }
+    // both parts' coefficients, named by part, with R's numbers
+    let m3 = f.model(3).cloned().unwrap_or_default();
+    let get = |name: &str| m3.coefs.iter().find(|c| c.name == name).cloned();
+    near(
+        get("count: x").map_or(nan, |c| c.estimate),
+        number(&mut e, "coef(g3, 'count')[['x']]"),
+    );
+    near(
+        get("zero: x").map_or(nan, |c| c.se),
+        number(&mut e, "summary(g3)$coefficients$zero['x', 2]"),
+    );
+    near(
+        get("zero: (Intercept)").map_or(nan, |c| c.p),
+        number(&mut e, "summary(g3)$coefficients$zero['(Intercept)', 4]"),
+    );
+    assert!(get("Log(theta)").is_some() && get("count: (Intercept)").is_some());
+
+    let t = compare::table(&f, 2);
+    assert_eq!(t.kind, rcraft_rproto::model::ModelKind::ZeroInfl);
+    let names: Vec<&str> = t.fit.iter().map(|r| r.name).collect();
+    assert_eq!(
+        names,
+        [
+            "Log likelihood",
+            "Pearson χ² / df",
+            "AIC",
+            "BIC",
+            "Rows used"
+        ]
+    );
+    let terms: Vec<&str> = t.terms.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        &terms[..2],
+        ["count: (Intercept)", "zero: (Intercept)"],
+        "{terms:?}"
+    );
+    assert!(t.text().contains("log odds of an always-zero case"));
+    let text = words(&f);
+    assert!(
+        text.contains("Model 2 adds count: w to Model 1. χ²(1) = "),
+        "{text}"
+    );
+    assert!(text.contains("Likelihood-ratio test."), "{text}");
+    assert!(text.contains("raise the log likelihood"), "{text}");
+
+    // the printed version runs in plain R
+    let shown = run(
+        &mut e,
+        &compare::code(&pins, false, true).unwrap_or_default(),
+    );
+    assert!(
+        shown.contains("count: x") && shown.contains("Log likelihood"),
+        "{shown}"
+    );
+    assert!(shown.contains("Likelihood-ratio test"), "{shown}");
+
+    // models not nested in each other: AIC and BIC only
+    let c4 = zi_call("y ~ w | z", "negbin", "");
+    let two = [pins[0].clone(), zi_pin(&c4, "d", "y ~ w | z")];
+    let f = facts(&mut e, &two, false);
+    assert!(f.nested.is_empty() && f.steps.is_empty(), "{f:?}");
+
+    // a zero-inflated Poisson and a negative binomial model, or any other
+    // kind, are not put together
+    let cp = zi_call("yp ~ x | z", "poisson", "");
+    let mixed = [pins[0].clone(), zi_pin(&cp, "d", "yp ~ x | z")];
+    let code = compare::code(&mixed, false, false).unwrap_or_default();
+    let f = parse_compare(&ask(&mut e, &code)).unwrap_or_default();
+    assert!(!f.kind_same(), "{f:?}");
+    assert!(words(&f).contains("Not the same kind of model."));
+    let other = [pins[0].clone(), pois_pin(POIS_SMALL, "mtcars", "carb ~ wt")];
+    assert_eq!(compare::code(&other, false, false), None);
+    assert_eq!(
+        compare::read_more_for(rcraft_rproto::model::ModelKind::ZeroInfl).slug,
+        "u-reading-a-zero-inflated-model"
+    );
+}
+
+/// Zero-inflated Poisson models with an offset: nested when they share it; a
+/// model fitted again on the rows they share; and a missing value for a
+/// predictor makes the rows differ.
+#[test]
+fn zero_inflated_models_with_an_offset_and_missing_values_are_compared_fairly() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    run(&mut e, ZI_DATA);
+    run(&mut e, "d$w[c(3, 9, 40)] <- NA");
+    let off = ", offset = log(expo)";
+    let (a, b) = (
+        zi_call("yp ~ x | z", "poisson", off),
+        zi_call("yp ~ x + z | z", "poisson", off),
+    );
+    let pins = [
+        zi_pin(&a, "d", "yp ~ x | z"),
+        zi_pin(&b, "d", "yp ~ x + z | z"),
+    ];
+    let f = facts(&mut e, &pins, false);
+    assert!(f.is_zeroinfl() && f.rows_same, "{f:?}");
+    assert_eq!(f.nested, [1, 2], "{f:?}");
+    run(&mut e, &format!("g1 <- {a}; g2 <- {b}"));
+    near(
+        the_step(&f).f,
+        number(
+            &mut e,
+            "2 * (as.numeric(logLik(g2)) - as.numeric(logLik(g1)))",
+        ),
+    );
+    // another offset is not the same model: no test
+    let c = zi_call("yp ~ x + z | z", "poisson", "");
+    let other = [
+        zi_pin(&a, "d", "yp ~ x | z"),
+        zi_pin(&c, "d", "yp ~ x + z | z"),
+    ];
+    let f = facts(&mut e, &other, false);
+    assert!(f.nested.is_empty(), "{f:?}");
+
+    // rows differ when a model uses w; refit on the rows they share
+    let w1 = zi_call("y ~ x | z", "negbin", "");
+    let w2 = zi_call("y ~ x + w | z", "negbin", "");
+    let pins = [
+        zi_pin(&w1, "d", "y ~ x | z"),
+        zi_pin(&w2, "d", "y ~ x + w | z"),
+    ];
+    let f = facts(&mut e, &pins, false);
+    assert!(!f.rows_same, "{f:?}");
+    assert!(words(&f).contains("Not the same rows."));
+    let f = facts(&mut e, &pins, true);
+    assert!(f.refit && f.rows_same && f.nested == [1, 2], "{f:?}");
+    assert_eq!(f.rows_common, Some(237.0));
+    assert!(compare::can_refit(&pins));
+}

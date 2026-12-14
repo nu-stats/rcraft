@@ -93,8 +93,9 @@ fn kind_word(kind: ModelKind) -> &'static str {
 /// The Pin and Compare models controls on a linear, logistic or Poisson
 /// model's line. The kinds are never pinned together.
 pub fn controls(ui: &mut egui::Ui, pal: &Palette, facts: &LmFacts) {
-    // a negative binomial or zero-inflated model cannot be pinned yet (on hold)
-    if facts.is_negbin() || facts.is_zeroinfl() || facts.is_zero_part() {
+    // a negative binomial model cannot be pinned yet (on hold), and a zero
+    // part is pinned with its count part
+    if facts.is_negbin() || facts.is_zero_part() {
         return;
     }
     let kept = pins(ui.ctx());
@@ -401,7 +402,8 @@ fn body(
     ui.label(
         RichText::new(match table.kind {
             ModelKind::Logistic => "Estimates are log odds · R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC in color",
-            ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroInfl | ModelKind::ZeroPart => "Estimates are log expected counts (log rates when a model has an offset) · R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC in color",
+            ModelKind::ZeroInfl => "Estimates are log expected counts (log rates when a model has an offset) for the count part, log odds for the zero part · R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC in color",
+            ModelKind::Poisson | ModelKind::NegBin | ModelKind::ZeroPart => "Estimates are log expected counts (log rates when a model has an offset) · R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC in color",
             ModelKind::Linear => "R's stars: *** p < .001 · ** p < .01 · * p < .05 · . p < .1 · standard errors in parentheses · lowest AIC and BIC and highest adjusted R² in color",
         })
             .small()
@@ -500,7 +502,7 @@ fn body(
     });
 
     ui.add_space(6.0);
-    let more = compare::read_more();
+    let more = compare::read_more_for(table.kind);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Read more").color(pal.dim));
         if card_link(ui, pal, &format!("RCraft manual › {}", more.label)).clicked() {
