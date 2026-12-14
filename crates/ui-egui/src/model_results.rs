@@ -163,7 +163,9 @@ fn checks_section(
     }
     ui.add_space(2.0);
     ui.label(
-        RichText::new(if facts.is_count() {
+        RichText::new(if facts.is_zeroinfl() {
+            "Click a check for its numbers (the exact p, the zeros seen and expected), what it means here and, for a serious problem, what you could do"
+        } else if facts.is_count() {
             "Click a check for its numbers (the exact p, the counts seen and expected, Cook's D), what it means here and, for a serious problem, what you could do"
         } else {
             "Click a check for its numbers (the exact p, the VIF, Cook's D), what it means here and, for a serious problem, what you could do"
@@ -464,6 +466,12 @@ pub fn show(
         ui.label(
             RichText::new(if facts.is_logistic() {
                 "Logistic model"
+            } else if facts.is_zero_part() {
+                "Zero-inflated model, zero part"
+            } else if facts.is_zinb() {
+                "Zero-inflated negative binomial model, count part"
+            } else if facts.is_zeroinfl() {
+                "Zero-inflated Poisson model, count part"
             } else if facts.is_negbin() {
                 "Negative binomial model"
             } else if facts.is_poisson() {
@@ -518,7 +526,7 @@ pub fn show(
     };
     // a logistic or Poisson model reads its coefficients as ratios (P8.7o)
     let poisson = facts.is_count();
-    let logistic = facts.is_logistic() || poisson;
+    let logistic = facts.is_logistic() || poisson || facts.is_zero_part();
     // the columns after R's three: for a logistic model the odds ratio, and
     // the 95% interval of the odds ratio; for a linear one the interval
     let titles: &[&str] = if poisson {

@@ -622,6 +622,202 @@ local({
     }
     out
   }
+  # P8.7o zero-inflated: a `pscl::zeroinfl` model's summary (a count part with
+  # the log link, Poisson or negative binomial, and a zero part with the logit
+  # link). The count part goes out as `kind zeroinfl` and the zero part as
+  # `kind zeropart`, two sets of lines for the two tables Results shows:
+  # - zeroinfl: formula, response, data, n, df (NA, residual df), aic,
+  #   loglik (value, numbers estimated), tcrit, one `term` per count
+  #   coefficient (not Log(theta)), `theta` (value, SE, the likelihood-ratio
+  #   chi-square against the Poisson counts with the same parts and its p
+  #   halved), offset, pearson, counts (zeros seen, rows, mean, largest, zeros
+  #   the whole model expects), zshare (mean, smallest, largest chance of an
+  #   always-zero case) and the checks
+  # - zeropart: formula, response, data, n, tcrit and the zero part's terms
+  zi_summary <- function(v) {
+    inherits(v, "summary.zeroinfl") && is.list(v$coefficients) &&
+      is.matrix(v$coefficients$count) && is.matrix(v$coefficients$zero) &&
+      ncol(v$coefficients$count) >= 4L && ncol(v$coefficients$zero) >= 4L &&
+      identical(v$link, "logit") && length(v$dist) == 1L &&
+      v$dist %in% c("poisson", "negbin") && is.finite(v$loglik)
+  }
+  zi_model <- function(v) {
+    model_of(v, "zeroinfl", "zeroinfl", function(m) {
+      isTRUE(all.equal(unname(stats::residuals(m, type = "pearson")), unname(v$residuals)))
+    })
+  }
+  zi_facts <- function(v, part) {
+    cf <- v$coefficients[[part]]
+    nb <- identical(v$dist, "negbin")
+    if (nrow(cf) == 0L || nrow(cf) > 200L || is.null(rownames(cf)) || !is.numeric(v$n)) return("")
+    num <- function(x) {
+      if (length(x) == 1L && is.numeric(x) && is.finite(x)) sprintf("%.15g", x) else "NA"
+    }
+    word <- function(x) {
+      x <- paste(as.character(x), collapse = " ")
+      substr(gsub("[[:cntrl:]]", " ", x), 1L, 200L)
+    }
+    line <- function(...) paste(c(...), collapse = "\t")
+    d <- v$call$data
+    d <- if (is.name(d)) get0(as.character(d), envir = globalenv(), inherits = FALSE) else NULL
+    label_of <- function(name) {
+      if (!is.data.frame(d) || !(name %in% names(d))) return("")
+      l <- attr(d[[name]], "label", exact = TRUE)
+      if (is.character(l) && length(l) == 1L && !is.na(l)) word(l) else ""
+    }
+    fml <- v$formula
+    y <- word(deparse(fml[[2L]], width.cutoff = 500L, nlines = 1L))
+    zcrit <- stats::qnorm(0.975)
+    found <- tryCatch(zi_model(v), error = function(e) NULL)
+    m <- if (is.null(found)) NULL else found$m
+    out <- c(
+      line("kind", if (identical(part, "count")) "zeroinfl" else "zeropart"),
+      line("formula", word(paste(deparse(fml, width.cutoff = 500L), collapse = " "))),
+      line("response", y, label_of(y)),
+      line("data", if (is.name(v$call$data)) word(as.character(v$call$data)) else ""),
+      line("n", num(v$n)),
+      line("df", "NA", num(v$df.residual)),
+      line("tcrit", num(zcrit))
+    )
+    if (identical(part, "count")) {
+      k <- nrow(v$coefficients$count) + nrow(v$coefficients$zero)
+      out <- c(out, line("aic", num(-2 * v$loglik + 2 * k)), line("loglik", num(v$loglik), num(k)))
+    }
+    mm <- if (is.null(m)) NULL else tryCatch(stats::model.matrix(m, model = part),
+                                            error = function(e) NULL)
+    for (i in seq_len(nrow(cf))) {
+      name <- rownames(cf)[i]
+      if (identical(part, "count") && identical(name, "Log(theta)")) next
+      b <- cf[i, 1L]
+      se <- cf[i, 2L]
+      sdx <- NA_real_
+      meanx <- NA_real_
+      if (is.matrix(mm) && name %in% colnames(mm) && nrow(mm) > 1L &&
+          name %in% names(m$model) && is.numeric(m$model[[name]])) {
+        sdx <- stats::sd(mm[, name])
+        meanx <- mean(mm[, name])
+      }
+      out <- c(out, line("term", word(name), num(b), num(se), num(cf[i, 3L]), num(cf[i, 4L]),
+                         num(b - zcrit * se), num(b + zcrit * se), "NA", num(sdx), num(meanx),
+                         label_of(name)))
+    }
+    if (!identical(part, "count")) return(paste(out, collapse = "\n"))
+    if (is.null(m) || !is.numeric(m$y) || !(is.null(m$weights) || all(m$weights == 1))) {
+      return(paste(out, collapse = "\n"))
+    }
+    out <- c(out, tryCatch(zi_count_lines(v, m, found, nb, num, word, line),
+                           error = function(e) character()))
+    paste(out, collapse = "\n")
+  }
+  zi_count_lines <- function(v, m, found, nb, num, word, line) {
+    out <- character()
+    y <- m$y
+    n <- length(y)
+    if (n < 5L || n > 1e6 || !all(is.finite(y)) || any(y < 0) || !all(y == round(y))) return(out)
+    pz <- stats::predict(m, type = "prob")
+    p0 <- pz[, 1L]
+    pe <- stats::residuals(m, type = "pearson")
+    pi0 <- stats::predict(m, type = "zero")
+    df <- v$df.residual
+    zeros <- sum(y == 0)
+    expected <- sum(p0)
+    lrx <- NA_real_
+    lrp <- NA_real_
+    if (nb) {
+      m0 <- tryCatch(suppressWarnings(stats::update(m, dist = "poisson")), error = function(e) NULL)
+      if (!is.null(m0)) {
+        lrx <- max(0, 2 * (as.numeric(stats::logLik(m)) - as.numeric(stats::logLik(m0))))
+        lrp <- stats::pchisq(lrx, 1, lower.tail = FALSE) / 2
+      }
+      out <- c(out, line("theta", num(v$theta), num(v$theta * v$SE.logtheta), num(lrx), num(lrp)))
+    }
+    text <- function(e) paste(deparse(e, width.cutoff = 500L, nlines = 1L), collapse = " ")
+    tc <- m$terms$count
+    off <- character()
+    for (i in attr(tc, "offset")) {
+      e <- attr(tc, "variables")[[i + 1L]]
+      if (is.call(e) && length(e) == 2L) off <- c(off, text(e[[2L]]))
+    }
+    if (!is.null(m$call$offset)) off <- c(off, text(m$call$offset))
+    if (length(off) > 0L) out <- c(out, line("offset", word(paste(off, collapse = " + "))))
+    if (all(is.finite(pe))) out <- c(out, line("pearson", num(sum(pe^2))))
+    out <- c(out, line("counts", num(zeros), num(n), num(mean(y)), num(max(y)), num(expected), "NA"))
+    if (all(is.finite(pi0))) out <- c(out, line("zshare", num(mean(pi0)), num(min(pi0)), num(max(pi0))))
+    out <- c(out, line("object", word(found$obj)), line("call", found$call))
+    check <- function(kind, look, stat, pv = NA, df1 = NA, df2 = NA, cut = NA, what = "") {
+      status <- if (identical(look, "design")) "design" else if (isTRUE(look)) "look" else "fine"
+      line("check", kind, status, num(stat), num(pv), num(df1), num(df2), num(cut), word(what))
+    }
+    # is the zero part needed? Vuong's test of the model against the same
+    # counts without it (the AIC-corrected statistic; negative favors the
+    # zero-inflated model), the p one-sided for the zero-inflated model
+    dat <- if (is.name(m$call$data)) get0(as.character(m$call$data), envir = globalenv(),
+                                          inherits = FALSE) else NULL
+    if (is.data.frame(dat)) {
+      fc <- stats::formula(m$terms$count)
+      environment(fc) <- globalenv()
+      std <- tryCatch(suppressWarnings(
+        if (nb) MASS::glm.nb(fc, data = dat) else stats::glm(fc, family = stats::poisson(), data = dat)),
+        error = function(e) NULL)
+      if (!is.null(std) && length(stats::fitted(std)) == n && all(is.finite(stats::fitted(std)))) {
+        p2 <- pz[cbind(seq_len(n), y + 1L)]
+        mu <- stats::fitted(std)
+        p1 <- if (nb) stats::dnbinom(y, size = std$theta, mu = mu) else stats::dpois(y, mu)
+        lr <- log(p1 / p2)
+        k1 <- std$rank + if (nb) 1 else 0
+        k2 <- attr(stats::logLik(m), "df")
+        sdl <- stats::sd(lr)
+        if (all(is.finite(lr)) && is.finite(sdl) && sdl > 0) {
+          za <- (sum(lr) - (k1 - k2)) / (sqrt(n) * sdl)
+          zr <- sum(lr) / (sqrt(n) * sdl)
+          pv <- stats::pnorm(za)
+          out <- c(out, check("inflation", pv >= 0.05, za, pv, k1, k2, zr))
+        }
+      }
+    }
+    # more spread than the model expects
+    if (df >= 1 && all(is.finite(pe))) {
+      ratio <- sum(pe^2) / df
+      out <- c(out, check("dispersion", ratio > 1.5, ratio, NA, df, NA, 1.5))
+    }
+    # zeros seen against the zeros the whole model expects
+    v0 <- sum(p0 * (1 - p0))
+    if (is.finite(v0) && v0 > 0) {
+      s <- (zeros - expected)^2 / v0
+      pv <- stats::pchisq(s, 1, lower.tail = FALSE)
+      out <- c(out, check("zeros", pv < 0.05, s, pv, zeros, n, expected))
+    }
+    if (nb && is.finite(lrp)) {
+      out <- c(out, check("theta", lrp >= 0.05, lrx, lrp, 1, NA, v$theta))
+    }
+    if (length(off) > 0L && !is.null(m$offset$count)) {
+      oc <- m$offset$count
+      if (length(oc) == n && all(is.finite(oc))) {
+        out <- c(out, check("offset", "design", stats::median(oc), NA, min(oc), max(oc), NA,
+                            paste(off, collapse = " + ")))
+      }
+    }
+    out
+  }
+  # the two tables of `summary()` of a zero-inflated model: the count part with
+  # its cards, the zero part with its own
+  zi_tables <- function(id, v, lines) {
+    ca <- grep("^Count model coefficients", lines)
+    za <- grep("^Zero-inflation model coefficients", lines)
+    if (length(ca) != 1L || length(za) != 1L || za < ca) return(FALSE)
+    cf <- v$coefficients$count
+    zf <- v$coefficients$zero
+    cg <- printed_grid(lines, rownames(cf), colnames(cf), from = ca + 1L)
+    zg <- printed_grid(lines, rownames(zf), colnames(zf), from = za + 1L)
+    if (is.null(cg) || is.null(zg)) return(FALSE)
+    text <- paste0(paste(lines, collapse = "\n"), "\n")
+    mc <- tryCatch(zi_facts(v, "count"), error = function(e) "")
+    mz <- tryCatch(zi_facts(v, "zero"), error = function(e) "")
+    names <- c(write_table(id, "", cg$g, text, cg$above, "", mc),
+               write_table(id, "", zg$g, "", lines[za], zg$below, mz))
+    for (name in names) emit("TABLE", id, esc(name))
+    TRUE
+  }
   # P8.7o Poisson step 2: the checks of an unweighted Poisson model, by fixed
   # rules in base R, in lm_checks()'s lines with these kinds:
   # - dispersion: number = Pearson's chi-square over the residual df, df1 =
@@ -1029,9 +1225,17 @@ local({
         (identical(f, as.name(name)) &&
            identical(get0(name, envir = globalenv()), get(name, envir = asNamespace("MASS"))))
     }
-    is_glm <- fun %in% c("glm", "glm.nb")
+    # zeroinfl: pscl's own, written `pscl::zeroinfl`, or `zeroinfl` once pscl is attached
+    pscl_fn <- function(f, name) {
+      identical(f, call("::", quote(pscl), as.name(name))) ||
+        (identical(f, as.name(name)) &&
+           identical(get0(name, envir = globalenv()), get(name, envir = asNamespace("pscl"))))
+    }
+    is_glm <- fun %in% c("glm", "glm.nb", "zeroinfl")
     fn_ok <- is.call(cl) &&
-      (if (identical(fun, "glm.nb")) mass_fn(cl[[1L]], fun) else stats_fn(cl[[1L]], fun))
+      (if (identical(fun, "glm.nb")) mass_fn(cl[[1L]], fun)
+       else if (identical(fun, "zeroinfl")) pscl_fn(cl[[1L]], fun)
+       else stats_fn(cl[[1L]], fun))
     plain <- fn_ok && all(vapply(as.list(cl)[-1L], function(a) {
       constant(a) || (is.call(a) && identical(a[[1L]], as.name("~"))) ||
         (identical(fun, "glm") && is.call(a) &&
@@ -1238,6 +1442,10 @@ local({
     if (!nzchar(plot_dir) || !isTRUE(getOption("rcraft.tables", TRUE)) || sink.number() > 0L) {
       return(FALSE)
     }
+    if (zi_summary(v)) {
+      shown <- tryCatch(zi_tables(id, v, utils::capture.output(print(v))), error = function(e) FALSE)
+      if (isTRUE(shown)) return(TRUE)
+    }
     if (inherits(v, c("summary.lm", "summary.glm", "anova", "coeftest"))) {
       lines <- utils::capture.output(print(v))
       inner <- inner_grid(v, lines)
@@ -1305,7 +1513,7 @@ local({
             # logistic model's too (P8.7o)
             if (printed_summary(e)) {
               v <- eval(e[[2L]], globalenv())
-              shown <- (identical(class(v), "summary.lm") || glm_summary(v)) &&
+              shown <- (identical(class(v), "summary.lm") || glm_summary(v) || zi_summary(v)) &&
                 tryCatch(as_tables(id, v), error = function(err) FALSE)
               if (!shown) print(v)
               next
