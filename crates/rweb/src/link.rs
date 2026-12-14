@@ -15,7 +15,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use rcraft_rhost::{FileTake, Link, Raw, Session, SessionConfig, SessionError, Stream};
 use rcraft_rproto::{console_run_lines, console_start_lines, new_token, Frame, RunId};
 
-use crate::webr::{cross_origin_isolated, delete_file, take_file, Handle};
+use crate::webr::{cross_origin_isolated, delete_file, read_file, take_file, Handle};
 use crate::{forward, keep_tail, Message};
 
 /// Files R wrote that are being read: what each read gave, once it has.
@@ -36,9 +36,8 @@ pub(crate) struct WebLink {
     /// Shared with the background start of a restart. A `Cell` (taken and
     /// put back) rather than a `RefCell`, so no borrow can ever panic.
     state: Rc<Cell<State>>,
-    /// Where R writes its result tables in webR's own file system
-    /// ([`rcraft_rproto::CONSOLE_TABLE_DIR`]); plots are not drawn there yet
-    /// (P8.5 phase 4).
+    /// Where R writes its plot pages and result tables in webR's own file
+    /// system ([`rcraft_rproto::CONSOLE_FILE_DIR`]).
     plot_dir: PathBuf,
     /// Files R wrote that are being read, and what each read gave once it
     /// has (webR's files are reached only by asking, P8.5.3).
@@ -140,9 +139,46 @@ impl WebLink {
     fn with(state: State) -> WebLink {
         WebLink {
             state: Rc::new(Cell::new(state)),
-            plot_dir: PathBuf::from(rcraft_rproto::CONSOLE_TABLE_DIR),
+            plot_dir: PathBuf::from(rcraft_rproto::CONSOLE_FILE_DIR),
             reads: Rc::default(),
         }
+    }
+
+    /// Starts reading the file at `path` in webR's file system (deleting it
+    /// unless `keep`); the bytes are there on a later poll.
+    fn fetch(&mut self, path: &Path, max: u64, keep: bool) -> FileTake {
+        let mut reads = self.reads.take();
+        let take = match reads.remove(path) {
+            Some(Some(Ok(bytes))) if bytes.len() as u64 > max => FileTake::TooLarge,
+            Some(Some(Ok(bytes))) => FileTake::Bytes(bytes),
+            Some(Some(Err(why))) => FileTake::Failed(why),
+            Some(None) => {
+                reads.insert(path.to_path_buf(), None);
+                FileTake::Later
+            }
+            None => {
+                reads.insert(path.to_path_buf(), None);
+                let shared = Rc::clone(&self.reads);
+                let key = path.to_path_buf();
+                let name = path.to_string_lossy().replace('\\', "/");
+                wasm_bindgen_futures::spawn_local(async move {
+                    let got = if keep {
+                        read_file(&name).await
+                    } else {
+                        take_file(&name).await
+                    };
+                    let mut reads = shared.take();
+                    // a read the session has given up on is not kept
+                    if let Some(slot) = reads.get_mut(&key) {
+                        *slot = Some(got);
+                    }
+                    shared.set(reads);
+                });
+                FileTake::Later
+            }
+        };
+        self.reads.set(reads);
+        take
     }
 
     /// The running webR, if it is running.
@@ -217,37 +253,15 @@ impl Link for WebLink {
         &self.plot_dir
     }
 
-    /// Starts reading the file in webR's file system; the bytes are there
-    /// on a later poll.
+    /// Starts reading the file in webR's file system, and deleting it; the
+    /// bytes are there on a later poll.
     fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
-        let mut reads = self.reads.take();
-        let take = match reads.remove(path) {
-            Some(Some(Ok(bytes))) if bytes.len() as u64 > max => FileTake::TooLarge,
-            Some(Some(Ok(bytes))) => FileTake::Bytes(bytes),
-            Some(Some(Err(why))) => FileTake::Failed(why),
-            Some(None) => {
-                reads.insert(path.to_path_buf(), None);
-                FileTake::Later
-            }
-            None => {
-                reads.insert(path.to_path_buf(), None);
-                let shared = Rc::clone(&self.reads);
-                let key = path.to_path_buf();
-                let name = path.to_string_lossy().replace('\\', "/");
-                wasm_bindgen_futures::spawn_local(async move {
-                    let got = take_file(&name).await;
-                    let mut reads = shared.take();
-                    // a read the session has given up on is not kept
-                    if let Some(slot) = reads.get_mut(&key) {
-                        *slot = Some(got);
-                    }
-                    shared.set(reads);
-                });
-                FileTake::Later
-            }
-        };
-        self.reads.set(reads);
-        take
+        self.fetch(path, max, false)
+    }
+
+    /// As `take_file`, but the file stays (the plot pages, P8.5.4a).
+    fn read_file(&mut self, path: &Path, max: u64) -> FileTake {
+        self.fetch(path, max, true)
     }
 
     fn delete_file(&mut self, path: &Path) {

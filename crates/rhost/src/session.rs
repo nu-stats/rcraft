@@ -297,6 +297,18 @@ pub trait Link: platform::MaybeSend {
         let _ = std::fs::remove_file(path);
         take
     }
+    /// Reads a file R wrote (at most `max` bytes) and leaves it there, as
+    /// the plot pages, which stay for the whole session (P8.5.4a).
+    fn read_file(&mut self, path: &Path, max: u64) -> FileTake {
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.len() > max => FileTake::TooLarge,
+            Ok(_) => match std::fs::read(path) {
+                Ok(bytes) => FileTake::Bytes(bytes),
+                Err(e) => FileTake::Failed(e.to_string()),
+            },
+            Err(e) => FileTake::Failed(e.to_string()),
+        }
+    }
     /// Deletes a file R wrote (one that is not there is fine).
     fn delete_file(&mut self, path: &Path) {
         let _ = std::fs::remove_file(path);
@@ -328,6 +340,8 @@ struct RunState {
     /// caught up (its `Sync`), so no message is lost to a race.
     end: Option<Status>,
     synced: bool,
+    /// The pages the run drew, in page order, as R named them (`PLOT`).
+    plots: Vec<PathBuf>,
 }
 
 pub struct Session {
@@ -434,6 +448,11 @@ impl Session {
         self.link.take_file(path, max)
     }
 
+    /// Reads a file R wrote and leaves it (see [`Link::read_file`]).
+    pub fn read_file(&mut self, path: &Path, max: u64) -> FileTake {
+        self.link.read_file(path, max)
+    }
+
     /// Deletes a file R wrote.
     pub fn delete_file(&mut self, path: &Path) {
         self.link.delete_file(path);
@@ -471,6 +490,7 @@ impl Session {
             interrupt_wanted: false,
             end: None,
             synced: false,
+            plots: Vec::new(),
         });
         Ok(id)
     }
@@ -834,6 +854,14 @@ impl Session {
                 self.pending.push_back(Event::Error { run, message, call });
             }
             Frame::Table { run, file } => self.read_table(run, &file),
+            Frame::Plot { run, file } => {
+                let dir = &self.plot_dir;
+                if let Some(state) = self.current.as_mut().filter(|s| s.id == run) {
+                    if is_plot_file_name(&file, run) {
+                        state.plots.push(dir.join(file));
+                    }
+                }
+            }
             Frame::End { run, status } => {
                 if let Some(state) = self.current.as_mut().filter(|s| s.id == run) {
                     state.end = Some(status);
@@ -858,13 +886,13 @@ impl Session {
             _ => None,
         };
         let Some(status) = status else { return };
-        self.current = None;
+        let plots = self.current.take().map(|s| s.plots).unwrap_or_default();
         let status = match status {
             Status::Ok => RunStatus::Ok,
             Status::Error => RunStatus::Error,
             Status::Interrupted => RunStatus::Interrupted,
         };
-        for path in plot_files(&self.plot_dir, run) {
+        for path in plots {
             self.pending.push_back(Event::Plot { run, path });
         }
         self.pending.push_back(Event::Finished { run, status });
@@ -960,25 +988,12 @@ pub struct RError {
     pub call: String,
 }
 
-/// The pages run `run` drew, in page order: `<run>-001.png`, `<run>-002.png`,
-/// ... in the plot folder. Empty files (a page R was still writing) are left out.
-fn plot_files(dir: &Path, run: RunId) -> Vec<PathBuf> {
-    let prefix = format!("{run}-");
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".png"))
-                && std::fs::metadata(p).is_ok_and(|m| m.len() > 0)
-        })
-        .collect();
-    files.sort();
-    files
+/// Whether `file` is a page of run `run` as R names them: `<run>-001.png`,
+/// `<run>-002.png`, ... in the plot folder, with no folder of its own.
+fn is_plot_file_name(file: &str, run: RunId) -> bool {
+    file.strip_prefix(&format!("{run}-"))
+        .and_then(|rest| rest.strip_suffix(".png"))
+        .is_some_and(|page| !page.is_empty() && page.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What one piece of R's output is: text, or a frame, possibly after text
@@ -1290,6 +1305,17 @@ mod tests {
         let text = chunks_of(&data).concat();
         assert!(!text.contains('\r'));
         assert!(text.ends_with("a\nnext\n"));
+    }
+
+    #[test]
+    fn only_the_runs_own_pages_are_plot_files() {
+        assert!(is_plot_file_name("3-001.png", 3));
+        assert!(is_plot_file_name("3-012.png", 3));
+        assert!(!is_plot_file_name("31-001.png", 3), "another run");
+        assert!(!is_plot_file_name("3-001.svg", 3));
+        assert!(!is_plot_file_name("3-.png", 3));
+        assert!(!is_plot_file_name("3-../x.png", 3), "no folders");
+        assert!(!is_plot_file_name("live-0001.png", 3));
     }
 
     #[test]

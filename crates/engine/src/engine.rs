@@ -382,6 +382,13 @@ impl Engine {
         self.session.take_file(path, max)
     }
 
+    /// P8.5.4a: reads a file R wrote (at most `max` bytes) and leaves it, as
+    /// the plot pages the Graph tab shows. In a browser the bytes come on a
+    /// later call ([`FileTake::Later`]).
+    pub fn read_written(&mut self, path: &std::path::Path, max: u64) -> FileTake {
+        self.session.read_file(path, max)
+    }
+
     /// The folder R is working in (what `getwd()` says), once the first
     /// listing of the workspace has come; it follows `setwd()`.
     pub fn working_dir(&self) -> Option<&str> {
@@ -992,6 +999,9 @@ mod tests {
                 .reads
                 .pop_front()
                 .unwrap_or(FileTake::Failed("no file".into()))
+        }
+        fn read_file(&mut self, path: &Path, max: u64) -> FileTake {
+            self.take_file(path, max)
         }
         fn delete_file(&mut self, _path: &Path) {}
     }

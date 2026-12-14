@@ -222,15 +222,21 @@ pub(crate) fn has_folder(folder: &str) -> bool {
 
 /// Reads a file R wrote, then deletes it there.
 pub(crate) async fn take_file(path: &str) -> Result<Vec<u8>, String> {
-    let webr = current().ok_or("R is not running")?;
-    let fs = webr.fs();
-    let reading = fs.read_file(path).map_err(|e| js_text(&e))?;
-    let data = JsFuture::from(reading).await.map_err(|e| js_text(&e))?;
-    let bytes = Uint8Array::new(&data).to_vec();
-    if let Ok(gone) = fs.unlink(path) {
-        let _ = JsFuture::from(gone).await;
+    let bytes = read_file(path).await?;
+    if let Some(webr) = current() {
+        if let Ok(gone) = webr.fs().unlink(path) {
+            let _ = JsFuture::from(gone).await;
+        }
     }
     Ok(bytes)
+}
+
+/// Reads a file R wrote and leaves it there.
+pub(crate) async fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    let webr = current().ok_or("R is not running")?;
+    let reading = webr.fs().read_file(path).map_err(|e| js_text(&e))?;
+    let data = JsFuture::from(reading).await.map_err(|e| js_text(&e))?;
+    Ok(Uint8Array::new(&data).to_vec())
 }
 
 /// Deletes a file R wrote (one that is not there is fine).

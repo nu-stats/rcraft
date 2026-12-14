@@ -409,17 +409,28 @@ fn suggested_extension(spec: &dyn Dialog, values: &Values) -> &'static str {
 /// Asks the system's save dialog where to write, and puts the path in the box.
 /// The system dialog has already asked about replacing a file that is there,
 /// so the dialog's own Replace box is ticked for it.
+/// The file name to suggest for saving `dataset`: its letters, digits, `_`,
+/// `-` and `.` (Export plot's data frame is `(plot)`, which gives `plot.png`).
+fn suggested_name(dataset: &str, ext: &str) -> String {
+    let stem: String = dataset
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .collect();
+    let stem = stem.trim_matches('.');
+    format!("{}.{ext}", if stem.is_empty() { "data" } else { stem })
+}
+
 fn browse_save(open: &mut Open, id: &str) {
     let ext = suggested_extension(&*open.spec, &open.values);
     // a browser downloads the file: it needs only a name
     if crate::platform::saves_as_download() {
         open.values
-            .set_text(id, format!("{}.{ext}", open.ctx.dataset));
+            .set_text(id, suggested_name(&open.ctx.dataset, ext));
         return;
     }
     let mut chooser = crate::platform::FileDialog::new()
         .set_title("Save as")
-        .set_file_name(format!("{}.{ext}", open.ctx.dataset))
+        .set_file_name(suggested_name(&open.ctx.dataset, ext))
         .add_filter(format!(".{ext} file"), &[ext])
         .add_filter("All files", &["*"]);
     let typed = open.values.text(id).trim().to_string();
@@ -725,6 +736,14 @@ mod tests {
             };
         });
         out
+    }
+
+    #[test]
+    fn a_suggested_name_is_a_plain_file_name() {
+        assert_eq!(suggested_name("(plot)", "png"), "plot.png");
+        assert_eq!(suggested_name("mtcars", "csv"), "mtcars.csv");
+        assert_eq!(suggested_name("my.data", "rds"), "my.data.rds");
+        assert_eq!(suggested_name("()", "csv"), "data.csv");
     }
 
     #[test]
