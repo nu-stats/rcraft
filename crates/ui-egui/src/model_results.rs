@@ -515,7 +515,6 @@ pub fn show(
         if let Some(note) = ui.data(|d| d.get_temp::<String>(id.with("copied"))) {
             ui.label(RichText::new(note).small().color(pal.dim));
         }
-        crate::model_compare::controls(ui, pal, facts);
     });
     ui.add_space(8.0);
 

@@ -145,7 +145,7 @@ fn matches_r(e: &mut Engine, f: &LmFacts, df_null_expected: f64) {
         assert!(explain::card(f, &Topic::Measure(*m), 2).is_some(), "{m:?}");
     }
     // the model is found, so its object or call and its checks come too (step 2);
-    // the shelf and Compare models stay out by the window's own guard
+    // the shelf stays out by the window's own guard
 }
 
 #[test]

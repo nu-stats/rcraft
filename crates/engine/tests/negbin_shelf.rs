@@ -254,12 +254,12 @@ fn a_negative_binomial_models_visualizations_are_rs_numbers_and_their_code_runs(
         shown.contains(&lo.to_string()) && shown.contains(&hi.to_string()),
         "{shown}"
     );
-    let notes = pv::count_notes(&f, &ch.values);
+    let said = pv::count_if_reading(&f, &ch.values)
+        .map(|p| p.all())
+        .unwrap_or_default();
     assert!(
-        notes
-            .iter()
-            .any(|n| n.text.contains("negative binomial") && !n.text.contains("Poisson")),
-        "{notes:?}"
+        said.contains("negative binomial") && !said.contains("Poisson"),
+        "{said}"
     );
 
     // the other way round: along horsepower, lines at weight
@@ -337,9 +337,9 @@ fn a_negative_binomial_model_with_an_offset_is_drawn_as_rates_and_a_factor_is_ga
     // every reading speaks of rates, never of numbers of cases
     let ch = pv::choices(&f);
     let readings = [
-        pv::rate_reading(&f, &ch, 2),
-        pv::count_reading(&f, "x", 2),
-        pv::levels_reading(&f, &ch),
+        pv::rate_reading(&f, &ch, 2).all(),
+        pv::count_reading(&f, "x", 2).all(),
+        pv::levels_reading(&f, &ch).all(),
     ];
     for r in &readings {
         assert!(

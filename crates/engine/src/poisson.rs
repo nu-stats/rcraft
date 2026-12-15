@@ -219,7 +219,7 @@ pub fn ratio(x: f64, places: usize) -> String {
     }
 }
 
-/// "4% higher" or "20% lower", for a ratio between a tenth and ten.
+/// "4% more" or "20% fewer", for a ratio between a tenth and ten.
 fn percent_words(r: f64) -> Option<String> {
     if !(0.1..=10.0).contains(&r) {
         return None;
@@ -228,7 +228,7 @@ fn percent_words(r: f64) -> Option<String> {
     Some(format!(
         "{}% {}",
         num(change, if change < 1.0 { 1 } else { 0 }),
-        if r < 1.0 { "lower" } else { "higher" }
+        if r < 1.0 { "fewer" } else { "more" }
     ))
 }
 
@@ -256,7 +256,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     };
     let step = match (numeric, unit(&t.label)) {
         (true, Some(u)) => format!("Each extra {u}"),
-        (true, None) => format!("Each extra 1 unit of {x}"),
+        (true, None) => format!("Each extra {x}"),
         (false, _) => "This group, against the first,".to_string(),
     };
     let mut readings = Vec::new();
@@ -306,23 +306,14 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let mut notes = Vec::new();
     if !null {
         notes.push(crate::explain::held_note(f, t));
-        if let Some((r, _, _)) = rr {
-            let twice = r * r;
+        if rr.is_some() {
             notes.push(Note {
                 tone: Tone::Plain,
                 lead: "Multiplies, not adds:".into(),
-                text: if numeric && twice.is_finite() {
-                    format!(
-                        "a rate ratio acts on {} itself. {step} multiplies it by {}; two such steps multiply it by {}, each applying to the result of the one before. It does not add a fixed number of counts, so the change in the count is bigger where the expected count is bigger.",
-                        what(f),
-                        ratio(r, places),
-                        ratio(twice, places)
-                    )
+                text: if numeric {
+                    "each step multiplies the count, so the change is bigger where the count is bigger.".into()
                 } else {
-                    format!(
-                        "a rate ratio acts on {} itself. It does not add a fixed number of counts, so the change in the count is bigger where the expected count is bigger.",
-                        what(f)
-                    )
+                    "a group multiplies the count, so the change is bigger where the count is bigger.".into()
                 },
             });
         }
@@ -342,12 +333,12 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         tone: Tone::Plain,
         lead: "Spread:".into(),
         text: match f.theta {
-            _ if f.is_zeroinfl() => "the SE and the interval are for the count part with the zero part held as estimated, and take the model's spread as given. The checks look at the spread and at the zeros.".into(),
+            _ if f.is_zeroinfl() => "the likely range is for the count part, with the zero part held as estimated; the checks look at the spread and the zeros.".into(),
             Some(th) if f.is_negbin() => format!(
-                "the SE and the interval take theta ({}) as known, though it was estimated from the same data, so they are a little narrower than they would be if its own uncertainty were counted. The Theta tile and the checks look at the spread.",
+                "the likely range takes the spread (theta {}) as known, so it is a little too narrow; the Theta tile and the checks look at the spread.",
                 num(th.value, places)
             ),
-            _ => "the SE and the interval take the Poisson model's spread as given: a count that varies about as much as its expected value. If the counts vary more than that, the SE and the interval are narrower than the data's spread supports. The Dispersion tile gives a number to look at.".into(),
+            _ => "if the counts vary more than expected, the likely range is too narrow; the Dispersion tile shows how much.".into(),
         },
     });
     notes.push(Note {
@@ -948,7 +939,7 @@ mod tests {
             "{t}"
         );
         // exp(0.005487) = 1.0055: one more decimal so it is not 1.01
-        assert!(t.contains("1.006 | Rate ratio | Each extra 1 unit of hp multiplies the expected count of carb by 1.006 (0.6% higher). Range: 1.002 to 1.009."), "{t}");
+        assert!(t.contains("1.006 | Rate ratio | Each extra hp multiplies the expected count of carb by 1.006 (0.6% more). Range: 1.002 to 1.009."), "{t}");
         assert!(
             t.contains("p-value: 0.00085 | Significant | Chance alone would give a result this strong about 1 time in 1,183."),
             "{t}"
@@ -959,12 +950,12 @@ mod tests {
             "{t}"
         );
         assert!(
-            t.contains("Multiplies, not adds: a rate ratio acts on the expected count of carb itself. Each extra 1 unit of hp multiplies it by 1.006; two such steps multiply it by 1.011, each applying to the result of the one before."),
+            t.contains("Multiplies, not adds: each step multiplies the count, so the change is bigger where the count is bigger."),
             "{t}"
         );
         assert!(t.contains("Per unit: the coefficient is per one unit of hp. Multiplying by a larger amount (per 10, 100 or 1,000) can make it more intuitive."), "{t}");
         assert!(
-            t.contains("Spread: the SE and the interval take the Poisson model's spread as given"),
+            t.contains("Spread: if the counts vary more than expected, the likely range is too narrow; the Dispersion tile shows how much."),
             "{t}"
         );
         assert!(

@@ -59,7 +59,7 @@
 //!
 //! A Poisson model (`family = poisson`, log link, P8.7o Poisson) sends
 //! `kind poisson` with the same lines as a logistic model's but `r2mf` and
-//! `events`, and no `object` or `call` (its checks, shelf and Compare models
+//! `events`, and no `object` or `call` (its checks and shelf
 //! are on hold). Its own lines:
 //!
 //! ```text

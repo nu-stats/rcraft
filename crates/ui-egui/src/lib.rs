@@ -18,7 +18,6 @@ mod help_window;
 mod import_dialog;
 mod logit_shelf;
 pub mod look;
-mod model_compare;
 mod model_results;
 mod model_shelf;
 mod plan_window;

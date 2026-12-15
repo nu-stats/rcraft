@@ -181,7 +181,7 @@ fn zero_term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     };
     let step = match (numeric, unit(&t.label)) {
         (true, Some(u)) => format!("Each extra {u}"),
-        (true, None) => format!("Each extra 1 unit of {x}"),
+        (true, None) => format!("Each extra {x}"),
         (false, _) => "This group, against the first,".to_string(),
     };
     let mut readings = Vec::new();

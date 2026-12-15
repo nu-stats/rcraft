@@ -253,20 +253,17 @@ fn a_zero_inflated_models_visualizations_are_rs_numbers_and_their_code_runs() {
         shown.contains(&lo.to_string()) && shown.contains(&hi.to_string()),
         "{shown}"
     );
-    let notes = pv::count_notes(&f, &ch.values);
-    assert!(
-        notes
-            .iter()
-            .any(|n| n.text.contains("zero-inflated negative binomial")),
-        "{notes:?}"
-    );
+    let said = pv::count_if_reading(&f, &ch.values)
+        .map(|p| p.all())
+        .unwrap_or_default();
+    assert!(said.contains("zero-inflated negative binomial"), "{said}");
 
     // the manual page and UCLA's example are the zero-inflated model's
     assert_eq!(pv::read_more(&f).slug, "u-reading-a-zero-inflated-model");
     assert!(pv::elsewhere(&f).url.contains("zinb"));
-    let read = pv::rate_reading(&f, &ch, 2);
+    let read = pv::rate_reading(&f, &ch, 2).all();
     assert!(read.contains("count part"), "{read}");
-    let ct = pv::count_reading(&f, "x", 2);
+    let ct = pv::count_reading(&f, "x", 2).all();
     assert!(
         ct.contains("always have zero") || ct.contains("can only have zero"),
         "{ct}"

@@ -46,4 +46,4 @@ Sources: Hilbe (2011, 2014), Cameron and Trivedi (2013), Gelman and Hill (2007),
 
 ## On hold
 
-Compare models for a negative binomial model is on hold, as are a hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.
+A hanging-rootogram picture of the counts, lines at each level of a factor, and factor predictors in the tiles of expected counts.

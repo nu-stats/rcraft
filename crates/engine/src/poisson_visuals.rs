@@ -31,22 +31,16 @@ use crate::logit_visuals::{self as lv, ChanceLine, Choices, Levels, LevelsTable,
 
 /// How many predictors a reading names before it points to the figure.
 const MAX_SAID: usize = 3;
-/// Where a reading's "How to read it" part starts.
-pub const HOW: &str = "\n\nHow to read it: ";
 use crate::poisson::{self, count_or_rate, count_quantity, CAMERON, HILBE};
 use crate::visuals::{
-    and_list, fit_of, label_of, Apa, Code, Setting, Viz, APA_MANUAL, GELMAN_HILL, GELMAN_PASARICA,
-    KASTELLEC,
+    and_list, fit_of, label_of, Apa, Code, Plain, Setting, Viz, APA_MANUAL, GELMAN_HILL,
+    GELMAN_PASARICA, KASTELLEC,
 };
 
-/// The controls as a reader first wants them: as for a logistic model, but
-/// per a typical change (the rate-ratio readings are not yet in round steps).
+/// The controls as a reader first wants them: as for a logistic model, the
+/// rate ratios per a round step.
 pub fn choices(f: &LmFacts) -> Choices {
-    let mut c = lv::choices(f);
-    if lv::sd_ok(f) {
-        c.per = Per::Sd;
-    }
-    c
+    lv::choices(f)
 }
 
 /// The plain numeric predictors an expected count can move.
@@ -212,66 +206,116 @@ pub fn ratio_places(f: &LmFacts) -> usize {
 
 // ---- the rate ratios ----
 
-/// Reading the rate-ratio plot, in plain words.
-pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> String {
+/// Reading the rate-ratio plot, in plain words: the answer first, the
+/// changes in words, how to read the picture, the rate ratios on one gray
+/// line and a Rocky scene.
+pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     let rows = lv::odds_rows(f, c, places);
     if rows.is_empty() {
-        return String::new();
+        return Plain::default();
     }
-    let mut said = Vec::new();
-    for (i, r) in rows.iter().take(MAX_SAID).enumerate() {
-        // the first sentence names the count in full, the others say "it"
-        let target = if i == 0 {
-            format!("the {}", what(f))
-        } else {
-            format!("the expected {}", count_or_rate(f))
-        };
-        let interval = format!(
-            "95% interval {} to {}",
-            lv::or_short(r.low),
-            lv::or_short(r.high)
-        );
-        let name = lv::plain_name(&r.label);
-        said.push(if r.null {
-            format!(
-                "For {name}, the {interval} includes 1, so the data cannot tell whether more of it raises or lowers {target}."
-            )
-        } else if r.or > 1.0 {
-            format!(
-                "More {name} raises {target}: each {} multiplies it by {} ({interval}).",
-                lv::step_more(&r.per),
-                lv::or_short(r.or)
-            )
-        } else {
-            format!(
-                "More {name} lowers {target}: each {} multiplies it by {} ({interval}), the same as dividing it by about {}.",
-                lv::step_more(&r.per),
-                lv::or_short(r.or),
-                lv::about(1.0 / r.or)
-            )
-        });
+    let what = what(f);
+    let per_sd = matches!(c.per, Per::Round | Per::Sd) && lv::sd_ok(f);
+    // the predictor that matters most, per a typical change (the dots may be
+    // drawn at round steps of different sizes)
+    let top = per_sd
+        .then(|| {
+            f.slopes()
+                .max_by(|a, b| lv::sd_effect(a).total_cmp(&lv::sd_effect(b)))
+                .map(|t| t.name.clone())
+        })
+        .flatten();
+    // the clear rows, the one that matters most first
+    let mut clear: Vec<&lv::OddsRow> = rows.iter().filter(|r| !r.null).collect();
+    if let Some(i) = clear.iter().position(|r| Some(&r.name) == top.as_ref()) {
+        let r = clear.remove(i);
+        clear.insert(0, r);
+    }
+    let first = clear.first().copied();
+    let amount = |r: &lv::OddsRow| if r.or < 1.0 { "a lower" } else { "a higher" };
+    let lead = match first {
+        None => format!("No clear link with the {what} for anything in the model."),
+        Some(r) if Some(&r.name) == top.as_ref() && rows.len() > 1 => format!(
+            "{} matters most: more {}, {} {what}.",
+            lv::upper_first(&lv::plain_name(&r.label)),
+            lv::plain_name(&r.label),
+            amount(r)
+        ),
+        Some(r) => format!("More {}, {} {what}.", lv::plain_name(&r.label), amount(r)),
+    };
+    let mut said: Vec<String> = clear
+        .iter()
+        .take(MAX_SAID)
+        .enumerate()
+        .map(|(i, r)| {
+            let (each, change) = (lv::each_more(r), lv::ratio_change(r.or, "count"));
+            if i == 0 {
+                format!(
+                    "For the {what}, {} goes with {change}.",
+                    lv::lower_first(&each)
+                )
+            } else {
+                format!("{each} goes with {change}.")
+            }
+        })
+        .collect();
+    let nulls: Vec<String> = rows
+        .iter()
+        .filter(|r| r.null)
+        .map(|r| lv::plain_name(&r.label))
+        .collect();
+    if !nulls.is_empty() && first.is_some() {
+        said.push(format!(
+            "The line for {} crosses \"same\": no clear link.",
+            and_list(&nulls)
+        ));
+    } else if clear.len() > MAX_SAID {
+        said.push("The rest are in the figure.".into());
     }
     let mut text = said.join(" ");
-    if rows.len() > MAX_SAID {
-        text.push_str(&format!(
-            " The other {} are in the figure.",
-            num((rows.len() - MAX_SAID) as f64, 0)
-        ));
+    text.push_str(&rate_words(f));
+    let noun = count_or_rate(f);
+    let mut how = format!(
+        "Right of \"same\" the expected {noun} goes up; left of it, down. A faded dot's line crosses \"same\", so the data can't tell up from down. A ratio multiplies the count, so the same ratio is a bigger change in a bigger count.",
+    );
+    if f.is_zeroinfl() {
+        how.push_str(" These rate ratios are for the count part: they compare cases that can have counts. What moves the chance of an always-zero case is in the zero part's table, as odds ratios.");
     }
     if rows.len() > 1 {
-        text.push_str(" Each is with the other predictors held fixed.");
+        how.push_str(" Each is with the other things in the model held the same.");
     }
-    text.push_str(&rate_words(f));
-    text.push_str(HOW);
-    let noun = count_or_rate(f);
-    text.push_str(&format!("each dot is a rate ratio and its line the 95% interval. 1 means no change: right of 1 the expected {noun} goes up, left of 1 it goes down. A faded dot's line crosses 1, so the data cannot tell up from down. The scale is stretched so that ×2 and ÷2 sit the same distance from 1. A ratio multiplies the {noun}, so the same ratio is a bigger change in a bigger {noun}."));
-    if f.is_zeroinfl() {
-        text.push_str(" These rate ratios are for the count part: they compare cases that can have counts. What moves the chance of an always-zero case is in the zero part's table, as odds ratios.");
+    if per_sd && c.per == Per::Round && rows.len() > 1 {
+        how.push_str(" Each dot is for a round step that's easy to picture; which matters most is judged by a typical change in each.");
+    } else if !per_sd && rows.len() > 1 {
+        how.push_str(
+            " The steps differ in size, so the dots can't be compared; pick Typical change to compare them.",
+        );
     }
-    if c.per != Per::Sd && rows.len() > 1 {
-        text.push_str(" Here the steps differ in size from one predictor to the next, so the dots cannot be compared with each other; per standard deviation they can.");
+    let raw = format!(
+        "Rate ratios, 95% intervals: {}",
+        rows.iter()
+            .map(|r| format!(
+                "{} {} {} [{}, {}]",
+                lv::row_name(r),
+                r.per,
+                lv::or_short(r.or),
+                lv::or_short(r.low),
+                lv::or_short(r.high)
+            ))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    );
+    let rocky = match first {
+        None => crate::rocky::no_link(),
+        Some(r) => crate::rocky::count_slope(&lv::or_short(r.or), r.or < 1.0),
+    };
+    Plain {
+        lead,
+        text,
+        how,
+        raw,
+        rocky,
     }
-    text
 }
 
 // ---- counts ----
@@ -636,15 +680,20 @@ pub fn count_chart(f: &LmFacts, along: &str) -> Option<CountChart> {
     })
 }
 
-/// Reading the expected count along a predictor.
-pub fn count_reading(f: &LmFacts, along: &str, places: usize) -> String {
+/// Reading the expected count along a predictor, in plain words.
+pub fn count_reading(f: &LmFacts, along: &str, places: usize) -> Plain {
     let set = settings(f);
-    let (Some(rows), Some(at)) = (line_along(f, along, None), lv::setting(&set, along)) else {
-        return String::new();
+    let (Some(rows), Some(at), Some(t)) = (
+        line_along(f, along, None),
+        lv::setting(&set, along),
+        f.slopes().find(|t| t.name == along),
+    ) else {
+        return Plain::default();
     };
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-        return String::new();
+        return Plain::default();
     };
+    let what = what(f);
     let moves = if (last[1] - first[1]).abs() < 0.005 {
         format!("stays near {}", count_text(first[1]))
     } else {
@@ -655,33 +704,58 @@ pub fn count_reading(f: &LmFacts, along: &str, places: usize) -> String {
             count_text(last[1])
         )
     };
-    let along_words = lv::lower_first(&at.label);
+    let x = lv::plain_name(&at.label);
+    let lead = if t.is_null() {
+        format!("No clear link between {x} and the {what}.")
+    } else {
+        format!(
+            "More {x}, a {} {what}.",
+            if t.estimate < 0.0 { "lower" } else { "higher" }
+        )
+    };
     let mut text = format!(
-        "As {along_words} goes from {} to {}, the {} {moves}{}.",
+        "As {x} goes from {} to {}, the {what} {moves}{}. The band shows how sure the line is.",
         trimmed(num(at.min, places)),
         trimmed(num(at.max, places)),
-        what(f),
         held(f, &set, &[along]),
     );
     if dots_shown(f) {
         text.push_str(if f.offset.is_empty() {
-            " The circles are the counts seen, each at its own values of the other predictors, so they scatter around the line instead of sitting on it."
+            " The circles are the counts seen, each at its own values of the other things in the model, so they scatter around the line instead of sitting on it."
         } else {
-            " The circles are the rates seen: each row's count divided by its own exposure, at its own values of the other predictors, so they scatter around the line instead of sitting on it."
+            " The circles are the rates seen: each row's count divided by its own exposure, at its own values of the other things in the model, so they scatter around the line instead of sitting on it."
         });
     }
     text.push_str(&rate_words(f));
-    text.push_str(HOW);
-    if f.is_zeroinfl() {
-        text.push_str(&format!(
-            "the line is the model's expected count at each value of {along_words}, counting the cases that can only have zero, and the band is its 95% interval: the range of average counts the data fit. It is the average count of cases like this, not the count one case shows: single cases scatter around it, as the “What would it predict?” panel shows. Both parts move the line: the count part, and the chance of an always-zero case, so it need not bend the way a plain count model's line does."
-        ));
-        return text;
+    let raw = format!(
+        "95% band: {} to {} at {}; {} to {} at {}",
+        count_text(first[2]),
+        count_text(first[3]),
+        trimmed(num(at.min, places)),
+        count_text(last[2]),
+        count_text(last[3]),
+        trimmed(num(at.max, places)),
+    );
+    let rocky = if t.is_null() {
+        crate::rocky::no_link()
+    } else {
+        crate::rocky::count_slide(
+            &count_text(first[1]),
+            &count_text(last[1]),
+            last[1] < first[1],
+        )
+    };
+    Plain {
+        lead,
+        text,
+        how: if f.is_zeroinfl() {
+            "The line is the expected count, counting the cases that can only have zero. The band is for the average count of cases like this, not for any one case: single cases scatter around it, as the \u{201c}What would it predict?\u{201d} panel shows. Both the count part and the chance of an always-zero case move the line, so it need not bend the way a plain count model's line does.".into()
+        } else {
+            "The line bends because the model multiplies the count by the same amount for each added step, so it climbs faster as it gets higher and flattens toward 0 as it falls. The band is for the average count of cases like this, not for any one case: single cases scatter around it, as the \u{201c}What would it predict?\u{201d} panel shows.".into()
+        },
+        raw,
+        rocky,
     }
-    text.push_str(&format!(
-        "the line is the model's expected count at each value of {along_words}, and the band is its 95% interval: the range of average counts the data fit. It is the average count of cases like this, not the count one case shows: single cases scatter around it, as the “What would it predict?” panel shows. The line bends because the model multiplies the count by the same rate ratio for each added step: it climbs faster the higher it is when the ratio is above 1, and flattens toward 0 when the ratio is below 1."
-    ));
-    text
 }
 
 /// The chart of "Count at chosen levels": a line at each level of `c.by`.
@@ -713,54 +787,100 @@ pub fn levels_chart(f: &LmFacts, c: &Choices) -> Option<CountChart> {
     })
 }
 
-/// Reading the count at chosen levels.
-pub fn levels_reading(f: &LmFacts, c: &Choices) -> String {
+/// Reading the count at chosen levels, in plain words.
+pub fn levels_reading(f: &LmFacts, c: &Choices) -> Plain {
     let set = settings(f);
-    let (Some(along), Some(by)) = (lv::setting(&set, &c.along), lv::setting(&set, &c.by)) else {
-        return String::new();
+    let (Some(along), Some(by), Some(t)) = (
+        lv::setting(&set, &c.along),
+        lv::setting(&set, &c.by),
+        f.slopes().find(|t| t.name == c.by),
+    ) else {
+        return Plain::default();
     };
     let levels = lv::levels_of(f, &c.by, c.levels, c.typed);
     let (along_words, by_words) = (lv::plain_name(&along.label), lv::plain_name(&by.label));
-    let lead = match (f.slopes().find(|t| t.name == by.name), f.t_crit) {
-        (Some(t), Some(z)) if (t.estimate - z * t.se) > 0.0 || (t.estimate + z * t.se) < 0.0 => {
-            format!(
-                "With {along_words} the same, more {by_words} goes with a {} {}.",
-                if t.estimate > 0.0 { "higher" } else { "lower" },
-                what(f)
-            )
-        }
-        _ => format!(
-            "With {along_words} the same, the data cannot tell whether more {by_words} goes with a higher or a lower {}.",
-            what(f)
-        ),
+    let what = what(f);
+    let lead = if t.is_null() {
+        format!("At the same {along_words}, no clear link between {by_words} and the {what}.")
+    } else {
+        format!(
+            "At the same {along_words}, more {by_words}, a {} {what}.",
+            if t.estimate < 0.0 { "lower" } else { "higher" }
+        )
     };
+    // the count at the axis predictor's average, one for each level
+    let by_places = lv::spread_places(f, &by.name);
+    let at_mean: Vec<(String, String)> = levels
+        .iter()
+        .filter_map(|(v, _)| {
+            let values: Vec<f64> = set
+                .iter()
+                .map(|s| if s.name == by.name { *v } else { s.mean })
+                .collect();
+            Some((count_text(predict(f, &values)?.mu), num(*v, by_places)))
+        })
+        .collect();
+    let said: Vec<String> = at_mean
+        .iter()
+        .enumerate()
+        .map(|(i, (n, v))| {
+            if i == 0 {
+                format!("{n} at {by_words} {v}")
+            } else {
+                format!("{n} at {v}")
+            }
+        })
+        .collect();
     let mut text = format!(
-        "{lead} Each number in the table is the model's {} for that {along_words} and {by_words}{}.",
-        what(f),
+        "At average {along_words} ({}), the {what} is {}{}.",
+        num(along.mean, lv::spread_places(f, &along.name)),
+        and_list(&said),
         held(f, &set, &[&along.name, &by.name]),
     );
     let outside: Vec<String> = levels
         .iter()
         .filter(|(v, _)| *v < by.min - 1e-9 || *v > by.max + 1e-9)
-        .map(|(_, l)| l.clone())
+        .map(|(v, _)| num(*v, by_places))
         .collect();
     if !outside.is_empty() {
         text.push_str(&format!(
-            " {} is beyond the values of {by_words} in the data, so that line is a guess from the model's shape.",
-            and_list(&outside),
+            " {} is beyond the {by_words} in the data, so that line is a guess.",
+            lv::upper_first(&and_list(&outside)),
         ));
     }
-    text.push_str(HOW);
-    if f.is_zeroinfl() {
-        text.push_str(&format!(
-            "each line is the model's expected count for one {by_words}, at every {along_words}, counting the cases that can only have zero; the bands are 95% intervals. The count part and the chance of an always-zero case both move, so the lines are not stretched copies of each other."
-        ));
-        return text;
+    text.push_str(&rate_words(f));
+    let kind = match c.levels {
+        Levels::Sd => "the average and a typical change either side",
+        Levels::Quartiles => "the quarter points",
+        Levels::Typed => "the values typed",
+    };
+    let raw = format!(
+        "Lines at {kind}: {} · 95% bands on each line",
+        levels
+            .iter()
+            .map(|(v, _)| num(*v, by_places))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let counts: Vec<String> = at_mean.iter().map(|(n, _)| n.clone()).collect();
+    let rocky = if t.is_null() || counts.is_empty() {
+        crate::rocky::no_link()
+    } else {
+        crate::rocky::count_levels(&counts.join(" to "), t.estimate < 0.0)
+    };
+    Plain {
+        lead,
+        text,
+        how: if f.is_zeroinfl() {
+            format!("Each line is one level of {by_words}, counting the cases that can only have zero; its band shows how sure the line is. The count part and the chance of an always-zero case both move, so the lines are not stretched copies of each other.")
+        } else {
+            format!(
+                "Each line is one level of {by_words}; its band shows how sure the line is. The model multiplies, so the lines are stretched copies of each other: the same ratio apart at every {along_words}, which looks like a bigger gap where the counts are bigger."
+            )
+        },
+        raw,
+        rocky,
     }
-    text.push_str(&format!(
-        "each line is the model's expected count for one {by_words}, at every {along_words}; the bands are 95% intervals. The model multiplies, so the lines are stretched copies of each other: the ratio of one line to another is the same at every {along_words}, and the gap between them looks bigger where the counts are bigger."
-    ));
-    text
 }
 
 /// The table under "Count at chosen levels": the expected count at low, mean
@@ -883,8 +1003,7 @@ fn worked_example(
 
 // ---- what would it predict ----
 
-/// Notes under the sliders: whether the settings are inside the data, and
-/// the expected count read in words, with the range a single case may show.
+/// Notes under the sliders: whether the settings are inside the data.
 pub fn count_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
     let set = settings(f);
     let outside: Vec<String> = set
@@ -893,15 +1012,14 @@ pub fn count_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
         .filter(|(s, v)| **v < s.min - 1e-9 || **v > s.max + 1e-9)
         .map(|(s, _)| s.label.clone())
         .collect();
-    let mut notes = Vec::new();
     if outside.is_empty() {
-        notes.push(Note {
+        vec![Note {
             tone: Tone::Good,
             lead: "Inside the data:".into(),
             text: "every setting is within the values measured.".into(),
-        });
+        }]
     } else {
-        notes.push(Note {
+        vec![Note {
             tone: Tone::Warn,
             lead: "Outside the data:".into(),
             text: format!(
@@ -909,30 +1027,50 @@ pub fn count_notes(f: &LmFacts, values: &[f64]) -> Vec<Note> {
                 and_list(&outside),
                 if outside.len() == 1 { "is" } else { "are" }
             ),
-        });
+        }]
     }
-    if let Some(c) = predict(f, values) {
-        let unit = unit_words(f);
-        let one = single_case_at(f, &c).map_or(String::new(), |r| {
-            format!(
-                " A single case with {unit}could show anywhere from {} events: about 95 of every 100 cases like this fall in that range, if the counts spread {} (the spread Model checks looks at).",
-                range_text(r),
-                spread_words(f)
-            )
-        });
-        notes.push(Note {
-            tone: Tone::Plain,
-            lead: "Reading it:".into(),
-            text: format!(
-                "at these settings, the model's {} is {} (95% interval of the average {} to {}).{one}",
-                what(f),
-                count_text(c.mu),
-                count_text(c.low),
-                count_text(c.high),
-            ),
-        });
+}
+
+/// Reading the expected count at the sliders' settings, in plain words.
+pub fn count_if_reading(f: &LmFacts, values: &[f64]) -> Option<Plain> {
+    let c = predict(f, values)?;
+    let what = what(f);
+    let single = single_case_at(f, &c);
+    let unit = unit_words(f);
+    let mut text = format!(
+        "The average for cases like this is likely between {} and {}.",
+        count_text(c.low),
+        count_text(c.high)
+    );
+    if let Some(r) = single {
+        text.push_str(&format!(
+            " A single case with {unit}could show anywhere from {} events: about 95 of every 100 cases like this fall in that range, if the counts spread {}.",
+            range_text(r),
+            spread_words(f)
+        ));
     }
-    notes
+    let raw = format!(
+        "{}: {} (95% interval of the average {} to {}){}",
+        count_label(f),
+        count_text(c.mu),
+        count_text(c.low),
+        count_text(c.high),
+        single.map_or(String::new(), |r| format!(
+            "; a single case {}, with the counts spreading {}",
+            range_text(r),
+            spread_words(f)
+        ))
+    );
+    Some(Plain {
+        lead: format!(
+            "About {} for the {what} at these settings.",
+            count_text(c.mu)
+        ),
+        text,
+        how: String::new(),
+        raw,
+        rocky: crate::rocky::count_tonight(&count_text(c.mu), single.map(range_text).as_deref()),
+    })
 }
 
 // ---- the table for a paper ----
@@ -1381,7 +1519,14 @@ mod tests {
     fn the_rate_ratios_follow_the_step_chosen() {
         let f = cars();
         let mut c = choices(&f);
-        assert_eq!(c.per, Per::Sd);
+        assert_eq!(c.per, Per::Round);
+        // a round step: 10 hp and 100 lb
+        let round = lv::odds_rows(&f, &c, 2);
+        assert!(
+            round.iter().any(|r| r.name == "hp" && r.per == "per 10"),
+            "{round:?}"
+        );
+        c.per = Per::Sd;
         let rows = lv::odds_rows(&f, &c, 2);
         // R: exp(0.00548724 * sd(hp)) = 1.457
         let hp = rows
@@ -1393,21 +1538,27 @@ mod tests {
         assert!(!hp.null);
         assert!(rows.iter().any(|r| r.name == "wt" && r.null));
         c.per = Per::Unit;
-        let text = rate_reading(&f, &c, 2);
-        assert!(
-            text.contains("More horsepower raises the expected number of carburetors"),
-            "{text}"
+        let p = rate_reading(&f, &c, 2);
+        assert_eq!(
+            p.lead,
+            "More horsepower, a higher expected number of carburetors."
         );
         assert!(
-            text.contains("For weight, the 95% interval 0.78 to 1.30 includes 1, so the data cannot tell whether more of it raises or lowers"),
-            "{text}"
+            p.text
+                .contains("The line for weight crosses \"same\": no clear link."),
+            "{}",
+            p.text
         );
+        assert!(p.how.contains("pick Typical change"), "{}", p.how);
         assert!(
-            text.contains("How to read it") || text.contains(HOW),
-            "{text}"
+            p.raw.starts_with("Rate ratios, 95% intervals: "),
+            "{}",
+            p.raw
         );
-        assert!(text.contains("cannot be compared"), "{text}");
-        assert!(!rate_reading(&f, &choices(&f), 2).contains("cannot be compared"));
+        assert!(p.rocky.contains("times the punches Rocky lands in a round"));
+        assert!(!rate_reading(&f, &choices(&f), 2)
+            .how
+            .contains("pick Typical change"));
     }
 
     #[test]
@@ -1440,7 +1591,12 @@ mod tests {
         let line = line_along(&f, "wt", None).unwrap_or_default();
         assert_eq!(line.len(), CURVE_POINTS);
         assert!(line.iter().all(|r| r[2] <= r[1] && r[1] <= r[3]));
-        let text = count_reading(&f, "hp", 2);
+        let reading = count_reading(&f, "hp", 2);
+        let text = reading.text.clone();
+        assert_eq!(
+            reading.lead,
+            "More horsepower, a higher expected number of carburetors."
+        );
         assert!(
             text.starts_with(
                 "As horsepower goes from 52 to 335, the expected number of carburetors rises from"
@@ -1452,7 +1608,9 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("The circles are the counts seen"), "{text}");
-        let with_offset = count_reading(&off, "hp", 2);
+        assert!(reading.raw.starts_with("95% band: "), "{}", reading.raw);
+        assert!(reading.rocky.contains("climb from"), "{}", reading.rocky);
+        let with_offset = count_reading(&off, "hp", 2).text;
         assert!(
             with_offset.contains("the expected rate of carburetors per unit of days"),
             "{with_offset}"
@@ -1464,7 +1622,7 @@ mod tests {
         assert!(count_chart(&off, "hp").is_some_and(|c| c.y_label
             == "Expected rate of carburetors per unit of days"
             && c.dots.len() == 5));
-        let rr = rate_reading(&off, &choices(&off), 2);
+        let rr = rate_reading(&off, &choices(&off), 2).all();
         assert!(
             rr.contains("raises the expected rate")
                 || rr.contains("lowers the expected rate")
@@ -1472,15 +1630,31 @@ mod tests {
             "{rr}"
         );
         assert!(!rr.contains("expected count goes"), "{rr}");
-        assert!(rate_reading(&f, &choices(&f), 2).contains("the expected count goes up"));
+        assert!(rate_reading(&f, &choices(&f), 2)
+            .all()
+            .contains("the expected count goes up"));
         let chart = count_chart(&f, "hp").unwrap_or_default();
         assert_eq!(chart.dots.len(), 5);
         assert!(chart.y_top() >= 4.0);
         let notes = count_notes(&f, &[3.0, 150.0]);
-        assert!(notes.iter().any(|n| n.text.contains("2.65")
-            && n.text.contains("2.11 to 3.34")
-            && n.text.contains("from 0 to 6")
-            && n.text.contains("Poisson")));
+        assert!(notes.iter().all(|n| n.tone == Tone::Good));
+        let p = count_if_reading(&f, &[3.0, 150.0]).unwrap_or_default();
+        assert_eq!(
+            p.lead,
+            "About 2.65 for the expected number of carburetors at these settings."
+        );
+        assert!(
+            p.text.contains("likely between 2.11 and 3.34"),
+            "{}",
+            p.text
+        );
+        assert!(p.text.contains("from 0 to 6 events"), "{}", p.text);
+        assert!(
+            p.raw.contains("95% interval of the average 2.11 to 3.34"),
+            "{}",
+            p.raw
+        );
+        assert!(p.rocky.contains("about 2.65 punches"), "{}", p.rocky);
         assert!(count_notes(&f, &[9.0, 150.0])
             .iter()
             .any(|n| n.tone == Tone::Warn));
@@ -1550,10 +1724,22 @@ mod tests {
         let chart = levels_chart(&f, &c).unwrap_or_default();
         assert_eq!(chart.lines.len(), 3);
         assert_eq!(chart.key, "Weight (1,000 lb)");
-        let text = levels_reading(&f, &c);
+        let p = levels_reading(&f, &c);
+        assert_eq!(
+            p.lead,
+            "At the same horsepower, no clear link between weight and the expected number of carburetors."
+        );
         assert!(
-            text.starts_with("With horsepower the same, the data cannot tell whether more weight goes with a higher or a lower expected number of carburetors."),
-            "{text}"
+            p.text
+                .starts_with("At average horsepower (147), the expected number of carburetors is "),
+            "{}",
+            p.text
+        );
+        assert!(
+            p.raw
+                .starts_with("Lines at the average and a typical change either side"),
+            "{}",
+            p.raw
         );
         let t = levels_table(&f, &c).unwrap_or_default();
         assert_eq!(t.columns.len(), 3);
@@ -1628,8 +1814,7 @@ mod tests {
         }
         let rr = code(&f, Viz::RateRatio, &c).unwrap_or_default();
         assert!(
-            rr.code
-                .contains("\"hp\" = \"Horsepower\\nper typical change (68.56)\""),
+            rr.code.contains("\"hp\" = \"Horsepower\\nper 10\""),
             "{}",
             rr.code
         );

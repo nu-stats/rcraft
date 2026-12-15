@@ -68,9 +68,9 @@ impl Viz {
 
     pub fn title(self) -> &'static str {
         match self {
-            Viz::Coef => "Coefficient plot",
+            Viz::Coef => "Which things matter most",
             Viz::Predicted => "Predicted outcome",
-            Viz::Resid => "Residuals vs fitted",
+            Viz::Resid => "How far off the predictions are",
             Viz::Table | Viz::OddsTable | Viz::RateTable => "Table for a paper",
             Viz::WhatIf | Viz::ChanceIf | Viz::CountIf => "What would it predict?",
             Viz::RateRatio => "Rate ratios",
@@ -841,8 +841,8 @@ pub fn residuals_picture(f: &LmFacts) -> Option<Picture> {
         marked,
         level: Some((0.0, "0".into())),
         curve: f.smooth.clone(),
-        x_label: "Fitted values".into(),
-        y_label: "Standardized residuals".into(),
+        x_label: "What the model predicts".into(),
+        y_label: "How far off, in typical misses".into(),
         ..Picture::default()
     })
 }
