@@ -16,8 +16,47 @@ pub(crate) const WINDOW_TITLE: &str = "RCraft";
 
 pub(crate) struct Desktop;
 
+/// The PNG `bytes` as a picture for the clipboard: width, height and
+/// straight (not premultiplied) RGBA pixels.
+fn clipboard_pixels(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .map_err(|e| format!("could not read the plot: {e}"))?
+        .to_rgba8();
+    let (width, height) = (img.width() as usize, img.height() as usize);
+    Ok((width, height, img.into_raw()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clipboard_gets_straight_rgba_pixels_and_garbage_is_an_error() {
+        let mut img = image::RgbaImage::new(2, 1);
+        img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        img.put_pixel(1, 0, image::Rgba([0, 0, 255, 128]));
+        let mut png = Vec::new();
+        assert!(img
+            .write_to(
+                &mut std::io::Cursor::new(&mut png),
+                image::ImageFormat::Png
+            )
+            .is_ok());
+        let clip = clipboard_pixels(&png);
+        assert!(clip.is_ok());
+        if let Ok((width, height, bytes)) = clip {
+            assert_eq!((width, height), (2, 1));
+            // half-clear kept as it is
+            assert_eq!(&bytes[..], &[255, 0, 0, 255, 0, 0, 255, 128]);
+        }
+        assert!(clipboard_pixels(b"not a png").is_err());
+        assert!(clipboard_pixels(&[]).is_err());
+    }
+}
+
 impl Platform for Desktop {
-    fn copy_picture(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), String> {
+    fn copy_picture(png: &[u8]) -> Result<(), String> {
+        let (width, height, rgba) = clipboard_pixels(png)?;
         let image = arboard::ImageData {
             width,
             height,
@@ -35,6 +74,11 @@ impl Platform for Desktop {
         clipboard
             .set_html(html, Some(text))
             .map_err(|e| e.to_string())
+    }
+
+    /// The desktop's clipboard answers at once, so nothing comes late.
+    fn take_copy_problem() -> Option<String> {
+        None
     }
 
     /// Finds R and starts the engine on another thread, so the window opens

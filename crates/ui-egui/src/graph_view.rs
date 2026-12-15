@@ -118,18 +118,9 @@ fn load(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     Ok(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }
 
-/// The PNG `bytes` as a picture for the clipboard: width, height and
-/// straight RGBA pixels.
-fn clipboard_pixels(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
-    let img = rgba(bytes)?;
-    let (width, height) = (img.width() as usize, img.height() as usize);
-    Ok((width, height, img.into_raw()))
-}
-
 /// Puts the PNG `bytes` on the clipboard as a picture.
 fn copy_picture(bytes: &[u8]) -> Result<(), String> {
-    let (width, height, pixels) = clipboard_pixels(bytes)?;
-    crate::platform::copy_picture(width, height, pixels)
+    crate::platform::copy_picture(bytes)
 }
 
 /// How much to scale a picture of `size` to fit in `room`: both directions, never
@@ -254,6 +245,13 @@ impl GraphView {
                     .small()
                     .color(pal.accent),
             );
+        }
+        // the browser's clipboard answers after the click
+        if self.copied.is_some() {
+            if let Some(why) = crate::platform::take_copy_problem() {
+                self.copied = None;
+                self.problem = Some(why);
+            }
         }
         if let Some(problem) = &self.problem {
             ui.label(RichText::new(problem).small().color(pal.error));
@@ -434,16 +432,8 @@ mod tests {
             .is_ok());
         let pixels = load(&good);
         assert_eq!(pixels.as_ref().map(|p| p.size), Ok([2, 1]));
-        // the clipboard gets the same pixels, straight RGBA, half-clear kept as it is
-        let clip = clipboard_pixels(&good);
-        assert!(clip.is_ok());
-        if let Ok((width, height, bytes)) = clip {
-            assert_eq!((width, height), (2, 1));
-            assert_eq!(&bytes[..], &[255, 0, 0, 255, 0, 0, 255, 128]);
-        }
         let bad = b"not a png";
         assert!(load(bad).is_err());
-        assert!(clipboard_pixels(bad).is_err());
         assert!(copy_picture(bad).is_err());
         assert!(load(&[]).is_err());
     }

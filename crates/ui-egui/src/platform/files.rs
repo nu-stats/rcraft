@@ -29,7 +29,7 @@ use desktop as current;
 use web as current;
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::set_context;
+pub(crate) use web::{set_context, wake};
 
 /// A chooser that may answer on a later frame.
 pub(crate) trait PickLater {
@@ -377,7 +377,7 @@ mod web {
         CONTEXT.with(|c| c.set(Some(ctx.clone())));
     }
 
-    fn wake() {
+    pub(crate) fn wake() {
         CONTEXT.with(|c| {
             let ctx = c.take();
             if let Some(ctx) = &ctx {

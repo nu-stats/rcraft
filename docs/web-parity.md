@@ -45,7 +45,8 @@ installs them) and stay until the page is closed or reloaded.
 | Tables R prints (data frames, matrices, model summaries), model cards, Model checks, the Visualizations shelf | R writes each table to a file RCraft reads | the same, in R's own files | Same | Checked with a linear and a logistic model |
 | Plots (Graph tab, "Add to Results" from the shelf) | R draws each page as a PNG RCraft reads | the same, in R's own files | Same | Checked with a scatter plot and the shelf's Residuals vs fitted |
 | Graph tab: Save as PNG, Export… | the system's save dialog | downloaded (`plot.png`) | Limited | Export checked with PNG; SVG and PDF not tried |
-| Graph tab: Copy | a picture on the clipboard | not yet | Desktop only for now | |
+| Graph tab: Copy | a picture on the clipboard | the plot's PNG on the browser's clipboard (`image/png`) | Limited | The browser must allow it: it asks for a click on the page, and a refusal shows in red under the plot. Checked with the browser's clipboard call stood in for (this test browser denies clipboard writes): RCraft handed over a valid PNG and showed "Copied to the clipboard as a picture"; the refusal showed the browser's words |
+| Copy (a table in Results, and the Copy table button of a model's table) | the table as cells (HTML) with plain text beside it | the same, as `text/html` and `text/plain` on the browser's clipboard; plain text alone if the browser refuses | Limited | Same limit as the plot's Copy. Checked as above: "Copied." with both kinds handed over, and "Copied as text." after a refusal. The shelf cards' own Copy table button copies plain text on both |
 
 ## Saving other files
 

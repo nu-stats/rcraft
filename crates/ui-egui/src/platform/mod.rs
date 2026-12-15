@@ -46,11 +46,16 @@ pub mod entry {
 
 /// What the window needs from the platform it runs on.
 pub(crate) trait Platform {
-    /// Puts a picture (`width` × `height` RGBA pixels) on the clipboard.
-    fn copy_picture(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), String>;
+    /// Puts a picture, the bytes of a PNG file, on the clipboard. The
+    /// browser's clipboard answers later: `Ok` there means the copy has
+    /// started, and a refusal comes through [`take_copy_problem`].
+    fn copy_picture(png: &[u8]) -> Result<(), String>;
     /// Puts a formatted table on the clipboard, with `text` for programs that
-    /// take plain text only.
+    /// take plain text only (answers later in the browser, as above).
     fn copy_html(html: &str, text: &str) -> Result<(), String>;
+    /// Why a copy that had started was refused, once: only the browser's
+    /// clipboard says so after the fact.
+    fn take_copy_problem() -> Option<String>;
     /// Starts R and the engine in the background, so the window opens at
     /// once; the answer comes on the channel. `folder` is where R starts.
     fn start_engine(folder: Option<PathBuf>) -> Receiver<Result<Engine, String>>;
@@ -62,13 +67,18 @@ pub(crate) trait Platform {
 }
 
 /// See [`Platform::copy_picture`].
-pub(crate) fn copy_picture(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), String> {
-    Current::copy_picture(width, height, rgba)
+pub(crate) fn copy_picture(png: &[u8]) -> Result<(), String> {
+    Current::copy_picture(png)
 }
 
 /// See [`Platform::copy_html`].
 pub(crate) fn copy_html(html: &str, text: &str) -> Result<(), String> {
     Current::copy_html(html, text)
+}
+
+/// See [`Platform::take_copy_problem`].
+pub(crate) fn take_copy_problem() -> Option<String> {
+    Current::take_copy_problem()
 }
 
 /// See [`Platform::start_engine`].

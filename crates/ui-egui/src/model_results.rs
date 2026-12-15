@@ -24,7 +24,7 @@ use rcraft_engine::explain::{
 use rcraft_engine::ResultTable;
 
 use crate::look::{self, Palette};
-use crate::result_table::{copy_table, cut_cell_short, decimals, SHOWN_ROWS};
+use crate::result_table::{copy_table, cut_cell_short, decimals, settle_copy, SHOWN_ROWS};
 
 /// An open card, where it was opened from, and the pane it belongs to.
 #[derive(Clone)]
@@ -512,6 +512,7 @@ pub fn show(
         {
             copy_table(ui, table, id.with("copied"));
         }
+        settle_copy(ui, table, id.with("copied"));
         if let Some(note) = ui.data(|d| d.get_temp::<String>(id.with("copied"))) {
             ui.label(RichText::new(note).small().color(pal.dim));
         }
