@@ -35,8 +35,7 @@ local({
   # as <run id>-001.png, <run id>-002.png, ... when a command ends with the
   # page changed, and just before a new page replaces it.
   plot_dir <- Sys.getenv("RCRAFT_PLOT_DIR")
-  # result tables go in the plot folder; a browser's R (console mode, no
-  # plots yet) names a folder for them alone
+  # result tables go in the plot folder unless RCraft names one for them
   table_dir <- Sys.getenv("RCRAFT_TABLE_DIR")
   if (!nzchar(table_dir)) table_dir <- plot_dir
   live_dev <- NA_integer_
@@ -75,6 +74,9 @@ local({
       },
       silent = TRUE
     )
+    # RCraft learns of each page from a frame: a browser's R has files of its
+    # own, which RCraft cannot list
+    if (file.exists(file)) emit("PLOT", cur_run, esc(basename(file)))
     last_dl <<- dl
     invisible()
   }

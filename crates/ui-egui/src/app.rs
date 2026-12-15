@@ -3690,7 +3690,7 @@ Click to choose another folder"
             return;
         }
         if self.view == View::Graph {
-            match &self.engine {
+            match &mut self.engine {
                 EngineState::Ready(engine) => {
                     if let Some(plot) = self.graph.show(ui, pal, engine) {
                         out.push(Action::OpenPlotExport(plot));

@@ -21,6 +21,7 @@
 //! <token>\tWARN\t<id>\t<message>
 //! <token>\tERROR\t<id>\t<message>\t<call>
 //! <token>\tTABLE\t<id>\t<file name>   (a table R printed: see [`table`])
+//! <token>\tPLOT\t<id>\t<file name>    (a page R drew, as a PNG in the plot folder)
 //! <token>\tSYNC\t<id>        (on standard error, just before END)
 //! <token>\tEND\t<id>\t<ok|error|interrupted>
 //! ```
@@ -79,6 +80,13 @@ pub enum Frame {
     },
     /// A table R printed, written to this file in the plot folder.
     Table {
+        run: RunId,
+        file: String,
+    },
+    /// A page R drew, written as a PNG to this file in the plot folder
+    /// (P8.5.4a: a browser's R has files of its own, so RCraft learns of each
+    /// page from R instead of listing the folder).
+    Plot {
         run: RunId,
         file: String,
     },
@@ -164,9 +172,10 @@ pub fn console_run_lines(id: RunId, code: &str) -> Result<Vec<String>, ProtoErro
     Ok(lines)
 }
 
-/// P8.5.3n: where R writes the result tables it prints in console mode (a
-/// browser's R), in its own file system; RCraft reads them from there.
-pub const CONSOLE_TABLE_DIR: &str = "/tmp/rcraft-tables";
+/// Where R writes the plot pages and result tables of console mode (a
+/// browser's R), in its own file system; RCraft reads them from there
+/// (P8.5.3n tables, P8.5.4a plots).
+pub const CONSOLE_FILE_DIR: &str = "/tmp/rcraft-files";
 
 /// The console lines that start `bootstrap.R` in console mode with `token`:
 /// the token, then the script in pieces, then one `eval`. R then sends its
@@ -174,10 +183,10 @@ pub const CONSOLE_TABLE_DIR: &str = "/tmp/rcraft-tables";
 pub fn console_start_lines(token: &str) -> Vec<String> {
     let mut lines = vec![
         format!(".rcraft_console_token <- {}", r_string(token)),
-        // result tables come to RCraft as files in this folder (P8.5.3n)
+        // plots and result tables come to RCraft as files in this folder
         format!(
-            "Sys.setenv(RCRAFT_TABLE_DIR = {dir}); dir.create({dir}, showWarnings = FALSE)",
-            dir = r_string(CONSOLE_TABLE_DIR)
+            "Sys.setenv(RCRAFT_PLOT_DIR = {dir}); dir.create({dir}, showWarnings = FALSE)",
+            dir = r_string(CONSOLE_FILE_DIR)
         ),
         ".rcraft_src <- character()".to_string(),
     ];
@@ -331,6 +340,10 @@ fn parse_fields(rest: &str) -> Result<Frame, ProtoError> {
             run: run(next("run id")?)?,
             file: unescape(next("file name")?),
         }),
+        "PLOT" => Ok(Frame::Plot {
+            run: run(next("run id")?)?,
+            file: unescape(next("file name")?),
+        }),
         "SYNC" => Ok(Frame::Sync {
             run: run(next("run id")?)?,
         }),
@@ -449,6 +462,17 @@ mod tests {
             Some(Err(ProtoError::BadFrame(_)))
         ));
         assert_eq!(
+            parse_frame(T, &line("PLOT\t3\t3-002.png")),
+            Some(Ok(Frame::Plot {
+                run: 3,
+                file: "3-002.png".into()
+            }))
+        );
+        assert!(matches!(
+            parse_frame(T, &line("PLOT\t3")),
+            Some(Err(ProtoError::BadFrame(_)))
+        ));
+        assert_eq!(
             parse_frame(T, &line("END\t3\tinterrupted")),
             Some(Ok(Frame::End {
                 run: 3,
@@ -525,7 +549,7 @@ mod tests {
             lines.first().map(String::as_str),
             Some(".rcraft_console_token <- \"rcrafttoken\"")
         );
-        assert!(lines.iter().any(|l| l.contains("RCRAFT_TABLE_DIR")));
+        assert!(lines.iter().any(|l| l.contains("RCRAFT_PLOT_DIR")));
         assert!(lines.iter().all(|l| l.len() < 4096));
         let pieces_sent = lines
             .iter()

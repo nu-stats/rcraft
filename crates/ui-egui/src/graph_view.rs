@@ -2,15 +2,17 @@
 //! the command that drew each, back and forward through them, zoom, Copy (as a
 //! picture, to the clipboard) and Save as PNG.
 //! R writes each page as a PNG file (see the plot folder in `rhost::session`);
-//! this reads the files and never draws a plot itself.
+//! this reads the files through R's link (in a browser they are in webR's own
+//! files, and come a moment later) and never draws a plot itself.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
-use rcraft_engine::{Engine, Item};
+use rcraft_engine::{Engine, FileTake, Item};
 
 use crate::look::Palette;
+use crate::platform::PickLater;
 
 /// One drawn page: the command that made it and the file it was written to.
 pub struct Plot {
@@ -85,6 +87,8 @@ pub struct GraphView {
     /// How many plots there were when last looked at.
     seen: usize,
     textures: HashMap<PathBuf, egui::TextureHandle>,
+    /// Each shown plot's PNG, for Save as PNG and Copy.
+    pngs: HashMap<PathBuf, Vec<u8>>,
     zoom: Zoom,
     /// The scale the plot was last drawn at (0 before the first), for the
     /// zoom buttons, which come before the plot in the frame.
@@ -95,35 +99,28 @@ pub struct GraphView {
     copied: Option<PathBuf>,
 }
 
-/// The PNG at `path` as straight (not premultiplied) RGBA pixels.
-fn rgba(path: &Path) -> Result<image::RgbaImage, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("could not read the plot: {e}"))?;
+/// A plot file larger than this is not shown (R's pages are well under 1 MB).
+const PLOT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The PNG `bytes` as straight (not premultiplied) RGBA pixels.
+fn rgba(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     Ok(
-        image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
             .map_err(|e| format!("could not read the plot: {e}"))?
             .to_rgba8(),
     )
 }
 
-/// The PNG at `path` as pixels for a texture.
-fn load(path: &Path) -> Result<egui::ColorImage, String> {
-    let img = rgba(path)?;
+/// The PNG `bytes` as pixels for a texture.
+fn load(bytes: &[u8]) -> Result<egui::ColorImage, String> {
+    let img = rgba(bytes)?;
     let size = [img.width() as usize, img.height() as usize];
     Ok(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }
 
-/// The PNG at `path` as a picture for the clipboard: width, height and
-/// straight RGBA pixels.
-fn clipboard_pixels(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
-    let img = rgba(path)?;
-    let (width, height) = (img.width() as usize, img.height() as usize);
-    Ok((width, height, img.into_raw()))
-}
-
-/// Puts the plot at `path` on the clipboard as a picture.
-fn copy_picture(path: &Path) -> Result<(), String> {
-    let (width, height, pixels) = clipboard_pixels(path)?;
-    crate::platform::copy_picture(width, height, pixels)
+/// Puts the PNG `bytes` on the clipboard as a picture.
+fn copy_picture(bytes: &[u8]) -> Result<(), String> {
+    crate::platform::copy_picture(bytes)
 }
 
 /// How much to scale a picture of `size` to fit in `room`: both directions, never
@@ -156,7 +153,12 @@ impl GraphView {
 
     /// Draws the tab. Returns the file name of the plot shown when Export was
     /// pressed: R knows its plots by those names (`options("rcraft.plots")`).
-    pub fn show(&mut self, ui: &mut egui::Ui, pal: &Palette, engine: &Engine) -> Option<String> {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &Palette,
+        engine: &mut Engine,
+    ) -> Option<String> {
         let mut export = None;
         let all = plots(engine);
         let Some(last) = all.len().checked_sub(1) else {
@@ -173,14 +175,27 @@ impl GraphView {
         let current = all.get(at)?;
         let path = &current.path;
         if !self.textures.contains_key(path) {
-            match load(path) {
-                Ok(pixels) => {
+            let read = match engine.read_written(path, PLOT_MAX_BYTES) {
+                FileTake::Bytes(bytes) => load(&bytes).map(|pixels| (pixels, bytes)),
+                // a browser's R hands the file over a moment later
+                FileTake::Later => {
+                    ui.label(RichText::new("Bringing the plot over…").color(pal.dim));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(50));
+                    return export;
+                }
+                FileTake::TooLarge => Err("the plot file is too large to show".to_string()),
+                FileTake::Failed(why) => Err(format!("could not read the plot: {why}")),
+            };
+            match read {
+                Ok((pixels, bytes)) => {
                     let handle = ui.ctx().load_texture(
                         path.to_string_lossy(),
                         pixels,
                         egui::TextureOptions::LINEAR,
                     );
                     self.textures.insert(path.clone(), handle);
+                    self.pngs.insert(path.clone(), bytes);
                 }
                 Err(why) => {
                     ui.label(RichText::new(why).color(pal.error));
@@ -230,6 +245,13 @@ impl GraphView {
                     .small()
                     .color(pal.accent),
             );
+        }
+        // the browser's clipboard answers after the click
+        if self.copied.is_some() {
+            if let Some(why) = crate::platform::take_copy_problem() {
+                self.copied = None;
+                self.problem = Some(why);
+            }
         }
         if let Some(problem) = &self.problem {
             ui.label(RichText::new(problem).small().color(pal.error));
@@ -284,7 +306,11 @@ impl GraphView {
         {
             self.problem = None;
             self.copied = None;
-            match copy_picture(path) {
+            let copied = match self.pngs.get(path) {
+                Some(bytes) => copy_picture(bytes),
+                None => Err("the plot is not read yet".to_string()),
+            };
+            match copied {
                 Ok(()) => self.copied = Some(path.to_path_buf()),
                 Err(why) => self.problem = Some(why),
             }
@@ -323,17 +349,20 @@ impl GraphView {
         }
     }
 
-    /// Copies the plot file where the user chooses.
+    /// Saves the plot where the user chooses (a browser downloads it).
     fn save(&mut self, from: &Path) {
         self.problem = None;
+        let Some(bytes) = self.pngs.get(from) else {
+            return;
+        };
         let Some(to) = crate::platform::FileDialog::new()
             .set_file_name("plot.png")
             .add_filter("PNG picture", &["png"])
-            .save_file()
+            .save_file_or_name()
         else {
             return;
         };
-        if let Err(e) = std::fs::copy(from, &to) {
+        if let Err(e) = crate::platform::write_file(&to, bytes) {
             self.problem = Some(format!("could not save the plot: {e}"));
         }
     }
@@ -389,31 +418,24 @@ mod tests {
     }
 
     #[test]
-    fn a_png_file_loads_into_pixels_and_garbage_is_an_error() {
-        let dir = std::env::temp_dir().join(format!("rcraft-graph-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let good = dir.join("p.png");
+    fn a_png_loads_into_pixels_and_garbage_is_an_error() {
         // a 2 by 1 picture written with the image crate itself
         let mut img = image::RgbaImage::new(2, 1);
         img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
         img.put_pixel(1, 0, image::Rgba([0, 0, 255, 128]));
-        assert!(img.save(&good).is_ok());
+        let mut good = Vec::new();
+        assert!(img
+            .write_to(
+                &mut std::io::Cursor::new(&mut good),
+                image::ImageFormat::Png
+            )
+            .is_ok());
         let pixels = load(&good);
         assert_eq!(pixels.as_ref().map(|p| p.size), Ok([2, 1]));
-        // the clipboard gets the same pixels, straight RGBA, half-clear kept as it is
-        let clip = clipboard_pixels(&good);
-        assert!(clip.is_ok());
-        if let Ok((width, height, bytes)) = clip {
-            assert_eq!((width, height), (2, 1));
-            assert_eq!(&bytes[..], &[255, 0, 0, 255, 0, 0, 255, 128]);
-        }
-        let bad = dir.join("bad.png");
-        assert!(std::fs::write(&bad, b"not a png").is_ok());
-        assert!(load(&bad).is_err());
-        assert!(clipboard_pixels(&bad).is_err());
-        assert!(load(&dir.join("missing.png")).is_err());
-        assert!(copy_picture(&dir.join("missing.png")).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let bad = b"not a png";
+        assert!(load(bad).is_err());
+        assert!(copy_picture(bad).is_err());
+        assert!(load(&[]).is_err());
     }
 }
 

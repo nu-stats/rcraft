@@ -79,6 +79,7 @@ pub(crate) fn header(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, id: 
             let note = save_csv(table);
             ui.data_mut(|d| d.insert_temp(id, note));
         }
+        settle_copy(ui, table, id);
         if let Some(note) = ui.data(|d| d.get_temp::<String>(id)) {
             ui.label(RichText::new(note).small().color(pal.dim));
         }
@@ -96,7 +97,24 @@ pub(crate) fn copy_table(ui: &mut egui::Ui, table: &ResultTable, id: egui::Id) {
             "Copied as text.".to_string()
         }
     };
-    ui.data_mut(|d| d.insert_temp(id, note));
+    ui.data_mut(|d| {
+        d.insert_temp(id, note);
+        d.insert_temp(egui::Id::new("last-table-copy"), id);
+    });
+}
+
+/// The browser's clipboard answers after the click: if it refused the
+/// table copied last under `id`, the cells go as plain text instead, and
+/// the note under `id` says so. Call it before showing that note.
+pub(crate) fn settle_copy(ui: &mut egui::Ui, table: &ResultTable, id: egui::Id) {
+    let waiting = ui.data(|d| {
+        d.get_temp::<egui::Id>(egui::Id::new("last-table-copy")) == Some(id)
+            && d.get_temp::<String>(id).as_deref() == Some("Copied.")
+    });
+    if waiting && crate::platform::take_copy_problem().is_some() {
+        ui.ctx().copy_text(table.tsv());
+        ui.data_mut(|d| d.insert_temp(id, "Copied as text.".to_string()));
+    }
 }
 
 /// Draws the grid of `table`, as R printed it.

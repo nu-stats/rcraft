@@ -32,6 +32,8 @@ pub trait RSession: MaybeSend {
     fn restart(&mut self) -> Result<(), SessionError>;
     /// Reads a file R wrote (at most `max` bytes), and deletes it.
     fn take_file(&mut self, path: &Path, max: u64) -> FileTake;
+    /// Reads a file R wrote (at most `max` bytes) and leaves it.
+    fn read_file(&mut self, path: &Path, max: u64) -> FileTake;
     /// Deletes a file R wrote.
     fn delete_file(&mut self, path: &Path);
 }
@@ -66,6 +68,9 @@ impl RSession for Session {
     }
     fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
         Session::take_file(self, path, max)
+    }
+    fn read_file(&mut self, path: &Path, max: u64) -> FileTake {
+        Session::read_file(self, path, max)
     }
     fn delete_file(&mut self, path: &Path) {
         Session::delete_file(self, path);
