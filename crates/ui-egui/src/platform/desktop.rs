@@ -37,10 +37,7 @@ mod tests {
         img.put_pixel(1, 0, image::Rgba([0, 0, 255, 128]));
         let mut png = Vec::new();
         assert!(img
-            .write_to(
-                &mut std::io::Cursor::new(&mut png),
-                image::ImageFormat::Png
-            )
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .is_ok());
         let clip = clipboard_pixels(&png);
         assert!(clip.is_ok());
