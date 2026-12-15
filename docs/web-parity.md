@@ -56,6 +56,7 @@ installs them) and stay until the page is closed or reloaded.
 | File > Save session as (R, Quarto, R Markdown) | the system's save dialog | downloaded under the session's name | Limited | Same |
 | Visualizations shelf: picture (PNG, PDF), table (Word, CSV) | the system's save dialog; R writes it | R writes it; downloaded under `model.png`, `table.csv` and so on | Limited | Checked with PNG and CSV. Word needs flextable and officer; PDF not tried. |
 | Quarto project folder, the plan as a pre-registration, the do-file window's R, help, package and plug-in windows, result tables | the system's save dialog | nothing yet | Desktop only for now | |
+| Help window: the manual's pictures (screenshots) | compiled into the program | downloaded from the site's own `manual/` folder the first time a page shows one, then kept | Same | The pages show the same pictures; a page shows its picture a moment after opening. The program is 3.9 MB smaller compressed. Saving the manual as PDF is not in the browser yet (the row above) and will need the pictures fetched first |
 
 ## Big files, measured
 

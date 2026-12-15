@@ -53,6 +53,11 @@ impl Platform for Desktop {
         None
     }
 
+    /// The desktop carries every picture, so none is ever asked for.
+    fn manual_picture(_name: &str) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Finds R and starts the engine on another thread, so the window opens
     /// at once and shows "Starting R…" meanwhile.
     fn start_engine(folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {

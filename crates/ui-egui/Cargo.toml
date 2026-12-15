@@ -48,5 +48,9 @@ js-sys = "0.3"
 # P8.5.3l: a file R wrote is handed to the user as a download.
 web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "HtmlAnchorElement", "Url"] }
 
+[features]
+# See rcraft-engine: the manual's pictures stay out of the program.
+lazy-pictures = ["rcraft-engine/lazy-pictures"]
+
 [lints]
 workspace = true

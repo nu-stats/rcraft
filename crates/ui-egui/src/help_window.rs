@@ -1291,9 +1291,18 @@ fn texture_of(ctx: &egui::Context, p: &'static manual::Picture) -> Option<egui::
     Some(texture)
 }
 
-/// A picture's pixels, or `None` when its PNG cannot be read.
+/// A picture's pixels, or `None` when its PNG cannot be read (or has not come yet).
 fn picture_pixels(p: &manual::Picture) -> Option<egui::ColorImage> {
-    let img = image::load_from_memory_with_format(p.png, image::ImageFormat::Png)
+    // a build that leaves the pictures out of the program (the browser
+    // edition) has them brought over when first asked for
+    let brought;
+    let png: &[u8] = if p.png.is_empty() {
+        brought = crate::platform::manual_picture(p.name)?;
+        &brought
+    } else {
+        p.png
+    };
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .ok()?
         .to_rgba8();
     let size = [
