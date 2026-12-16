@@ -179,6 +179,9 @@ concatenation in the UI.
   `ROADMAP.md` or `plan/STATUS.md`: put the status rows in
   `plan/status.d/<sub-id>.md`. The bookkeeping PR runs `cargo xtask status-fold`.
 - Parallel agents edit only the crates they own.
+- Agents start no new threads, side sessions or subagent fan-outs. If you
+  find more work, report it to the coordinator as a suggestion for the user;
+  only the user decides what starts.
 
 ### Build folders
 
