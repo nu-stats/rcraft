@@ -32,6 +32,7 @@ mod plugins_window;
 mod portable_offer;
 mod prefs;
 mod project;
+mod project_zip;
 mod properties;
 mod result_table;
 mod script_file;

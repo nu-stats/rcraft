@@ -357,6 +357,7 @@ enum Action {
     SaveSessionProject(std::path::PathBuf),
     /// File > Save project... (P7.5): choose its folder.
     SaveProjectAs,
+    SaveProjectZip,
     /// Save the script, R's objects, the log and the package list in this folder.
     SaveProjectTo(std::path::PathBuf),
     /// File > Open project...
@@ -439,6 +440,12 @@ pub struct App {
     restore_results: crate::workspace_keep::Fetch,
     restore_load: Option<Vec<u8>>,
     restore_shown: Option<Vec<u8>>,
+    /// The command label the next load of kept objects shows in History.
+    restore_label: &'static str,
+    /// A project zip being saved, and whether the next file the user gives
+    /// is a project to open (the browser edition, P8.5.5c).
+    project_save: Option<crate::project_zip::SaveJob>,
+    project_pending: bool,
     restore_path: Option<String>,
     plan_window: PlanWindow,
     sources_window: SourcesWindow,
@@ -591,6 +598,9 @@ impl App {
             restore_bytes: crate::workspace_keep::Fetch::default(),
             restore_results: crate::workspace_keep::Fetch::default(),
             restore_shown: None,
+            restore_label: "Restore your last session",
+            project_save: None,
+            project_pending: false,
             restore_load: None,
             restore_path: None,
             plan_path: None,
@@ -1505,6 +1515,9 @@ impl App {
                 }
                 match waiting {
                     ScriptAsk::Open(path) => self.perform(ctx, Action::OpenScriptPath(path)),
+                    ScriptAsk::Project(path) if crate::platform::saves_as_download() => {
+                        self.open_project_zip(ctx, &path);
+                    }
                     ScriptAsk::Project(path) => self.perform(ctx, Action::OpenProjectPath(path)),
                     // closing again asks about the next unsaved script, if any
                     ScriptAsk::Quit => self.perform(ctx, Action::Quit),
@@ -1645,6 +1658,10 @@ impl App {
                 self.message = written.err().map(|e| format!("{}: {e}", dir.display()));
             }
             Action::SaveProjectAs => {
+                if crate::platform::saves_as_download() {
+                    self.perform(ctx, Action::SaveProjectZip);
+                    return;
+                }
                 let mut chooser =
                     crate::platform::FileDialog::new().set_title("Folder for the project");
                 if let Some(dir) = self.script_folder() {
@@ -1652,6 +1669,38 @@ impl App {
                 }
                 if let Some(dir) = chooser.pick_folder() {
                     self.perform(ctx, Action::SaveProjectTo(dir));
+                }
+            }
+            Action::SaveProjectZip => {
+                let Some(engine) = self.engine() else {
+                    self.message = Some("R is not running, so there is no session to save.".into());
+                    return;
+                };
+                let log = engine.log_text().to_string();
+                let name = crate::project_zip::file_stem(&self.session_name);
+                let proj = project::Project::new(&name, self.stata.on);
+                let folder = std::path::Path::new(crate::project_zip::FOLDER);
+                let code = format!(
+                    "dir.create({}, showWarnings = FALSE, recursive = TRUE)\n{}",
+                    rcraft_rcodegen::r_string(crate::project_zip::FOLDER),
+                    project::save_code(folder, &proj, self.package_index.mirror())
+                );
+                let plan = self.plan_window.kept().map(|k| k.to_markdown());
+                let source = Source::Menu("File > Save project".into());
+                if let EngineState::Ready(engine) = &mut self.engine {
+                    match engine.submit(source, &code) {
+                        Ok(id) => {
+                            self.message = None;
+                            self.project_save = Some(crate::project_zip::SaveJob::new(
+                                id,
+                                proj,
+                                self.script.clone(),
+                                log,
+                                plan,
+                            ));
+                        }
+                        Err(e) => self.message = Some(e.to_string()),
+                    }
                 }
             }
             Action::SaveProjectTo(folder) => {
@@ -1698,6 +1747,15 @@ impl App {
                 );
             }
             Action::OpenProject => {
+                if crate::platform::saves_as_download() {
+                    // the file comes after this frame: it is handled when it arrives
+                    self.project_pending = true;
+                    crate::platform::FileDialog::new()
+                        .set_title("Open project")
+                        .add_filter("RCraft project (zip)", &["zip"])
+                        .pick_file_or_later();
+                    return;
+                }
                 let mut chooser = crate::platform::FileDialog::new()
                     .set_title("Open project")
                     .add_filter("RCraft project", &[project::ENDING]);
@@ -2031,7 +2089,7 @@ impl App {
     /// have run, found for the restore card, and loaded again on Restore.
     fn workspace_step(&mut self, ctx: &egui::Context) {
         use crate::workspace_keep::{self as keep, Step};
-        if cfg!(test) || !crate::platform::blob_kept() {
+        if cfg!(test) || !(crate::platform::blob_kept() || crate::platform::saves_as_download()) {
             return;
         }
         if let Some(why) = crate::platform::take_blob_problem() {
@@ -2073,7 +2131,7 @@ impl App {
                 self.perform(
                     ctx,
                     Action::Submit(
-                        Source::Menu("Restore your last session".into()),
+                        Source::Menu(self.restore_label.into()),
                         keep::load_code(&path),
                     ),
                 );
@@ -2373,6 +2431,76 @@ impl App {
         self.downloads = left;
     }
 
+    /// A project zip the user gave: its script, plan and package list go in
+    /// their places, and its saved objects are loaded into R (P8.5.5c).
+    fn open_project_zip(&mut self, _ctx: &egui::Context, path: &std::path::Path) {
+        // the project's script replaces this one: ask first, as the desktop does
+        if self.script_file.is_changed(&self.script) {
+            self.script_ask = Some(ScriptAsk::Project(path.to_path_buf()));
+            return;
+        }
+        let name = path.file_name().map_or_else(
+            || "project.zip".into(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let bytes = match crate::platform::read_file(path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.message = Some(format!("{name}: {e}"));
+                return;
+            }
+        };
+        let opened = match crate::project_zip::read(&bytes, &name) {
+            Ok(o) => o,
+            Err(why) => {
+                self.message = Some(why);
+                return;
+            }
+        };
+        self.script_file = ScriptFile::unnamed(&opened.script);
+        self.script = opened.script;
+        self.plan_path = None;
+        self.plan_window.clear_kept();
+        if let Some(kept) = opened
+            .plan
+            .and_then(|p| rcraft_catalog::plan_file::Kept::parse(&p).ok())
+        {
+            self.plan_seen = self.newest_command();
+            self.plan_window.set_kept(kept, &name);
+        }
+        if let Some(list) = opened.packages {
+            self.packages_window.load_lock_text(&list);
+        }
+        if opened.workspace.is_some() {
+            self.restore_label = "File > Open project";
+            self.restore_load = opened.workspace;
+        }
+        self.message = Some(format!("Opened the project {}.", opened.project.name));
+    }
+
+    /// The project zip being saved: when R has written its files, they are
+    /// zipped and downloaded.
+    fn follow_project_zip(&mut self) {
+        let EngineState::Ready(engine) = &mut self.engine else {
+            self.project_save = None;
+            return;
+        };
+        let Some(job) = &mut self.project_save else {
+            return;
+        };
+        let Some(done) = job.step(engine) else {
+            return;
+        };
+        let name = format!("{}.zip", crate::project_zip::file_stem(&job.project.name));
+        self.project_save = None;
+        self.message = match done {
+            Ok(bytes) => crate::platform::download(&name, &bytes)
+                .err()
+                .map(|why| format!("The browser did not download {name}: {why}")),
+            Err(why) => Some(why),
+        };
+    }
+
     /// An install started from an offer in Results has ended: if it worked,
     /// note it and run the command again when that was asked for.
     fn follow_offered_install(&mut self) {
@@ -2587,6 +2715,7 @@ impl App {
         self.workspace_step(ctx);
         self.follow_offered_install();
         self.follow_downloads();
+        self.follow_project_zip();
         self.follow_errors();
         // the dialogs' file choosers open in the folder R is working in
         let folder = self
@@ -2702,7 +2831,10 @@ impl App {
         let arrived = dropped
             .or(received)
             .filter(|p| !self.import.take_catalog(p));
-        if let Some(path) = arrived {
+        if let (Some(path), true) = (&arrived, self.project_pending) {
+            self.project_pending = false;
+            self.open_project_zip(ctx, path);
+        } else if let Some(path) = arrived {
             let ext = path
                 .extension()
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())

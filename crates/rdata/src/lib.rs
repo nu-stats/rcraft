@@ -33,6 +33,7 @@
 //! a crash or a huge allocation.
 
 pub mod display;
+pub mod pack;
 pub mod sniff;
 pub mod summary;
 pub mod unpack;
