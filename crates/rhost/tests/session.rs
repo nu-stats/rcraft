@@ -745,3 +745,36 @@ fn the_library_is_the_one_for_this_r_version_and_old_packages_move_out() {
     drop(s);
     let _ = std::fs::remove_dir_all(root.parent().unwrap_or(&root));
 }
+
+#[test]
+fn browser_and_debug_calls_leave_the_session_as_it_was() {
+    let Some(mut s) = session() else { return };
+    for code in ["browser()", "debug(sd)", "debugonce(sd)"] {
+        let out = s.run_to_end(code, LIMIT).expect("run");
+        assert_eq!(out.status, RunStatus::Ok, "{code}");
+        assert!(
+            out.warnings
+                .iter()
+                .any(|w| w.contains("no step-by-step debugger")),
+            "{code}: {:?}",
+            out.warnings
+        );
+        // a later line that fails inside a function echoes nothing of a debugger
+        let later = s
+            .run_to_end("f <- function() stop('boom'); f()", LIMIT)
+            .expect("run");
+        assert_eq!(later.status, RunStatus::Error, "{code}");
+        assert!(
+            !later.stdout.contains("debug"),
+            "{code}: {:?}",
+            later.stdout
+        );
+        assert!(
+            !later.stdout.contains("Browse"),
+            "{code}: {:?}",
+            later.stdout
+        );
+        let again = s.run_to_end("sd(c(1, 2, 3))", LIMIT).expect("run");
+        assert_eq!(again.stdout.trim(), "[1] 1", "{code}: {:?}", again.stdout);
+    }
+}

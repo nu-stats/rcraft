@@ -677,7 +677,8 @@ impl Session {
             _ => Fit::Poisson,
         };
         // a line that was not translated may have fitted the model Stata holds
-        if self.estimates_lost.is_some() {
+        // (until a later fit replaces it)
+        if self.estimates.is_none() && self.estimates_lost.is_some() {
             return Err(no(format!(
                 "{cmd}: the model Stata holds here is not known"
             )));

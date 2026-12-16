@@ -750,7 +750,7 @@ impl Session {
                     "{cmd} table = etable with the option {o} is not translated yet"
                 )));
             }
-            if self.estimates_lost.is_some() {
+            if self.estimates.is_none() && self.estimates_lost.is_some() {
                 return Err(no(format!(
                     "{cmd} table = etable: the model Stata holds here is not known"
                 )));

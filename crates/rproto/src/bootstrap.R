@@ -1676,6 +1676,25 @@ local({
       identical(get0("summary", envir = globalenv()), base::summary)
   }
 
+  # RCraft has no step-by-step debugger and R's would read the next request as
+  # its commands, leaving the session half inside it (`debug:` lines under every
+  # later call). browser(), debug() and debugonce() are put on the search path as
+  # notes that do nothing, ahead of base's; undebug() and trace() still work.
+  debug_stubs <- function(where) {
+    note <- function(what) {
+      force(what)
+      function(...) {
+        warning(what, " is not available in RCraft: there is no step-by-step debugger. ",
+                "Use print() or cat() inside the function to see what it holds.",
+                call. = FALSE)
+        invisible(NULL)
+      }
+    }
+    for (name in c("browser", "debug", "debugonce")) {
+      assign(name, note(paste0(name, "()")), envir = where)
+    }
+  }
+
   # one request, from either route: runs `code` as run `id` and sends its frames
   run_code <- function(id, code) {
     Encoding(code) <- "UTF-8"
@@ -1765,6 +1784,7 @@ local({
     # on the search path, not in the workspace, so rm(list = ls()) keeps them
     where <- attach(NULL, name = "rcraft:session")
     assign(".rcraft_put", put, envir = where)
+    debug_stubs(where)
     assign(".rcraft_run", run, envir = where)
     # In a browser (webR) packages come from webR's own package site, not
     # from CRAN: install.packages() hands the names to webR's installer. Only
@@ -1780,6 +1800,8 @@ local({
     return(invisible())
   }
 
+  # on the search path, not in the workspace (the browser edition does the same)
+  debug_stubs(attach(NULL, name = "rcraft:session"))
   emit("READY", R.version.string, Sys.getpid())
   done <- FALSE
   # Interrupts stay suspended for the whole loop, between requests as well as

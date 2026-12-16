@@ -7073,6 +7073,30 @@ lincom x");
     }
 
     #[test]
+    fn a_later_fit_gives_back_the_model_a_lost_line_took() {
+        // regress, then a line that is not translated (it may have refitted),
+        // then regress again: the replay and the estat after it work again
+        let out = r("use s
+regress y x
+mixed y x
+regress y x
+regress
+estat ic");
+        assert!(out[2].starts_with("NOT: mixed"), "{out:?}");
+        assert!(!out[4].starts_with("NOT: "), "{out:?}");
+        assert!(!out[5].starts_with("NOT: "), "{out:?}");
+        // before the second fit, the replay is still refused
+        let out = r("use s
+regress y x
+mixed y x
+regress");
+        assert!(
+            out[3].starts_with("NOT: regress: the model Stata holds"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
     fn preserve_and_restore_bring_the_data_back() {
         let out = r("use a
 preserve
