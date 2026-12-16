@@ -168,7 +168,7 @@ const JKSTRATA: Widget = Widget::Text {
 
 const JKMEAN: Widget = Widget::Check {
     id: "jkmean",
-    label: "Centre each stratum's replicates on its own mean (clear for Stata's mse)",
+    label: "Center each stratum's replicates on its own mean (clear for Stata's mse)",
     default: true,
     hint: "With JKn weights or the jackknife built from the design: Stata's svy jackknife \
            centres each stratum's replicates on that stratum's mean (ticked); with its mse \
@@ -542,7 +542,7 @@ fn design_check(a: &Args, analysed: &[&str]) -> Vec<Problem> {
         if analysed.contains(v) {
             out.push(Problem::new(
                 id,
-                format!("{v} is analysed; it cannot also be part of the design."),
+                format!("{v} is analyzed; it cannot also be part of the design."),
             ));
         }
     }
@@ -658,7 +658,7 @@ fn means_check(a: &Args) -> Vec<Problem> {
     if a.vars("x").contains(&by) {
         out.push(Problem::new(
             "by",
-            format!("{by} is analysed; choose another variable for the groups."),
+            format!("{by} is analyzed; choose another variable for the groups."),
         ));
     }
     out
@@ -852,7 +852,7 @@ fn ratios_check(a: &Args) -> Vec<Problem> {
     if num.contains(&by) {
         out.push(Problem::new(
             "by",
-            format!("{by} is analysed; choose another variable for the groups."),
+            format!("{by} is analyzed; choose another variable for the groups."),
         ));
     }
     if !by.is_empty() && by == den {
@@ -971,7 +971,7 @@ fn quantiles_check(a: &Args) -> Vec<Problem> {
     if !by.is_empty() && by == a.var_text("y") {
         out.push(Problem::new(
             "by",
-            format!("{by} is analysed; choose another variable for the groups."),
+            format!("{by} is analyzed; choose another variable for the groups."),
         ));
     }
     if typed_quantiles(a).is_none() {

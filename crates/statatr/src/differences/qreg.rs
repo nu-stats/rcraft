@@ -4,7 +4,7 @@ Guide {
     points: &[
         p(
             "As Stata 19",
-            "qreg y x..., quantile(#) nolog (quantile(75) means .75) minimises the sum of q|r| above and \
+            "qreg y x..., quantile(#) nolog (quantile(75) means .75) minimizes the sum of q|r| above and \
              (1 - q)|r| below by descending the edges of the linear programme's vertices, the iid variance \
              as Stata's (sparsity from fits at q +/- h with Hall and Sheather's bandwidth, z from level()), \
              the header with the raw and minimum sums of deviations, the pseudo R2 and e() (rank, sparsity, \

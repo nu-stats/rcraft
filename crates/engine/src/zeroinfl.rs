@@ -381,8 +381,8 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                     value: num(lr, places),
                     caption: "Against zero-inflated Poisson".into(),
                     text: format!(
-                        "The likelihood-ratio chi-square of the extra spread, against the zero-inflated Poisson model with the same parts, on 1 degree of freedom, p {}. The p is halved because the Poisson model sits on the edge of the negative binomial one.",
-                        p_label(p)
+                        "The likelihood-ratio chi-square of the extra spread, against the zero-inflated Poisson model with the same parts, on 1 degree of freedom, {}. The p is halved because the Poisson model sits on the edge of the negative binomial one.",
+                        crate::explain::p_inline(p)
                     ),
                 });
             }

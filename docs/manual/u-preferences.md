@@ -7,7 +7,7 @@
 - **Code style**: the style every dialog opens in, when it offers one: **Base R**, which needs no package, or **Tidyverse (dplyr)**. A dialog that offers only one style keeps its own.
 - **Package snapshot**: a date, as `YYYY-MM-DD`. Packages are then installed as CRAN had them on that day, from Posit Package Manager's dated copy of CRAN, so a project gets the same versions on every computer. Left empty, packages come from the CRAN mirror chosen in the [Packages window](packages). A date after today is refused.
 - **Theme**: light, dark, or the computer's own setting (the default). Also on **Edit > Appearance**.
-- **Accent colour**: the colour the window adds to buttons and tabs: Teal (the default), Blue, Indigo, Plum, Forest, Amber or Rose. Also on **Edit > Accent**.
+- **Accent color**: the color the window adds to buttons and tabs: Teal (the default), Blue, Indigo, Plum, Forest, Amber or Rose. Also on **Edit > Accent**.
 - **Font size**: the size of the window's text, from 10 to 24 points (14 by default).
 
 **Reset to defaults** puts every setting back as it was when RCraft was installed.

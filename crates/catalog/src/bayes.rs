@@ -712,7 +712,7 @@ pub const BAYESIAN_REGRESSION: Spec = Spec {
             label: "Prior on the intercept",
             options: PRIORS,
             default: "default",
-            hint: "rstanarm puts it on the intercept at the centred predictors; with Stata's priors it is on the constant itself.",
+            hint: "rstanarm puts it on the intercept at the centered predictors; with Stata's priors it is on the constant itself.",
         },
         Widget::Text {
             id: "int_mean",

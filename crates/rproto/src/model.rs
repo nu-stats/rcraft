@@ -238,6 +238,9 @@ pub struct LmFacts {
     pub object: String,
     /// The model's call as R deparses it, when it may be run again, or empty.
     pub call: String,
+    /// Why R ran no checks, when it ran none on purpose: "weights" or
+    /// "offset" (the usual residual checks assume each row counts the same).
+    pub checks_skipped: String,
     /// The model checks, in the order R sent them (P8.7.2).
     pub checks: Vec<Check>,
     /// Each term's variance inflation factor.
@@ -812,6 +815,11 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                 facts.biggest_row = words(next());
             }
             "object" => facts.object = words(next()),
+            "skipped" => {
+                if let Some(w @ ("weights" | "offset")) = next() {
+                    facts.checks_skipped = w.to_string();
+                }
+            }
             "call" => {
                 let call = next().unwrap_or_default().trim();
                 if call.chars().count() <= MAX_CALL && !call.chars().any(char::is_control) {

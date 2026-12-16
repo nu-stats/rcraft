@@ -459,7 +459,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             num(t.estimate, places),
             num(t.se, places),
             num(t.t, places),
-            p_label(t.p)
+            crate::explain::p_inline(t.p)
         ),
         rocky: crate::rocky::count_start(),
     }
@@ -731,7 +731,7 @@ fn measure_card(f: &LmFacts, m: Measure, places: usize) -> Option<Card> {
                     caption: "LR χ² against Poisson".into(),
                     text: format!(
                         "Twice the gap between this model's log likelihood and a Poisson model's of the same formula, on 1 degree of freedom. Its p-value is halved, as the Poisson model sits on the edge of the negative binomial (theta at infinity): {}.",
-                        p_label(p)
+                        crate::explain::p_inline(p)
                     ),
                 });
             }

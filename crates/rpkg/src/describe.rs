@@ -167,7 +167,7 @@ impl Description {
             }
         };
         line("Published", &p.published);
-        line("Licence", &p.license);
+        line("License", &p.license);
         line("Maintainer", &p.maintainer);
         line("Authors", &p.authors);
         line(

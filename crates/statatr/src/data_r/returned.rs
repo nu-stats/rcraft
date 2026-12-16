@@ -2515,7 +2515,7 @@ impl Session {
                     return Err(no(format!("display: as {colour} is not a style Stata has")));
                 }
                 i = i + 2 + (after.len() - next.len()) + colour.len();
-                out.caveat("as/in colours are left out: R prints plain text");
+                out.caveat("as/in colors are left out: R prints plain text");
                 continue;
             }
             // `display 3 = 4` and `display = 4`: the = is dropped before an expression

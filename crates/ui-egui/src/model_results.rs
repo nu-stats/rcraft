@@ -105,6 +105,20 @@ fn checks_section(
     clicked: &mut Option<(Topic, egui::Rect)>,
 ) {
     let Some(summary) = checks::summary(facts) else {
+        // none on purpose (a weighted model): say why, so nothing seems lost
+        if let Some(note) = checks::skipped_note(facts) {
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                dot(ui, pal.dim);
+                ui.label(
+                    RichText::new("Model checks")
+                        .font(look::bold(ui.ctx(), 15.0))
+                        .color(pal.text),
+                );
+                ui.label(RichText::new(note).color(pal.dim));
+            });
+        }
         return;
     };
     let open_id = id.with("checks-open");

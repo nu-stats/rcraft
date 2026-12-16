@@ -4,7 +4,7 @@ Guide {
     points: &[
         p(
             "In R",
-            "stata_lasso_run standardises the predictors (divisor N), centres the outcome and \
+            "stata_lasso_run standardizes the predictors (divisor N), centers the outcome and \
              solves the lasso along Stata's grid by cyclic coordinate descent with Stata's \
              stopping rule (for logit, probit and Poisson by Newton steps with coordinate \
              descent, to the optimum), then selects lambda as Stata 19 does: none, BIC, \

@@ -1312,7 +1312,11 @@ local({
   # name its family as `binomial(link = "logit")` with constant arguments.
   lm_model <- function(v) {
     model_of(v, "lm", "lm", function(m) {
-      isTRUE(all.equal(unname(stats::residuals(m)), unname(v$residuals)))
+      r <- stats::residuals(m)
+      w <- m$weights
+      # summary.lm keeps weighted residuals, without the rows of weight 0
+      if (!is.null(w)) r <- (sqrt(w) * r)[w != 0]
+      isTRUE(all.equal(unname(r), unname(v$residuals)))
     })
   }
   glm_model <- function(v) {
@@ -1389,7 +1393,9 @@ local({
     if (is.null(found)) return(character())
     m <- found$m
     out <- c(line("object", word(found$obj)), line("call", found$call))
-    if (!is.null(m$weights) || !is.null(m$offset) || m$rank < 1L) return(out)
+    if (!is.null(m$weights)) return(c(out, line("skipped", "weights")))
+    if (!is.null(m$offset)) return(c(out, line("skipped", "offset")))
+    if (m$rank < 1L) return(out)
     e <- stats::residuals(m)
     n <- length(e)
     p <- m$rank

@@ -21,7 +21,7 @@ Guide {
         ),
         p(
             "Look",
-            "The graph is drawn by ggplot2, so it looks like R's; colours, markers and the \
+            "The graph is drawn by ggplot2, so it looks like R's; colors, markers and the \
              like are not carried over. Labels are the variable's label or name, a factor \
              level's value label or g=2.",
         ),

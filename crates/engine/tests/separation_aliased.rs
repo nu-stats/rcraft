@@ -170,3 +170,26 @@ fn a_redundant_predictor_is_explained_and_its_predictions_run() {
         "{text}"
     );
 }
+
+/// Sweep N9: a weighted linear model says why it has no Model checks.
+#[test]
+fn a_weighted_model_says_why_it_has_no_checks() {
+    let Some(mut e) = engine() else { return };
+    let (ok, _, _) = run(
+        &mut e,
+        "set.seed(9); wt <- data.frame(x = rnorm(50), w = runif(50, 1, 3)); \
+         wt$y <- 2 + wt$x + rnorm(50)",
+    );
+    assert_eq!(ok, Some(Outcome::Ok));
+    let (_, _, f) = run(&mut e, "summary(lm(y ~ x, wt, weights = w))");
+    let f = f.unwrap_or_default();
+    assert!(f.checks.is_empty());
+    assert_eq!(f.checks_skipped, "weights");
+    let note = rcraft_engine::checks::skipped_note(&f).unwrap_or_default();
+    assert!(note.contains("weighted model"), "{note}");
+    // an unweighted model still gets its checks, and no note
+    let (_, _, g) = run(&mut e, "summary(lm(y ~ x, wt))");
+    let g = g.unwrap_or_default();
+    assert!(!g.checks.is_empty());
+    assert!(rcraft_engine::checks::skipped_note(&g).is_none());
+}

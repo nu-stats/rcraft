@@ -234,7 +234,7 @@ pub const SEM: Spec = Spec {
         },
         Widget::Check {
             id: "standardized",
-            label: "Standardised estimates",
+            label: "Standardized estimates",
             default: true,
             hint: "Adds the columns Std.lv (latent variables with variance 1) and Std.all \
                    (every variable standardised, as Stata's standardized option).",

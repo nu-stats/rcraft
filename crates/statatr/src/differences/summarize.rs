@@ -9,7 +9,7 @@ Guide {
         ),
         p(
             "Percentiles",
-            "With detail, Stata's rule: x[ceil(np)], or the mean of the two neighbours \
+            "With detail, Stata's rule: x[ceil(np)], or the mean of the two neighbors \
              when np is whole, which is R's quantile type 2, not R's default type 7.",
         ),
         p(

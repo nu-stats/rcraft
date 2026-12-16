@@ -41,10 +41,10 @@ const fn number_var(label: &'static str, required: bool, hint: &'static str) -> 
 
 const GROUP: Widget = Widget::Variable {
     id: "g",
-    label: "Colour or split by",
+    label: "Color or split by",
     kinds: GROUPS,
     required: false,
-    hint: "Optional: one group per colour.",
+    hint: "Optional: one group per color.",
 };
 
 /// The title in R, or `fallback` when none was typed.
@@ -466,7 +466,7 @@ const HEAT_SHOWS: &[Opt] = &[
     },
     Opt {
         value: "values",
-        label: "The values, row by row (each variable standardised)",
+        label: "The values, row by row (each variable standardized)",
     },
 ];
 
@@ -491,7 +491,7 @@ const HEAT_COLOURS: &str = "grDevices::hcl.colors(21, \"Blue-Red 3\")";
 pub const HEATMAP: Spec = Spec {
     entry: "Heatmap",
     menu: "Graphs > Several variables > Heatmap",
-    about: "A grid of coloured cells: the correlation of each pair of the chosen number \
+    about: "A grid of colored cells: the correlation of each pair of the chosen number \
             variables, or each row's values with every variable standardised (blue below its \
             mean, red above). Variables can be put in order of how alike they are.",
     widgets: &[
@@ -564,7 +564,7 @@ fn heatmap_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
              if (n <= 60) graphics::axis(2, seq_len(n), rev(rownames(d)), las = 1, tick = FALSE, \
              cex.axis = 0.8)\n  \
              invisible(m)\n}})({data})",
-            title(a, "Standardised values (blue below the mean, red above)"),
+            title(a, "Standardized values (blue below the mean, red above)"),
         )
     } else {
         let method = a.choice("method");
@@ -735,11 +735,11 @@ const STATS: &[Opt] = &[
 const PALETTES: &[Opt] = &[
     Opt {
         value: "none",
-        label: "ggplot2's own colours",
+        label: "ggplot2's own colors",
     },
     Opt {
         value: "viridis",
-        label: "Viridis (colour-blind friendly; any variable)",
+        label: "Viridis (color-blind friendly; any variable)",
     },
     Opt {
         value: "set1",
@@ -1046,7 +1046,7 @@ fn builder_check(a: &Args) -> Vec<Problem> {
         if !(colour || fill) {
             out.push(Problem::new(
                 "palette",
-                "Colours are chosen for a variable: pick one for Colour by or Fill by.",
+                "Colors are chosen for a variable: pick one for Color by or Fill by.",
             ));
         } else if (numeric("colour") || numeric("fill"))
             && (a.choice("palette") == "grey"
@@ -1272,8 +1272,8 @@ pub const PLOT_BUILDER: Spec = Spec {
         any_var("y", "Vertical axis (y)", ""),
         any_var(
             "colour",
-            "Colour by",
-            "Optional: the outline or point colour.",
+            "Color by",
+            "Optional: the outline or point color.",
         ),
         any_var(
             "fill",
@@ -1283,7 +1283,7 @@ pub const PLOT_BUILDER: Spec = Spec {
         any_var(
             "group",
             "Group by",
-            "Optional: one line or box per group without a colour.",
+            "Optional: one line or box per group without a color.",
         ),
         Widget::Choice {
             id: "method",
@@ -1345,10 +1345,10 @@ pub const PLOT_BUILDER: Spec = Spec {
         },
         Widget::Choice {
             id: "palette",
-            label: "Colour palette",
+            label: "Color palette",
             options: PALETTES,
             default: "none",
-            hint: "For the variable chosen under Colour by or Fill by. A Brewer palette for \
+            hint: "For the variable chosen under Color by or Fill by. A Brewer palette for \
                    categories holds 8 to 12 colours; with more categories, use Viridis.",
         },
         Widget::Choice {
@@ -1971,7 +1971,7 @@ mod tests {
         assert!(
             pb(&base(&[("extra", "geom_hline(yintercept = 1)")]), &[]).starts_with("no problem")
         );
-        assert!(pb(&base(&[("palette", "viridis")]), &[]).contains("pick one for Colour by"));
+        assert!(pb(&base(&[("palette", "viridis")]), &[]).contains("pick one for Color by"));
         assert!(
             pb(&base(&[("palette", "set1"), ("colour", "age")]), &[]).contains("category variable")
         );

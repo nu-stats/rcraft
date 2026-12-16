@@ -120,11 +120,11 @@ impl PortableOffer {
             offer.pin.host()
         ));
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("R's licence: GPL-2 | GPL-3.").color(pal.dim));
+            ui.label(RichText::new("R's license: GPL-2 | GPL-3.").color(pal.dim));
             let label = if self.show_licence {
-                "Hide the licence"
+                "Hide the license"
             } else {
-                "Show the licence"
+                "Show the license"
             };
             if crate::look::link(ui, label).clicked() {
                 self.show_licence = !self.show_licence;

@@ -364,7 +364,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             num(t.estimate, places),
             num(t.se, places),
             num(t.t, places),
-            p_label(t.p)
+            crate::explain::p_inline(t.p)
         ),
         rocky: crate::rocky::start(),
     }

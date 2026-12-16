@@ -137,7 +137,7 @@ pub fn parse_github(spec: &str) -> Result<Provider, String> {
     };
     if !is_github_owner(owner) {
         return Err(format!(
-            "\"{owner}\" is not a GitHub user or organisation name."
+            "\"{owner}\" is not a GitHub user or organization name."
         ));
     }
     if !is_github_repo(repo) {
