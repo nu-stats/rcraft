@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 
 use rcraft_rcodegen::dialog_help::for_spec;
 use rcraft_rcodegen::package_manual::Manual;
+pub use rcraft_report::pdf::Face as PdfFace;
 pub use rcraft_report::pdf::Written;
 use rcraft_report::pdf::{
     self, Document, Grid, Heading, Item, ManualTopic, PackageManual, Para, Picture, Run, Style,

@@ -58,6 +58,10 @@ impl Platform for Desktop {
         None
     }
 
+    fn pdf_fonts() -> Result<(), String> {
+        Ok(())
+    }
+
     /// Finds R and starts the engine on another thread, so the window opens
     /// at once and shows "Starting R…" meanwhile.
     fn start_engine(folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {

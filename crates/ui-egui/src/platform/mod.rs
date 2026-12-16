@@ -69,6 +69,11 @@ pub(crate) trait Platform {
     /// first call starts the download and answers `None`, and the window is
     /// drawn again when it arrives. The desktop carries every picture.
     fn manual_picture(name: &str) -> Option<Vec<u8>>;
+
+    /// Whether the PDF writer has its fonts. The desktop carries them; the
+    /// browser edition (`lazy-fonts`) fetches them on the first ask, and
+    /// answers with what to tell the user until they have come.
+    fn pdf_fonts() -> Result<(), String>;
 }
 
 /// See [`Platform::copy_picture`].
@@ -104,4 +109,9 @@ pub(crate) fn each_frame(engine: &Engine) {
 /// See [`Platform::manual_picture`].
 pub(crate) fn manual_picture(name: &str) -> Option<Vec<u8>> {
     Current::manual_picture(name)
+}
+
+/// See [`Platform::pdf_fonts`].
+pub(crate) fn pdf_fonts() -> Result<(), String> {
+    Current::pdf_fonts()
 }

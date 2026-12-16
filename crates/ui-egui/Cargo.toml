@@ -51,6 +51,7 @@ web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "HtmlAnchorE
 [features]
 # See rcraft-engine: the manual's pictures stay out of the program.
 lazy-pictures = ["rcraft-engine/lazy-pictures"]
+lazy-fonts = ["rcraft-engine/lazy-fonts"]
 
 [lints]
 workspace = true

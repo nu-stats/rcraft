@@ -280,6 +280,20 @@ pub fn build(args: &[String]) -> Result {
         &site.join("manual"),
     )?;
 
+    // the PDF writer's fonts stay out of the program too (the `lazy-fonts`
+    // feature) and are fetched from here when a PDF is asked for (P8.5.4d)
+    let fonts = site.join("fonts");
+    std::fs::create_dir_all(&fonts).map_err(|e| format!("{}: {e}", fonts.display()))?;
+    for name in [
+        "NotoSans-Regular.ttf",
+        "NotoSans-Bold.ttf",
+        "NotoSans-Italic.ttf",
+        "NotoSansMono-Regular.ttf",
+    ] {
+        let from = root().join("assets").join("fonts").join("noto").join(name);
+        std::fs::copy(&from, fonts.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
+    }
+
     let index = site.join("index.html");
     std::fs::write(&index, INDEX_HTML).map_err(|e| format!("{}: {e}", index.display()))?;
     let program = site.join("rcraft_web_bg.wasm");

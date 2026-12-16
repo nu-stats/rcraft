@@ -15,5 +15,10 @@ layer = 3
 rcraft-core.workspace = true
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
+[features]
+# The font files are not compiled in: the browser edition fetches them
+# (`Face::provide`), so they stay out of its program (P8.5.4d).
+lazy-fonts = []
+
 [lints]
 workspace = true

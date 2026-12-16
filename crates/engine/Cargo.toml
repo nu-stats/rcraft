@@ -30,6 +30,8 @@ rcraft-statatr.workspace = true
 # P8.5.4c: leave the manual's pictures (about 4 MB of PNG files) out of the
 # program; the browser edition downloads each one when a page shows it.
 lazy-pictures = []
+# The same for the PDF writer's fonts.
+lazy-fonts = ["rcraft-report/lazy-fonts"]
 
 [lints]
 workspace = true
