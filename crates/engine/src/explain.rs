@@ -563,6 +563,106 @@ pub(crate) fn codes_note(f: &LmFacts) -> String {
     }
 }
 
+/// Whether a logistic or count model's term runs off toward infinity
+/// (sweep 2026-12-15, N2): R's numbers are not finite, or the standard error
+/// is over 5 on the log scale for a typical change (an SD; a step of 1 for a
+/// group or a 0/1 variable). Separation, or a group with all zeros, does
+/// this: the ratio, its interval and p then say nothing.
+pub(crate) fn unpinned(t: &TermFacts) -> bool {
+    let scale = t.sd.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+    !(t.estimate.is_finite() && t.se.is_finite()) || t.se * scale > 5.0
+}
+
+/// The terms that run off toward infinity, as a sentence after a reading
+/// (N2): " The data can't pin down x and z: …". Empty when none.
+pub(crate) fn unpinned_note(f: &LmFacts) -> String {
+    let lost: Vec<String> = f.slopes().filter(|t| unpinned(t)).map(term_words).collect();
+    if lost.is_empty() {
+        return String::new();
+    }
+    let (them, runs) = if lost.len() == 1 {
+        ("it", "its estimate runs")
+    } else {
+        ("them", "their estimates run")
+    };
+    format!(
+        " The data can't pin down {}: {runs} off toward infinity, so the figure leaves {them} out. The usual cause is separation, where some values give only one outcome (or only zeros); see Model checks.",
+        and_list(&lost)
+    )
+}
+
+/// The terms R dropped as redundant, as a sentence after a reading (sweep
+/// 2026-12-15, N3). Empty when none.
+pub(crate) fn aliased_note(f: &LmFacts) -> String {
+    let words: Vec<String> = f.aliased.iter().map(|a| f.plain_name(a)).collect();
+    // R's own name stays as it is at the start of a sentence; plain words get a capital
+    let raw_first = words.first().is_some_and(|w| f.aliased.contains(w));
+    let start = |s: &str| if raw_first { s.to_string() } else { capital(s) };
+    match words.as_slice() {
+        [] => String::new(),
+        [one] => format!(
+            " {} was left out: it is an exact combination of the other predictors, so it adds nothing they don't already say (NA in the table).",
+            start(one)
+        ),
+        many => format!(
+            " {} were left out: each is an exact combination of the other predictors, so they add nothing the others don't already say (NA in the table).",
+            start(&and_list(many))
+        ),
+    }
+}
+
+/// The card of a term R dropped as redundant (N3): why its row is NA, and
+/// what to do.
+fn aliased_card(f: &LmFacts, name: &str) -> Card {
+    let words = f.plain_name(name);
+    let context = if words == name {
+        in_model(f)
+    } else {
+        format!("{name} · {}", in_model(f))
+    };
+    let r_name = name;
+    let name = words.as_str();
+    let start = |s: &str| {
+        if name == r_name {
+            s.to_string()
+        } else {
+            capital(s)
+        }
+    };
+    Card {
+        title: start(name),
+        context,
+        badge: None,
+        lead: format!(
+            "{} was left out of the model: it adds nothing new.",
+            start(name)
+        ),
+        readings: vec![Reading {
+            value: "NA".into(),
+            caption: "No estimate".into(),
+            text: format!(
+                "{} is an exact combination of the other predictors (a copy, a multiple, or a sum of them), so the data can't tell its effect apart from theirs. R drops it and fits the model without it; the other numbers are the same as if it were never there.",
+                start(name)
+            ),
+        }],
+        table: None,
+        notes: vec![Note {
+            tone: Tone::Plain,
+            lead: "What to do:".into(),
+            text: format!(
+                "take {name} out of the model, or the predictor it repeats. If it shouldn't repeat anything, check how it was made."
+            ),
+        }],
+        read_more: manual("Coefficients"),
+        elsewhere: ELSEWHERE,
+        sources: vec![GELMAN_HILL],
+        actions: Vec::new(),
+        picture: None,
+        raw: format!("{r_name}: not defined because of singularities (R's words)."),
+        rocky: String::new(),
+    }
+}
+
 /// How a term is named in a list of rows: its label in full, or R's name.
 pub(crate) fn row_name(t: &TermFacts) -> String {
     if t.label.is_empty() {
@@ -664,6 +764,11 @@ pub fn apa_line(f: &LmFacts, t: &TermFacts, places: usize) -> String {
 
 /// The card for `topic`, or `None` when the model has no such number.
 pub fn card(f: &LmFacts, topic: &Topic, places: usize) -> Option<Card> {
+    if let Topic::Term(name) | Topic::Stars(name) = topic {
+        if f.aliased.contains(name) {
+            return Some(aliased_card(f, name));
+        }
+    }
     if f.is_zeroinfl() || f.is_zero_part() {
         return crate::zeroinfl::card(f, topic, places);
     }

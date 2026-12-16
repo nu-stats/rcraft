@@ -12,9 +12,9 @@
 
 use crate::explain::{
     apa_p, capital, card_step, count_words, how_often, in_model, link_lead, num, p_label,
-    predictors, response_words, rows, stars_card, term_words, unit, whole, Card, Elsewhere,
-    LmFacts, ManualLink, Measure, Note, Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA,
-    GELMAN_HILL,
+    predictors, response_words, rows, stars_card, term_words, unit, unpinned, whole, Card,
+    Elsewhere, LmFacts, ManualLink, Measure, Note, Reading, TermFacts, Tone, Topic, ALTMAN, APA,
+    ASA, GELMAN_HILL,
 };
 use crate::logit::{unit_note, AGRESTI, AKAIKE, BURNHAM};
 
@@ -239,7 +239,15 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let n = rows(f);
     let down = t.estimate < 0.0;
     let numeric = t.sd.is_some() || unit(&t.label).is_some();
-    let lead = if null {
+    // a group with all zeros: the estimate runs off toward infinity, so its
+    // rate ratio, interval and p say nothing (sweep 2026-12-15, N2)
+    let lost = unpinned(t);
+    let lead = if lost {
+        format!(
+            "The data can't pin down the link between {x} and {}: the estimate runs off toward infinity.",
+            what(f)
+        )
+    } else if null {
         format!("No clear link between {x} and {}.", what(f))
     } else {
         let tail = format!(
@@ -251,7 +259,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     };
     let step = card_step(t, numeric);
     let mut readings = Vec::new();
-    let rr = t.rate_ratio();
+    let rr = t.rate_ratio().filter(|_| !lost);
     if let Some((r, lo, hi)) = rr {
         let (lo, hi) = (ratio(lo, places), ratio(hi, places));
         readings.push(Reading {
@@ -271,12 +279,16 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     }
     readings.push(Reading {
         value: p_label(t.p),
-        caption: if null {
+        caption: if lost {
+            "Not to be trusted".into()
+        } else if null {
             "Not significant".into()
         } else {
             "Significant".into()
         },
-        text: if null {
+        text: if lost {
+            "With an estimate this unsteady, the p-value says nothing. The usual cause is a group with only zeros, or separation in the zero part.".to_string()
+        } else if null {
             format!(
                 "The data can't rule out no link. {} rows may be too few to see a small one.",
                 capital(&n)

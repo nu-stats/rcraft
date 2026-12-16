@@ -396,6 +396,9 @@ local({
                          num(meanx), label_of(name)))
     }
     out <- c(out, tryCatch(var_lines(model_vars(tt), d, num, word, line), error = function(e) character()))
+    # N3: the terms R dropped as redundant (NA in the table), by name
+    al <- v$aliased
+    if (is.logical(al) && !is.null(names(al))) for (a in utils::head(names(al)[al %in% TRUE], 50L)) out <- c(out, line("aliased", word(a)))
     # P8.7.3: what the Visualizations shelf draws a prediction from: the
     # coefficients' covariance (sigma^2 times the unscaled one), and each
     # predictor's range in the data frame
@@ -563,6 +566,9 @@ local({
       }
     }
     out <- c(out, tryCatch(var_lines(model_vars(tt), d, num, word, line), error = function(e) character()))
+    # N3: the terms R dropped as redundant (NA in the table), by name
+    al <- v$aliased
+    if (is.logical(al) && !is.null(names(al))) for (a in utils::head(names(al)[al %in% TRUE], 50L)) out <- c(out, line("aliased", word(a)))
     # P8.7o step 3: what the Visualizations shelf draws a chance from, as
     # lm_facts() sends it: the coefficients' covariance and each numeric
     # predictor's range in the data frame; a Poisson model's shelf also
