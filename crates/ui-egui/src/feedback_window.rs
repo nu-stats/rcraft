@@ -15,6 +15,8 @@ pub struct FeedbackWindow {
     place: String,
     text: String,
     notes: Vec<Note>,
+    /// Why the notes file could not be read, when it could not.
+    problem: Option<String>,
     message: Option<String>,
     /// A note whose Remove waits for a yes.
     confirm: Option<u32>,
@@ -28,6 +30,7 @@ impl Default for FeedbackWindow {
             place: String::new(),
             text: String::new(),
             notes: Vec::new(),
+            problem: None,
             message: None,
             confirm: None,
         }
@@ -44,11 +47,26 @@ impl FeedbackWindow {
         if self.text.trim().is_empty() {
             self.place = place.to_string();
         }
-        self.notes = file.map(feedback::load).unwrap_or_default();
+        self.reload(file);
     }
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Reads the notes again; a file that cannot be read is kept as it is and
+    /// the window says why instead of "No notes yet".
+    fn reload(&mut self, file: Option<&Path>) {
+        match file.map(feedback::load_checked).transpose() {
+            Ok(notes) => {
+                self.notes = notes.unwrap_or_default();
+                self.problem = None;
+            }
+            Err(e) => {
+                self.notes = Vec::new();
+                self.problem = Some(e);
+            }
+        }
     }
 
     /// The notes as last read.
@@ -76,7 +94,7 @@ impl FeedbackWindow {
                     note.id
                 ));
                 self.text.clear();
-                self.notes = feedback::load(file);
+                self.reload(Some(file));
             }
             Err(e) => self.message = Some(format!("Not saved: {e}")),
         }
@@ -87,7 +105,7 @@ impl FeedbackWindow {
             Ok(()) => format!("Note {id} removed."),
             Err(e) => format!("Not removed: {e}"),
         });
-        self.notes = feedback::load(file);
+        self.reload(Some(file));
     }
 
     pub fn show(&mut self, ctx: &egui::Context, file: Option<PathBuf>) {
@@ -130,10 +148,14 @@ impl FeedbackWindow {
                 .desired_width(f32::INFINITY),
         );
         ui.horizontal(|ui| {
-            let can = !self.text.trim().is_empty();
+            let can = !self.text.trim().is_empty() && self.problem.is_none();
             if ui
                 .add_enabled(can, egui::Button::new("Save note"))
-                .on_disabled_hover_text("Type the note first")
+                .on_disabled_hover_text(if self.problem.is_some() {
+                    "The notes file cannot be read, so nothing is saved over it"
+                } else {
+                    "Type the note first"
+                })
                 .clicked()
             {
                 self.save(file);
@@ -158,6 +180,15 @@ impl FeedbackWindow {
             );
         }
         ui.separator();
+        if let Some(p) = &self.problem {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!(
+                    "{p} The file was left as it is; fix or move it, then open this window again."
+                ),
+            );
+            return;
+        }
         if self.notes.is_empty() {
             ui.label(RichText::new("No notes yet.").weak());
             return;
@@ -236,6 +267,34 @@ mod tests {
         for f in [Some(file.clone()), None] {
             let _ = ctx.run(egui::RawInput::default(), |ctx| w.show(ctx, f.clone()));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_notes_file_is_said_and_kept() {
+        let dir = std::env::temp_dir().join(format!("rcraft-feedback-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(feedback::FILE);
+        let old = b"## 1 | 2026-12-05 | Missing | new\nCaf\xe9\n";
+        std::fs::write(&file, old).unwrap();
+        let mut w = FeedbackWindow::default();
+        w.open(Some(&file), "");
+        assert!(w
+            .problem
+            .as_deref()
+            .is_some_and(|p| p.contains("not UTF-8")));
+        w.set_text(Kind::Missing, "a new note");
+        w.save(Some(&file));
+        assert!(w
+            .message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("Not saved")));
+        assert_eq!(std::fs::read(&file).unwrap(), old);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            w.show(ctx, Some(file.clone()))
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -184,13 +184,33 @@ fn one_line(s: &str) -> String {
 
 /// The notes in the file, oldest first; none when it is missing or unreadable.
 pub fn load(path: &Path) -> Vec<Note> {
-    let too_big = std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE);
-    if too_big {
-        return Vec::new();
+    load_checked(path).unwrap_or_default()
+}
+
+/// The notes in the file, oldest first. A missing file has none; a file that
+/// is there but cannot be read (not UTF-8, over 8 MB, or locked) is an error
+/// that says so, so that nothing writes over it.
+pub fn load_checked(path: &Path) -> Result<Vec<Note>, String> {
+    let name = path.display();
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("The notes file {name} cannot be read ({e}).")),
+        Ok(m) if m.len() > MAX_FILE => {
+            return Err(format!(
+                "The notes file {name} is over 8 MB, so RCraft does not read it."
+            ))
+        }
+        Ok(_) => {}
     }
-    std::fs::read_to_string(path)
-        .map(|t| parse(&t))
-        .unwrap_or_default()
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("The notes file {name} cannot be read ({e})."))?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        format!(
+            "The notes file {name} is not UTF-8 text (was it saved from another editor?), \
+             so RCraft cannot read it."
+        )
+    })?;
+    Ok(parse(&text))
 }
 
 fn save(path: &Path, notes: &[Note]) -> Result<(), String> {
@@ -206,7 +226,7 @@ pub fn add(path: &Path, kind: Kind, place: &str, text: &str, date: &str) -> Resu
     if text.is_empty() {
         return Err("The note is empty.".into());
     }
-    let mut notes = load(path);
+    let mut notes = load_checked(path)?;
     let id = notes
         .iter()
         .map(|n| n.id)
@@ -227,7 +247,7 @@ pub fn add(path: &Path, kind: Kind, place: &str, text: &str, date: &str) -> Resu
 
 /// Takes a note out of the file.
 pub fn remove(path: &Path, id: u32) -> Result<(), String> {
-    let mut notes = load(path);
+    let mut notes = load_checked(path)?;
     let before = notes.len();
     notes.retain(|n| n.id != id);
     if notes.len() == before {
@@ -339,6 +359,25 @@ mod tests {
             MAX_NOTE
         );
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_written_over() {
+        // Windows-1252 text (an "é" as the single byte 0xE9), as Notepad can save it
+        let f = temp("cp1252");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let old = b"# RCraft feedback\n\n## 1 | 2026-12-05 | Missing | new\nCaf\xe9 mode\n";
+        std::fs::write(&f, old).unwrap();
+        assert!(load_checked(&f).unwrap_err().contains("not UTF-8"));
+        assert!(add(&f, Kind::Missing, "", "new note", "2026-12-06").is_err());
+        assert!(remove(&f, 1).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), old, "the file was left alone");
+        // a missing file is simply empty, and the first note makes it
+        let g = temp("missing");
+        assert_eq!(load_checked(&g), Ok(Vec::new()));
+        assert!(add(&g, Kind::Missing, "", "first", "2026-12-06").is_ok());
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+        let _ = std::fs::remove_dir_all(g.parent().unwrap());
     }
 
     #[test]
