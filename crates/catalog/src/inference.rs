@@ -379,8 +379,16 @@ pub const FISHER: Spec = Spec {
         }
     },
     code: |a, _| {
+        // a big table is too much to count exactly (R's "FEXACT error"):
+        // then the p-value is simulated, and the output says so
         format!(
-            "stats::fisher.test(table({d}[[{r}]], {d}[[{c}]]))",
+            "local({{\n  tab <- table({d}[[{r}]], {d}[[{c}]])\n  \
+             tryCatch(stats::fisher.test(tab), error = function(e) {{\n    \
+             if (!grepl(\"FEXACT\", conditionMessage(e))) stop(e)\n    \
+             message(\"The table is too big (\", nrow(tab), \" by \", ncol(tab), \
+             \") to count every possible table, so the p-value is simulated from 10,000 \
+             random tables with the same totals.\")\n    \
+             stats::fisher.test(tab, simulate.p.value = TRUE, B = 10000)\n  }})\n}})",
             d = a.data(),
             r = a.var_string("row").unwrap_or_default(),
             c = a.var_string("col").unwrap_or_default(),
@@ -992,10 +1000,10 @@ mod tests {
             code(&VARIANCE, &[("y", "after"), ("g", "arm")]).contains("Brown-Forsythe"),
             "the default is Brown-Forsythe"
         );
-        assert_eq!(
-            code(&FISHER, &[("row", "smoker"), ("col", "arm")]),
-            "stats::fisher.test(table(`my data`[[\"smoker\"]], `my data`[[\"arm\"]]))"
-        );
+        let fisher = code(&FISHER, &[("row", "smoker"), ("col", "arm")]);
+        assert!(fisher.contains("tab <- table(`my data`[[\"smoker\"]], `my data`[[\"arm\"]])"));
+        assert!(fisher.contains("tryCatch(stats::fisher.test(tab)"));
+        assert!(fisher.contains("simulate.p.value = TRUE"));
         assert!(message(&FISHER, &[("row", "arm"), ("col", "arm")]).contains("different"));
     }
 

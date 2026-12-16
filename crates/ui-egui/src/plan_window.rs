@@ -20,6 +20,46 @@ pub struct PlanData<'a> {
     pub rows: usize,
     /// The columns' labels in the data (column, label), for their plain words.
     pub labels: Vec<(String, String)>,
+    /// The data itself, when it has come over: what a column holds (a
+    /// treatment of 0 and 1, a number with many values) shapes the plan.
+    pub table: Option<&'a rcraft_rdata::Table>,
+}
+
+/// What the data holds in these columns: how many different values (up to a
+/// cap), and whether only 0 and 1. Numbers and TRUE/FALSE only.
+fn seen_in(table: &rcraft_rdata::Table, names: &[&str]) -> Vec<plan::Seen> {
+    use rcraft_rdata::Data;
+    const CAP: usize = 1000;
+    let mut out = Vec::new();
+    for name in names.iter().filter(|n| !n.is_empty()) {
+        let Some(c) = table.columns.iter().find(|c| c.name == *name) else {
+            continue;
+        };
+        let mut vals: Vec<f64> = match &c.data {
+            Data::Int(v) => v
+                .iter()
+                .filter(|&&x| x != rcraft_rdata::INT_NA)
+                .map(|&x| f64::from(x))
+                .collect(),
+            Data::Double(v) => v
+                .iter()
+                .copied()
+                .filter(|x| !rcraft_rdata::is_na(*x) && !x.is_nan())
+                .collect(),
+            Data::Logical(_) => vec![0.0, 1.0],
+            _ => continue,
+        };
+        vals.sort_by(f64::total_cmp);
+        vals.dedup();
+        out.push(plan::Seen {
+            name: (*name).to_string(),
+            distinct: vals.len().min(CAP),
+            zero_one: vals
+                .iter()
+                .all(|x| x.abs() < 1e-12 || (x - 1.0).abs() < 1e-12),
+        });
+    }
+    out
 }
 
 /// What the window asks the app to do.
@@ -192,7 +232,11 @@ impl PlanWindow {
             a.others.clear();
         }
         a.words_from(data.map_or(&[][..], |d| d.labels.as_slice()));
-        self.plan = Some(plan::plan(&a, data.map(|d| d.ctx)));
+        let seen = data
+            .and_then(|d| d.table)
+            .map(|t| seen_in(t, &[&a.group]))
+            .unwrap_or_default();
+        self.plan = Some(plan::plan_seen(&a, data.map(|d| d.ctx), &seen));
         self.made = Some(a);
     }
 
@@ -749,4 +793,38 @@ fn step_card(
             *out = Some(s.clone());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use rcraft_rdata::{Column, Data, Table, INT_NA};
+
+    fn column(name: &str, data: Data) -> Column {
+        Column {
+            name: name.into(),
+            class: String::new(),
+            attrs: Vec::new(),
+            dropped_attrs: 0,
+            data,
+        }
+    }
+
+    #[test]
+    fn seen_counts_values_and_spots_zero_one() {
+        let t = Table {
+            nrow: 4,
+            columns: vec![
+                column("tr", Data::Int(vec![0, 1, INT_NA, 1])),
+                column("dose", Data::Double(vec![0.5, 1.0, 2.5, 0.5])),
+                column("ok", Data::Logical(vec![1, 0, -1, 1])),
+                column("name", Data::Text(vec![None; 4])),
+            ],
+        };
+        let s = super::seen_in(&t, &["tr", "dose", "ok", "name", "", "gone"]);
+        let got: Vec<(&str, usize, bool)> = s
+            .iter()
+            .map(|s| (s.name.as_str(), s.distinct, s.zero_one))
+            .collect();
+        assert_eq!(got, [("tr", 2, true), ("dose", 3, false), ("ok", 2, true)]);
+    }
 }
