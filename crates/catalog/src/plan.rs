@@ -422,17 +422,39 @@ const FEW_GROUPS: u64 = 20;
 /// Below this many rows, two-group tests lean on the shape of the data.
 const SMALL: u64 = 30;
 
+/// More different values than this and a number is not split into groups
+/// for a table of shares or means (a row per value).
+const MANY_VALUES: usize = 10;
+
+/// What the data holds in one column: how many different values (counted up
+/// to a cap), and whether they are only 0 and 1. The window fills it from the
+/// data shown; it is never saved with a plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub name: String,
+    pub distinct: usize,
+    pub zero_one: bool,
+}
+
 /// The plan for these answers. `ctx` (the current data frame, if any) lets
 /// the checks pick only number columns where a dialog needs numbers.
 pub fn plan(a: &Answers, ctx: Option<&Context>) -> Plan {
+    plan_seen(a, ctx, &[])
+}
+
+/// The plan, also knowing what the data holds in some columns (`seen`): a
+/// treatment that is not 0 or 1 gets a regression rather than the treatment-
+/// effects dialog, and a number with many values is not split into a table.
+pub fn plan_seen(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> Plan {
     if a.design == Design::Series && !matches!(a.outcome, Outcome::Number | Outcome::Count) {
         // ARIMA and the other series dialogs take a number
-        let mut p = plan(
+        let mut p = plan_seen(
             &Answers {
                 design: Design::Once,
                 ..a.clone()
             },
             ctx,
+            seen,
         );
         p.cautions.push(
             "Rows of one series follow each other in time, so neighbors are alike and the \
@@ -443,10 +465,10 @@ pub fn plan(a: &Answers, ctx: Option<&Context>) -> Plan {
         return p;
     }
     let mut p = match a.aim {
-        Aim::Describe => describe(a, ctx),
-        Aim::Compare => compare(a, ctx),
-        Aim::Relate | Aim::Cause => relate(a, ctx),
-        Aim::Time => over_time(a, ctx),
+        Aim::Describe => describe(a, ctx, seen),
+        Aim::Compare => compare(a, ctx, seen),
+        Aim::Relate | Aim::Cause => relate(a, ctx, seen),
+        Aim::Time => over_time(a, ctx, seen),
     };
     if a.aim == Aim::Cause {
         p.cautions.push(
@@ -559,7 +581,7 @@ fn plan_of(main: Step) -> Plan {
 
 // ---- Describe ----
 
-fn describe(a: &Answers, ctx: Option<&Context>) -> Plan {
+fn describe(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> Plan {
     if a.design == Design::Series {
         return series(a, "A series is best seen first as a line over time.", ctx);
     }
@@ -572,7 +594,7 @@ fn describe(a: &Answers, ctx: Option<&Context>) -> Plan {
         return p;
     }
     if a.design == Design::Survey {
-        return survey_describe(a, ctx);
+        return survey_describe(a, ctx, seen);
     }
     match a.outcome {
         Outcome::Number | Outcome::Count => {
@@ -624,7 +646,9 @@ fn describe(a: &Answers, ctx: Option<&Context>) -> Plan {
     }
 }
 
-fn survey_describe(a: &Answers, ctx: Option<&Context>) -> Plan {
+fn survey_describe(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> Plan {
+    let (a, cut) = survey_split(a, ctx, seen);
+    let a = &a;
     let mut p = match a.outcome {
         _ if a.outcome == Outcome::YesNo && is_number(ctx, &a.y) => plan_of(survey_means(
             a,
@@ -639,15 +663,16 @@ fn survey_describe(a: &Answers, ctx: Option<&Context>) -> Plan {
             "Shares for the population the survey stands for.",
         )),
     };
+    p.cautions.extend(cut);
     p.cautions.push(survey_note());
     p
 }
 
 // ---- Compare ----
 
-fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
+fn compare(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> Plan {
     if a.design == Design::Series {
-        return over_time(a, ctx);
+        return over_time(a, ctx, seen);
     }
     if a.outcome == Outcome::Event {
         let mut p = plan_of(
@@ -676,6 +701,8 @@ fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
         return p;
     }
     if a.design == Design::Survey {
+        let (a, cut) = survey_split(a, ctx, seen);
+        let a = &a;
         let mut p = match a.outcome {
             _ if a.outcome == Outcome::YesNo && is_number(ctx, &a.y) => plan_of(survey_means(
                 a,
@@ -690,6 +717,7 @@ fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
                 "Shares in each group for the population, with a design-based test.",
             )),
         };
+        p.cautions.extend(cut);
         p.cautions.push(survey_note());
         return p;
     }
@@ -841,12 +869,12 @@ fn compare(a: &Answers, ctx: Option<&Context>) -> Plan {
 
 // ---- Relate, predict, cause ----
 
-fn relate(a: &Answers, ctx: Option<&Context>) -> Plan {
+fn relate(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> Plan {
     if a.design == Design::Series {
-        return over_time(a, ctx);
+        return over_time(a, ctx, seen);
     }
     if a.design == Design::Survey {
-        return survey_model(a, ctx);
+        return survey_model(a, ctx, seen);
     }
     if matches!(a.design, Design::Repeated | Design::Grouped) {
         return clustered(a);
@@ -890,7 +918,18 @@ fn relate(a: &Answers, ctx: Option<&Context>) -> Plan {
             p
         }
     };
-    if a.aim == Aim::Cause && a.outcome == Outcome::Number && !a.group.is_empty() {
+    let cause = a.aim == Aim::Cause && a.outcome == Outcome::Number && !a.group.is_empty();
+    let zero_one = treatment_zero_one(a, ctx, seen);
+    if cause && !zero_one {
+        p.cautions.push(format!(
+            "The treatment-effects dialog needs a treatment stored as 0 or 1 (or FALSE and \
+             TRUE), and {} holds other values, so the plan uses a regression with it as a \
+             predictor. For treatment effects, make a 0 or 1 column first (Data > Recode \
+             variable).",
+            a.group
+        ));
+    }
+    if cause && zero_one {
         // the treatment-effects dialog gives the average effect directly
         let simpler = p.main.clone();
         let method = if a.others.is_empty() { "ra" } else { "aipw" };
@@ -937,7 +976,7 @@ fn relate(a: &Answers, ctx: Option<&Context>) -> Plan {
 
 // ---- Change over time ----
 
-fn over_time(a: &Answers, ctx: Option<&Context>) -> Plan {
+fn over_time(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> Plan {
     match a.design {
         Design::Series => series(
             a,
@@ -945,7 +984,7 @@ fn over_time(a: &Answers, ctx: Option<&Context>) -> Plan {
             ctx,
         ),
         Design::Repeated | Design::Grouped => clustered(a),
-        Design::Survey => survey_model(a, ctx),
+        Design::Survey => survey_model(a, ctx, seen),
         Design::Once => {
             let mut p = relate(
                 &Answers {
@@ -955,6 +994,7 @@ fn over_time(a: &Answers, ctx: Option<&Context>) -> Plan {
                     ..a.clone()
                 },
                 ctx,
+                seen,
             );
             p.cautions.push(
                 "With one measurement per person, the model compares people measured at \
@@ -1159,14 +1199,16 @@ fn clustered(a: &Answers) -> Plan {
 
 // ---- Surveys ----
 
-fn survey_model(a: &Answers, ctx: Option<&Context>) -> Plan {
+fn survey_model(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> Plan {
     let categories = matches!(a.outcome, Outcome::Categories | Outcome::Ordered)
         || (a.outcome == Outcome::YesNo && ctx.is_some() && !is_number(ctx, &a.y));
     if categories {
+        let (a, cut) = survey_split(a, ctx, seen);
         let mut p = plan_of(survey_tables(
-            a,
+            &a,
             "Shares in each group for the population, with a design-based test.",
         ));
+        p.cautions.extend(cut);
         p.cautions.push(
             "RCraft's survey regression models a number, a 0 or 1, or a count; for categories \
              the table of shares and its test is the place to start."
@@ -1392,6 +1434,44 @@ fn events_note(a: &Answers) -> String {
     format!(
         "The model needs enough rows of the rarer outcome: about {PER_PREDICTOR} for each \
          predictor, so at least {least} here."
+    )
+}
+
+/// Whether the treatment is 0 or 1 (or TRUE/FALSE), as the treatment-effects
+/// dialog needs. Without the data, or a number not looked at, it may be.
+fn treatment_zero_one(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> bool {
+    match ctx.and_then(|c| c.column(&a.group)).map(|c| c.kind) {
+        None | Some(VarKind::Logical) => true,
+        Some(VarKind::Number) => seen
+            .iter()
+            .find(|s| s.name == a.group)
+            .is_none_or(|s| s.zero_one),
+        Some(_) => false,
+    }
+}
+
+/// The answers for a survey table or means split by the group, and a caution:
+/// a number with many values is left out of the split (a row per value).
+fn survey_split(a: &Answers, ctx: Option<&Context>, seen: &[Seen]) -> (Answers, Option<String>) {
+    let many = is_number(ctx, &a.group)
+        && seen
+            .iter()
+            .any(|s| s.name == a.group && s.distinct > MANY_VALUES);
+    if !many {
+        return (a.clone(), None);
+    }
+    let note = format!(
+        "{} is a number with many different values, so a table split by it would have a \
+         row for each value; the plan leaves the split out. To see shares by it, cut it into \
+         a few groups first (Data > Recode variable).",
+        a.group
+    );
+    (
+        Answers {
+            group: String::new(),
+            ..a.clone()
+        },
+        Some(note),
     )
 }
 
@@ -1769,5 +1849,70 @@ mod tests {
         assert!(p.main.stata.is_none());
         // the dialog's own checks refuse names not in the data
         assert!(p.main.code(&ctx(), Style::Base).is_err());
+    }
+
+    fn seen(name: &str, distinct: usize, zero_one: bool) -> Seen {
+        Seen {
+            name: name.into(),
+            distinct,
+            zero_one,
+        }
+    }
+
+    #[test]
+    fn treatment_effects_only_for_a_zero_one_treatment() {
+        let a = filled(Aim::Cause, Outcome::Number, Design::Once, Groups::Two);
+        let c = ctx();
+        // 0/1 in the data, or not looked at: the treatment-effects dialog
+        for s in [vec![seen("tutored", 2, true)], Vec::new()] {
+            let p = plan_seen(&a, Some(&c), &s);
+            assert_eq!(p.main.spec.entry, "Treatment effects");
+        }
+        // a number with other values: the regression, and why
+        let p = plan_seen(&a, Some(&c), &[seen("tutored", 40, false)]);
+        assert_eq!(p.main.spec.entry, "Linear model");
+        assert!(p.simpler.is_none());
+        assert!(p
+            .cautions
+            .iter()
+            .any(|c| c.contains("needs a treatment stored as 0 or 1")));
+        assert!(p.main.code(&c, Style::Base).is_ok());
+        // a factor never passes the dialog's 0/1 check
+        let f = Answers {
+            group: "group".into(),
+            ..a.clone()
+        };
+        assert_eq!(plan_seen(&f, Some(&c), &[]).main.spec.entry, "Linear model");
+    }
+
+    #[test]
+    fn a_survey_table_is_not_split_by_a_number_with_many_values() {
+        let c = ctx();
+        for aim in [Aim::Relate, Aim::Describe, Aim::Compare] {
+            let a = Answers {
+                group: "gpa".into(),
+                ..filled(aim, Outcome::Categories, Design::Survey, Groups::Two)
+            };
+            let many = plan_seen(&a, Some(&c), &[seen("gpa", 198, false)]);
+            assert_eq!(
+                many.main.spec.entry, "Survey proportions and tables",
+                "{aim:?}"
+            );
+            assert!(
+                many.cautions
+                    .iter()
+                    .any(|c| c.contains("gpa is a number with many")),
+                "{aim:?}"
+            );
+            assert!(many.main.code(&c, Style::Base).is_ok(), "{aim:?}");
+            let code = many.main.code(&c, Style::Base).unwrap_or_default();
+            assert!(!code.contains("gpa"), "{aim:?}: {code}");
+            // a few values: the split stays
+            let few = plan_seen(&a, Some(&c), &[seen("gpa", 4, false)]);
+            assert!(!few
+                .cautions
+                .iter()
+                .any(|c| c.contains("many different values")));
+        }
     }
 }

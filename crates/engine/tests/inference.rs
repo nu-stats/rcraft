@@ -553,3 +553,37 @@ fn test_statistics_are_the_textbook_formulas() {
         ),
     );
 }
+
+#[test]
+fn fisher_on_a_big_table_simulates_the_p_value() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    let (made, _) = run(
+        &mut e,
+        Source::Typed,
+        "big <- data.frame(a = rep(1:10, 30), b = rep(c(1:10, 10:1, 3:7, 7:3), 10))",
+    );
+    assert_eq!(made, Outcome::Ok);
+    let ctx = Context {
+        dataset: "big".into(),
+        frames: Vec::new(),
+        columns: ["a", "b"]
+            .into_iter()
+            .map(|name| ColumnInfo {
+                name: name.into(),
+                kind: VarKind::Number,
+            })
+            .collect(),
+    };
+    let mut values = FISHER.defaults(&ctx);
+    values.set_text("row", "a");
+    values.set_text("col", "b");
+    let code = FISHER
+        .generate(&ctx, &values, Style::Base)
+        .unwrap_or_default();
+    let (outcome, text) = run(&mut e, Source::Menu(FISHER.menu.into()), &code);
+    assert_eq!(outcome, Outcome::Ok, "{code}\n{text}");
+    assert!(!text.contains("FEXACT"), "{text}");
+    assert!(text.contains("simulated p-value"), "{text}");
+    assert!(text.contains("too big (10 by 10)"), "{text}");
+}

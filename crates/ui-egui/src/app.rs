@@ -2926,10 +2926,15 @@ impl App {
                 .dataset
                 .as_deref()
                 .and_then(|name| self.dialog_context(name));
+            // borrows only the engine field, so the plan window can be shown
+            let engine = match &self.engine {
+                EngineState::Ready(e) => Some(&**e),
+                _ => None,
+            };
             let table = self
                 .dataset
                 .as_deref()
-                .and_then(|name| self.engine().and_then(|e| e.table(name)));
+                .and_then(|name| engine.and_then(|e| e.table(name)));
             let rows = table.map_or(0, |t| t.nrow);
             // the columns' labels give their plain words in the plan
             let labels: Vec<(String, String)> = table
@@ -2944,6 +2949,7 @@ impl App {
                 ctx: c,
                 rows,
                 labels,
+                table,
             });
             let today = rcraft_engine::package_index::today();
             self.plan_window
@@ -5567,6 +5573,7 @@ mod tests {
             ctx: c,
             rows: 4,
             labels: Vec::new(),
+            table: None,
         });
         app.plan_window.make(data.as_ref());
         let step = app.plan_window.plan().map(|p| p.main.clone());
