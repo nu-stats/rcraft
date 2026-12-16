@@ -7,6 +7,14 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// The font files the browser edition fetched (`lazy-fonts`), by face.
+static PROVIDED: [OnceLock<Vec<u8>>; 4] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+
 /// One of the four faces a document is set in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Face {
@@ -19,15 +27,47 @@ pub enum Face {
 impl Face {
     pub const ALL: [Face; 4] = [Face::Regular, Face::Bold, Face::Italic, Face::Mono];
 
-    /// The font file, compiled in.
+    /// The font file: compiled in, or (with the `lazy-fonts` feature, for the
+    /// browser edition) the one [`Face::provide`] was given, empty until then.
     pub fn file(self) -> &'static [u8] {
-        match self {
-            Face::Regular => include_bytes!("../../../../assets/fonts/noto/NotoSans-Regular.ttf"),
-            Face::Bold => include_bytes!("../../../../assets/fonts/noto/NotoSans-Bold.ttf"),
-            Face::Italic => include_bytes!("../../../../assets/fonts/noto/NotoSans-Italic.ttf"),
-            Face::Mono => {
-                include_bytes!("../../../../assets/fonts/noto/NotoSansMono-Regular.ttf")
+        #[cfg(not(feature = "lazy-fonts"))]
+        {
+            match self {
+                Face::Regular => {
+                    include_bytes!("../../../../assets/fonts/noto/NotoSans-Regular.ttf")
+                }
+                Face::Bold => include_bytes!("../../../../assets/fonts/noto/NotoSans-Bold.ttf"),
+                Face::Italic => include_bytes!("../../../../assets/fonts/noto/NotoSans-Italic.ttf"),
+                Face::Mono => {
+                    include_bytes!("../../../../assets/fonts/noto/NotoSansMono-Regular.ttf")
+                }
             }
+        }
+        #[cfg(feature = "lazy-fonts")]
+        {
+            PROVIDED
+                .get(self.slot())
+                .and_then(OnceLock::get)
+                .map_or(&[][..], Vec::as_slice)
+        }
+    }
+
+    /// The font file's name, where the browser edition's site keeps it.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Face::Regular => "NotoSans-Regular.ttf",
+            Face::Bold => "NotoSans-Bold.ttf",
+            Face::Italic => "NotoSans-Italic.ttf",
+            Face::Mono => "NotoSansMono-Regular.ttf",
+        }
+    }
+
+    /// Hands over the font file the browser edition fetched. Only the first
+    /// call for a face counts; without the `lazy-fonts` feature the compiled-in
+    /// file is used and this changes nothing.
+    pub fn provide(self, bytes: Vec<u8>) {
+        if let Some(cell) = PROVIDED.get(self.slot()) {
+            let _ = cell.set(bytes);
         }
     }
 
@@ -98,6 +138,13 @@ pub fn font(face: Face) -> Option<&'static Font> {
         OnceLock::new(),
         OnceLock::new(),
     ];
+    // a font the browser has not fetched yet is not read, nor remembered as unreadable
+    #[cfg(feature = "lazy-fonts")]
+    {
+        if face.file().is_empty() {
+            return None;
+        }
+    }
     FONTS
         .get(face.slot())?
         .get_or_init(|| parse(face.file()))

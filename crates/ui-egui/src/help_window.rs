@@ -259,6 +259,11 @@ impl HelpWindow {
     /// Saves a manual as a PDF at `path`: the RCraft manual at once, a
     /// package's once R has given its help text.
     pub fn save_pdf_to(&mut self, what: SavePdf, path: PathBuf) {
+        // the browser edition fetches the fonts the first time
+        if let Err(why) = crate::platform::pdf_fonts() {
+            self.pdf_note = Some(why);
+            return;
+        }
         match what {
             SavePdf::Manual => {
                 self.pdf_note = Some(write_pdf(&path, manual_pdf::rcraft_manual()));

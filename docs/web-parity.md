@@ -1,3 +1,4 @@
+| Help window: Save as PDF (the manual, a volume, a package's reference manual) | the system's save dialog; fonts compiled in | nothing yet; the four PDF fonts are fetched from the site's own `fonts/` folder on the first ask, then kept | Desktop only for now | The browser has no save dialog yet, so the button does nothing there; the fonts path is checked and ready. The program is 0.8 MB smaller compressed |
 # What the browser edition does, next to the desktop app
 
 Each row says whether a feature works the same in the browser edition, works with a limit (and

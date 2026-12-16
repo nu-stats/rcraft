@@ -36,6 +36,10 @@ impl Platform for Browser {
         pictures::get(name)
     }
 
+    fn pdf_fonts() -> Result<(), String> {
+        fonts::ready()
+    }
+
     /// Starts webR on the browser's event loop, so the window opens at once
     /// and shows "Starting R…" meanwhile. There is no folder to start in.
     fn start_engine(_folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {
@@ -169,7 +173,7 @@ mod pictures {
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::JsFuture;
 
-    /// A picture is never larger than this (the manual's are under 1 MB).
+    /// A file is never larger than this (the manual's pictures are under 1 MB).
     const MAX_BYTES: u32 = 16 * 1024 * 1024;
 
     enum Slot {
@@ -207,7 +211,7 @@ mod pictures {
             Ok(()) => {
                 let name = name.to_string();
                 wasm_bindgen_futures::spawn_local(async move {
-                    let slot = match fetch(&name).await {
+                    let slot = match fetch(&format!("manual/{name}")).await {
                         Ok(bytes) => Slot::Ready(bytes),
                         Err(why) => {
                             web_sys::console::warn_1(
@@ -225,10 +229,10 @@ mod pictures {
         }
     }
 
-    async fn fetch(name: &str) -> Result<Vec<u8>, String> {
+    pub(super) async fn fetch(path: &str) -> Result<Vec<u8>, String> {
         let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
         let window = web_sys::window().ok_or("the page has no window")?;
-        let response = JsFuture::from(window.fetch_with_str(&format!("manual/{name}")))
+        let response = JsFuture::from(window.fetch_with_str(path))
             .await
             .map_err(why)?;
         let ok = Reflect::get(&response, &"ok".into())
@@ -253,6 +257,78 @@ mod pictures {
             return Err("the file is too large".to_string());
         }
         Ok(bytes.to_vec())
+    }
+}
+
+/// The PDF writer's fonts (P8.5.4d): the browser edition's program leaves
+/// the four Noto font files out (about 1.2 MB compressed) and fetches them
+/// from the site's own `fonts/` folder the first time a PDF is asked for.
+/// The browser caches them too.
+mod fonts {
+    use std::cell::Cell;
+    use std::cell::RefCell;
+
+    use eframe::web_sys;
+    use rcraft_engine::manual_pdf::PdfFace;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        Idle,
+        Loading,
+        Ready,
+    }
+
+    thread_local! {
+        static STATE: Cell<State> = const { Cell::new(State::Idle) };
+        static FAILED: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Whether the fonts are here. The first call starts fetching them; the
+    /// window is drawn again when they arrive, and a failed fetch is told
+    /// once (the next ask tries again).
+    pub(super) fn ready() -> Result<(), String> {
+        match STATE.with(Cell::get) {
+            State::Ready => Ok(()),
+            State::Loading => Err("The PDF's fonts are loading; save again in a moment.".into()),
+            State::Idle => {
+                if let Some(why) = FAILED.with(|f| f.borrow_mut().take()) {
+                    return Err(format!(
+                        "The PDF's fonts could not be fetched ({why}); save again to retry."
+                    ));
+                }
+                STATE.with(|s| s.set(State::Loading));
+                wasm_bindgen_futures::spawn_local(async {
+                    let mut files = Vec::new();
+                    let mut failure = None;
+                    for face in PdfFace::ALL {
+                        match super::pictures::fetch(&format!("fonts/{}", face.file_name())).await {
+                            Ok(bytes) => files.push((face, bytes)),
+                            Err(why) => {
+                                web_sys::console::warn_1(
+                                    &format!("PDF font {}: {why}", face.file_name()).into(),
+                                );
+                                failure = Some(why);
+                                break;
+                            }
+                        }
+                    }
+                    match failure {
+                        None => {
+                            for (face, bytes) in files {
+                                face.provide(bytes);
+                            }
+                            STATE.with(|s| s.set(State::Ready));
+                        }
+                        Some(why) => {
+                            FAILED.with(|f| *f.borrow_mut() = Some(why));
+                            STATE.with(|s| s.set(State::Idle));
+                        }
+                    }
+                    super::super::files::wake();
+                });
+                Err("The PDF's fonts are loading; save again in a moment.".into())
+            }
+        }
     }
 }
 
