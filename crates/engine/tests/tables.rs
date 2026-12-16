@@ -718,3 +718,212 @@ fn the_table_for_a_paper_saves_as_csv_and_as_word() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_hypothesis_test_comes_as_a_one_row_table_with_rs_own_text() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+
+    // Welch's t test: the statistic, df, p-value, both means and the interval
+    let code = "t.test(mpg ~ am, data = mtcars)";
+    let items = run(&mut e, code);
+    assert_eq!(items.len(), 1, "{items:?}");
+    let (text, table) = &items[0];
+    assert_eq!(*text, printed(&mut e, code));
+    let t = table.clone().unwrap_or_default();
+    assert_eq!(t.title, "Welch Two Sample t-test");
+    assert_eq!(
+        t.columns,
+        vec![
+            "t",
+            "df",
+            "p-value",
+            "mean in group 0",
+            "mean in group 1",
+            "95% CI"
+        ]
+    );
+    assert_eq!(t.rows.len(), 1, "{t:?}");
+    let cells = t.rows.first().map(|r| r.1.clone()).unwrap_or_default();
+    assert_eq!(
+        cells,
+        vec![
+            "-3.767",
+            "18.33",
+            "0.00137",
+            "17.15",
+            "24.39",
+            "-11.28 to -3.21"
+        ]
+    );
+    assert!(t.above.starts_with("data:  mpg by am"), "{}", t.above);
+    assert!(
+        t.below.starts_with("alternative hypothesis:"),
+        "{}",
+        t.below
+    );
+    // the log keeps what R printed
+    assert!(e.log_text().contains("Welch Two Sample t-test"));
+
+    // a tiny p-value keeps R's "<" form, and a test with no estimate has no such columns
+    let items = run(&mut e, "shapiro.test(mtcars$mpg)");
+    let t = items.first().and_then(|i| i.1.clone()).unwrap_or_default();
+    assert_eq!(t.columns, vec!["W", "p-value"], "{items:?}");
+    let items = run(&mut e, "t.test(mtcars$mpg[1:16], mtcars$mpg[17:32] + 100)");
+    let t = items.first().and_then(|i| i.1.clone()).unwrap_or_default();
+    let p = t
+        .rows
+        .first()
+        .and_then(|r| r.1.get(2).cloned())
+        .unwrap_or_default();
+    assert!(p.starts_with('<'), "{p}");
+
+    // a chi-squared test (R warns about small counts; the table is still made)
+    let items = run(&mut e, "chisq.test(table(mtcars$cyl, mtcars$am))");
+    let t = items.first().and_then(|i| i.1.clone()).unwrap_or_default();
+    assert_eq!(t.columns, vec!["chi-squared", "df", "p-value"], "{items:?}");
+    assert_eq!(t.title, "Pearson's Chi-squared test");
+
+    // an assignment shows nothing, and turned off the test prints as text
+    let items = run(&mut e, "r <- t.test(mpg ~ am, data = mtcars)");
+    assert!(items.iter().all(|(_, t)| t.is_none()), "{items:?}");
+    let items = run(
+        &mut e,
+        "options(rcraft.tables = FALSE); t.test(mpg ~ am, data = mtcars)",
+    );
+    assert!(items.iter().all(|(_, t)| t.is_none()), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t.contains("Welch")));
+    let _ = run(&mut e, "options(rcraft.tables = TRUE)");
+}
+
+/// What R says `code` gives, as the text `cat` writes.
+fn r_says(e: &mut Engine, code: &str) -> String {
+    run(e, &format!("cat({code})"))
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn the_tests_the_catalog_runs_are_tables_with_the_numbers_r_gives() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    // (the test as the dialogs write it, whether it has a statistic, the columns it starts with)
+    let tests: [(&str, bool, &[&str]); 11] = [
+        (
+            "stats::t.test(mtcars$mpg, mu = 20)",
+            true,
+            &["t", "df", "p-value", "mean of x", "95% CI"],
+        ),
+        (
+            "stats::wilcox.test(mpg ~ am, data = mtcars, exact = FALSE)",
+            true,
+            &["W", "p-value"],
+        ),
+        (
+            "stats::prop.test(15, 40)",
+            true,
+            &["chi-squared", "df", "p-value", "proportion", "95% CI"],
+        ),
+        (
+            "stats::fisher.test(table(mtcars$am, mtcars$vs))",
+            false,
+            &["p-value", "odds ratio", "95% CI"],
+        ),
+        (
+            "stats::cor.test(mtcars$mpg, mtcars$wt)",
+            true,
+            &["t", "df", "p-value", "correlation", "95% CI"],
+        ),
+        (
+            "stats::var.test(mpg ~ am, data = mtcars)",
+            true,
+            &[
+                "F",
+                "df (numerator)",
+                "df (denominator)",
+                "p-value",
+                "ratio of variances",
+            ],
+        ),
+        (
+            "stats::kruskal.test(mpg ~ cyl, data = mtcars)",
+            true,
+            &["Kruskal-Wallis chi-squared", "df", "p-value"],
+        ),
+        (
+            "stats::binom.test(7, 20)",
+            true,
+            &[
+                "number of successes",
+                "number of trials",
+                "p-value",
+                "probability of success",
+            ],
+        ),
+        (
+            "stats::bartlett.test(mpg ~ cyl, data = mtcars)",
+            true,
+            &["Bartlett's K-squared", "df", "p-value"],
+        ),
+        (
+            "stats::Box.test(lh, lag = 5)",
+            true,
+            &["chi-squared", "df", "p-value"],
+        ),
+        (
+            "stats::t.test(sleep$extra[1:10], sleep$extra[11:20], paired = TRUE)",
+            true,
+            &["t", "df", "p-value"],
+        ),
+    ];
+    for (code, has_statistic, columns) in tests {
+        let items = run(&mut e, code);
+        let t = items
+            .first()
+            .and_then(|i| i.1.clone())
+            .unwrap_or_else(|| panic!("{code} should be a table: {items:?}"));
+        assert!(
+            t.columns
+                .iter()
+                .map(String::as_str)
+                .take(columns.len())
+                .eq(columns.iter().copied()),
+            "{code}: {:?}",
+            t.columns
+        );
+        assert_eq!(t.rows.len(), 1, "{code}");
+        assert!(!t.title.is_empty(), "{code}");
+        let cells = t.rows.first().map(|r| r.1.clone()).unwrap_or_default();
+        assert_eq!(cells.len(), t.columns.len(), "{code}");
+        // R's own text is what the log and "R's printout" keep
+        assert_eq!(items[0].0, printed(&mut e, code), "{code}");
+        // the p-value and the statistic are R's, to the digits the table shows
+        let p_at = t
+            .columns
+            .iter()
+            .position(|c| c == "p-value")
+            .unwrap_or(usize::MAX);
+        let p_cell = cells.get(p_at).cloned().unwrap_or_default();
+        assert_eq!(
+            p_cell,
+            r_says(
+                &mut e,
+                &format!("format.pval(({code})$p.value, digits = 3)")
+            ),
+            "{code}"
+        );
+        if has_statistic {
+            assert_eq!(
+                cells.first().cloned().unwrap_or_default(),
+                r_says(
+                    &mut e,
+                    &format!("format(signif(unname(({code})$statistic[[1]]), 4))")
+                ),
+                "{code}"
+            );
+        }
+    }
+}

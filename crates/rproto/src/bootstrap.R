@@ -256,6 +256,55 @@ local({
     }
     NULL
   }
+  # A hypothesis test (t.test, chisq.test, cor.test, wilcox.test, shapiro.test,
+  # ...): one row of R's own numbers, to four significant digits: the
+  # statistic, its degrees of freedom, the p-value, the estimates and the
+  # confidence interval. The method is the title; R's "data:" line goes above
+  # and its "alternative hypothesis:" line below. NULL when the test does not
+  # have that shape (then it prints as usual).
+  htest_parts <- function(v, lines) {
+    named <- function(x) {
+      is.null(x) || (is.numeric(x) && length(x) >= 1L && length(x) <= 10L &&
+                       !is.null(names(x)) && all(nzchar(names(x))))
+    }
+    if (!is.list(v) || !named(v$statistic) || !named(v$parameter) || !named(v$estimate)) {
+      return(NULL)
+    }
+    p <- v$p.value
+    if (!(is.null(p) || (is.numeric(p) && length(p) == 1L))) return(NULL)
+    show <- function(x) format(signif(as.numeric(x), 4L))
+    # R's short names, said in words (the rest are R's own: t, df, W, F, ...)
+    plain <- function(name) {
+      switch(name,
+             "X-squared" = "chi-squared", "num df" = "df (numerator)",
+             "denom df" = "df (denominator)", "p" = "proportion", "cor" = "correlation",
+             name)
+    }
+    cols <- character()
+    cells <- character()
+    add <- function(name, text) {
+      cols <<- c(cols, plain(name))
+      cells <<- c(cells, text)
+    }
+    for (part in list(v$statistic, v$parameter)) {
+      for (i in seq_along(part)) add(names(part)[i], show(part[[i]]))
+    }
+    if (!is.null(p)) add("p-value", format.pval(p, digits = 3L))
+    for (i in seq_along(v$estimate)) add(names(v$estimate)[i], show(v$estimate[[i]]))
+    ci <- v$conf.int
+    level <- attr(ci, "conf.level")
+    if (is.numeric(ci) && length(ci) == 2L && is.numeric(level) && length(level) == 1L) {
+      add(sprintf("%s%% CI", format(100 * level)),
+          paste(show(ci[[1L]]), "to", show(ci[[2L]])))
+    }
+    if (length(cols) == 0L || anyDuplicated(cols) > 0L) return(NULL)
+    joined <- function(x) if (length(x) == 0L) "" else paste(x, collapse = "\n")
+    list(g = list(corner = "", cols = cols, num = rep(TRUE, length(cols)), rows = "",
+                  cells = matrix(cells, nrow = 1L)),
+         title = trimws(paste(as.character(v$method), collapse = " ")),
+         above = joined(grep("^data:", lines, value = TRUE)),
+         below = joined(grep("^alternative hypothesis:", lines, value = TRUE)))
+  }
   # A linear model's numbers as data (P8.7.1), for the cards Results opens on
   # a term or a fit measure: `key<TAB>value...` lines, numbers to 15
   # significant digits (see crates/rproto/src/model.rs). Only what the summary
@@ -1581,6 +1630,15 @@ local({
         model <- tryCatch(if (glm_summary(v)) glm_facts(v) else lm_facts(v),
                           error = function(e) "")
         emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below, model)))
+        return(TRUE)
+      }
+    }
+    if (inherits(v, "htest")) {
+      lines <- utils::capture.output(print(v))
+      h <- tryCatch(htest_parts(v, lines), error = function(e) NULL)
+      if (!is.null(h)) {
+        text <- paste0(paste(lines, collapse = "\n"), "\n")
+        emit("TABLE", id, esc(write_table(id, h$title, h$g, text, h$above, h$below)))
         return(TRUE)
       }
     }
