@@ -219,7 +219,9 @@ fn table_build(labels: &[(&str, &str)], offset_note: &str, negbin: bool) -> Opti
          lrp <- stats::pchisq(lr, lrdf, lower.tail = FALSE)\n  \
          note <- sprintf(\"Note. N = %d. \\u03c7\\u00b2(%d) = %.2f, p %s. RR = rate ratio for one unit more of the predictor; CI = confidence interval.%s%s\",\n    \
          length(s$deviance.resid), as.integer(lrdf), lr,\n    \
-         ifelse(lrp < 0.001, \"< .001\", paste(\"=\", sub(\"^0\", \"\", sprintf(\"%.3f\", lrp)))), theta, {offset_note})\n"
+         ifelse(lrp < 0.001, \"< .001\", paste(\"=\", sub(\"^0\", \"\", sprintf(\"%.3f\", lrp)))), theta, {offset_note})\n\
+         {lost}",
+        lost = crate::logit_shelf::NOT_ESTIMABLE
     ))
 }
 

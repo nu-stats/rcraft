@@ -9,9 +9,9 @@
 
 use crate::explain::{
     apa_p, capital, card_step, count_words, how_often, in_model, link_lead, num, p_label,
-    predictors, response_words, rows, stars_card, term_words, unit, whole, Card, Elsewhere,
-    LmFacts, ManualLink, Measure, Note, Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA,
-    GELMAN_HILL,
+    predictors, response_words, rows, stars_card, term_words, unit, unpinned, whole, Card,
+    Elsewhere, LmFacts, ManualLink, Measure, Note, Reading, TermFacts, Tone, Topic, ALTMAN, APA,
+    ASA, GELMAN_HILL,
 };
 
 /// The manual page the logistic cards' Read more opens.
@@ -167,7 +167,14 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let down = t.estimate < 0.0;
     let numeric = t.sd.is_some() || unit(&t.label).is_some();
     let what = yes_word(f);
-    let lead = if null {
+    // separation: the estimate runs off toward infinity, so its odds ratio,
+    // interval and p say nothing (sweep 2026-12-15, N2)
+    let lost = unpinned(t);
+    let lead = if lost {
+        format!(
+            "The data can't pin down the link between {x} and the chance of {what}: the estimate runs off toward infinity."
+        )
+    } else if null {
         format!("No clear link between {x} and the chance of {what}.")
     } else {
         link_lead(t, numeric, &likely(f, down))
@@ -175,7 +182,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let step = card_step(t, numeric);
     let mut readings = Vec::new();
     let mut odds_line = String::new();
-    if let Some((r, lo, hi)) = t.odds_ratio() {
+    if let (false, Some((r, lo, hi))) = (lost, t.odds_ratio()) {
         let (lo, hi) = (num(lo, places), num(hi, places));
         odds_line = odds_words(r, places);
         readings.push(Reading {
@@ -188,7 +195,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             },
         });
     }
-    if !null && numeric {
+    if !null && !lost && numeric {
         let points = t.estimate.abs() / 4.0 * 100.0;
         if points.is_finite() && points < 100.0 {
             readings.push(Reading {
@@ -213,12 +220,16 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     }
     readings.push(Reading {
         value: p_label(t.p),
-        caption: if null {
+        caption: if lost {
+            "Not to be trusted".into()
+        } else if null {
             "Not significant".into()
         } else {
             "Significant".into()
         },
-        text: if null {
+        text: if lost {
+            "With an estimate this unsteady, the p-value says nothing. The usual cause is separation: some values of the predictors give only yes or only no. See the separation check in Model checks.".to_string()
+        } else if null {
             format!(
                 "The data can't rule out no link. {} rows may be too few to see a small one.",
                 capital(&n)
@@ -251,7 +262,9 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         lead: "Report:".into(),
         text: apa_line(t, places),
     });
-    let rocky = if null || odds_line.is_empty() {
+    let rocky = if lost {
+        crate::rocky::separation(true)
+    } else if null || odds_line.is_empty() {
         crate::rocky::no_link()
     } else {
         let scene = if down {

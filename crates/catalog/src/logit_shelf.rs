@@ -314,9 +314,27 @@ fn table_build(labels: &[(&str, &str)]) -> Option<String> {
          lrp <- stats::pchisq(lr, lrdf, lower.tail = FALSE)\n  \
          note <- sprintf(\"Note. N = %d. McFadden R\\u00b2 = %s. \\u03c7\\u00b2(%d) = %.2f, p %s. OR = odds ratio for one unit more of the predictor; CI = confidence interval.\",\n    \
          length(s$deviance.resid), sub(\"^0\", \"\", sprintf(\"%.2f\", 1 - s$deviance / s$null.deviance)),\n    \
-         as.integer(lrdf), lr, ifelse(lrp < 0.001, \"< .001\", paste(\"=\", sub(\"^0\", \"\", sprintf(\"%.3f\", lrp)))))\n"
+         as.integer(lrdf), lr, ifelse(lrp < 0.001, \"< .001\", paste(\"=\", sub(\"^0\", \"\", sprintf(\"%.3f\", lrp)))))\n\
+         {NOT_ESTIMABLE}"
     ))
 }
+
+/// The R that marks the rows of `out` whose estimate runs off toward
+/// infinity (sweep 2026-12-15, N2) with a dash and says so in `note`: R's
+/// numbers are not finite, or the standard error is over 5 for a typical
+/// change (an SD of a numeric predictor, a step of 1 otherwise), as the
+/// window's cards judge it. Separation, or a group with all zeros, does
+/// this.
+pub(crate) const NOT_ESTIMABLE: &str = "  mm <- tryCatch(stats::model.matrix(fit), error = function(e) NULL)\n  \
+     cls <- attr(stats::terms(fit), \"dataClasses\")\n  \
+     sdx <- vapply(rownames(cf), function(n) {\n    \
+     if (is.matrix(mm) && n %in% colnames(mm) && n %in% names(cls) && identical(unname(cls[n]), \"numeric\")) stats::sd(mm[, n]) else 1\n  \
+     }, 0)\n  \
+     lost <- !is.finite(cf[, 1]) | !is.finite(cf[, 2]) | cf[, 2] * sdx > 5\n  \
+     if (any(lost)) {\n    \
+     out[lost, -1] <- \"\\u2014\"\n    \
+     note <- paste(note, \"\\u2014 = not estimable: the estimate runs off toward infinity (separation, or a group with only one outcome).\")\n  \
+     }\n";
 
 /// A table for a paper: the odds ratio, its 95% interval, z and p of each
 /// slope, then the note.

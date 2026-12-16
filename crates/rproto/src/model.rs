@@ -330,6 +330,10 @@ pub struct LmFacts {
     /// [`TermFacts::part`] is worked out from.
     pub factors: Vec<names::FactorVar>,
     pub numbers: Vec<names::NumberVar>,
+    /// The terms R dropped as redundant: an exact combination of the others,
+    /// shown as NA in the table, with no numbers of their own (sweep
+    /// 2026-12-15, N3).
+    pub aliased: Vec<String>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -971,6 +975,12 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
             "fvar" if facts.factors.len() < MAX_TERMS => {
                 if let Some(v) = names::FactorVar::read(&mut next) {
                     facts.factors.push(v);
+                }
+            }
+            "aliased" if facts.aliased.len() < MAX_TERMS => {
+                let name = words(next());
+                if !name.is_empty() {
+                    facts.aliased.push(name);
                 }
             }
             "nvar" if facts.numbers.len() < MAX_TERMS => {

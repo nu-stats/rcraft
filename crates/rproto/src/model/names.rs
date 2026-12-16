@@ -95,6 +95,24 @@ impl NumberVar {
 
 /// Fills each term's [`Part`], and its label in plain words where R's name
 /// would show (a category's level, an interaction, a square).
+impl LmFacts {
+    /// A coefficient's name in plain words, as its card would say it: "region
+    /// 4 vs 1" for `factor(region)4`, or the name itself when there are no
+    /// better words (for a term R dropped, which has no [`TermFacts`]).
+    pub fn plain_name(&self, name: &str) -> String {
+        let mut t = TermFacts {
+            name: name.to_string(),
+            ..TermFacts::default()
+        };
+        name_term(&mut t, &self.factors, &self.numbers);
+        if t.label.is_empty() {
+            t.name
+        } else {
+            t.label
+        }
+    }
+}
+
 pub(super) fn name_terms(facts: &mut LmFacts) {
     let (factors, numbers) = (facts.factors.clone(), facts.numbers.clone());
     for t in facts.terms.iter_mut().chain(facts.zero_terms.iter_mut()) {

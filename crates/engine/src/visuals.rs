@@ -14,9 +14,9 @@ use rcraft_catalog::model_shelf;
 use rcraft_rcodegen::is_syntactic;
 
 use crate::explain::{
-    capital, codes_note, fixed, higher_lower, link_lead, manual, num, response_words, term_words,
-    trimmed, unit, Elsewhere, LmFacts, ManualLink, Note, Part, Picture, TermFacts, Tone,
-    UCLA_REGRESSION_OUTPUT,
+    aliased_note, capital, codes_note, fixed, higher_lower, link_lead, manual, num, response_words,
+    term_words, trimmed, unit, Elsewhere, LmFacts, ManualLink, Note, Part, Picture, TermFacts,
+    Tone, UCLA_REGRESSION_OUTPUT,
 };
 
 /// One of the shelf's tiles.
@@ -443,7 +443,7 @@ pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
     };
     Plain {
         lead,
-        text: format!("{}{}", said.join(" "), codes_note(f))
+        text: format!("{}{}{}", said.join(" "), codes_note(f), aliased_note(f))
             .trim()
             .to_string(),
         how,
@@ -785,6 +785,12 @@ pub fn table_file(f: &LmFacts, ext: &str) -> Option<(String, String)> {
     model_shelf::apa_file_parts(fit_of(f), &labels, ext)
 }
 
+/// The terms R dropped as redundant, which `predict()` still asks for
+/// (sweep 2026-12-15, N3).
+fn dropped(f: &LmFacts) -> Vec<&str> {
+    f.aliased.iter().map(String::as_str).collect()
+}
+
 pub fn code(f: &LmFacts, viz: Viz, standardized: bool, var: &str, values: &[f64]) -> Option<Code> {
     let fit = fit_of(f);
     let out = outcome(f);
@@ -796,7 +802,7 @@ pub fn code(f: &LmFacts, viz: Viz, standardized: bool, var: &str, values: &[f64]
                 .map(|t| t.name.as_str())
                 .filter(|n| *n != var)
                 .collect();
-            model_shelf::predicted_plot(fit, var, &others, &out)?
+            model_shelf::predicted_plot_dropped(fit, var, &others, &dropped(f), &out)?
         }
         Viz::Resid => model_shelf::residuals_plot(fit)?,
         Viz::Table => {
@@ -818,7 +824,7 @@ pub fn code(f: &LmFacts, viz: Viz, standardized: bool, var: &str, values: &[f64]
                 .zip(values.iter().copied())
                 .collect();
             return Some(Code {
-                code: model_shelf::what_if(fit, &pairs)?,
+                code: model_shelf::what_if_dropped(fit, &pairs, &dropped(f))?,
                 body: None,
             });
         }

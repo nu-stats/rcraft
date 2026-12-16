@@ -16,8 +16,8 @@ use rcraft_catalog::model_shelf::CURVE_POINTS;
 use rcraft_rcodegen::is_syntactic;
 
 use crate::explain::{
-    capital, codes_note, fixed, link_lead, num, trimmed, unit, Elsewhere, LmFacts, ManualLink,
-    Note, Part, TermFacts, Tone,
+    capital, codes_note, fixed, link_lead, num, trimmed, unit, unpinned, unpinned_note, Elsewhere,
+    LmFacts, ManualLink, Note, Part, TermFacts, Tone,
 };
 use crate::logit::{likely, yes_word, MANUAL_PAGE, UCLA_ODDS_RATIOS};
 use crate::visuals::{
@@ -386,6 +386,10 @@ pub fn odds_rows(f: &LmFacts, c: &Choices, places: usize) -> Vec<OddsRow> {
         .slopes()
         .zip(steps(f, c, places))
         .filter_map(|(t, (k, per))| {
+            // a term that runs off toward infinity has no ratio to draw (N2)
+            if unpinned(t) {
+                return None;
+            }
             let (b, lo, hi) = (
                 t.estimate * k,
                 (t.estimate - z * t.se) * k,
@@ -573,8 +577,18 @@ pub fn ratio_math(f: &LmFacts, c: &Choices, places: usize, noun: &str) -> Vec<[S
 /// Reading the odds-ratio plot, in plain words.
 pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     let rows = odds_rows(f, c, places);
+    let lost = unpinned_note(f);
     if rows.is_empty() {
-        return Plain::default();
+        return if lost.is_empty() {
+            Plain::default()
+        } else {
+            Plain {
+                lead: "The data can't pin down any of the odds ratios.".into(),
+                text: lost.trim().to_string(),
+                rocky: crate::rocky::separation(true),
+                ..Plain::default()
+            }
+        };
     }
     let yes = yes_word(f);
     let per_sd = matches!(c.per, Per::Round | Per::Sd) && sd_ok(f);
@@ -583,6 +597,7 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     let top = per_sd
         .then(|| {
             f.slopes()
+                .filter(|t| !unpinned(t))
                 .max_by(|a, b| sd_effect(a).total_cmp(&sd_effect(b)))
                 .map(|t| t.name.clone())
         })
@@ -679,9 +694,14 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     };
     Plain {
         lead,
-        text: format!("{}{}", said.join(" "), codes_note(f))
-            .trim()
-            .to_string(),
+        text: format!(
+            "{}{}{lost}{}",
+            said.join(" "),
+            codes_note(f),
+            crate::explain::aliased_note(f)
+        )
+        .trim()
+        .to_string(),
         how,
         raw,
         rocky,
@@ -1465,6 +1485,9 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
     let rows: Vec<Vec<String>> = f
         .slopes()
         .map(|t| {
+            if unpinned(t) {
+                return not_estimable(t);
+            }
             vec![
                 label_of(t),
                 or_text(t.estimate.exp()),
@@ -1495,11 +1518,25 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
         note.push_str(&format!(" χ²({}) = {lr:.2}, p {p}.", num(df, 0)));
     }
     note.push_str(" OR = odds ratio for one unit more of the predictor; CI = confidence interval.");
+    if f.slopes().any(unpinned) {
+        note.push_str(NOT_ESTIMABLE);
+    }
     Some(Apa {
         header: vec!["Predictor", "OR", "z", "p", "95% CI"],
         rows,
         note,
     })
+}
+
+/// The end of a table's note when a row is a dash (N2), as R's table code
+/// writes it.
+pub(crate) const NOT_ESTIMABLE: &str = " — = not estimable: the estimate runs off toward infinity (separation, or a group with only one outcome).";
+
+/// A table row for a term that runs off toward infinity: its name and dashes.
+pub(crate) fn not_estimable(t: &TermFacts) -> Vec<String> {
+    let mut row = vec![label_of(t)];
+    row.extend(std::iter::repeat_n("—".to_string(), 4));
+    row
 }
 
 /// Each slope's name and the words the table shows for it.

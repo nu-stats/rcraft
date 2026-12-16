@@ -279,6 +279,8 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     let mut text = said.join(" ");
     text.push_str(&rate_words(f));
     text.push_str(&codes_note(f));
+    text.push_str(&crate::explain::aliased_note(f));
+    text.push_str(&crate::explain::unpinned_note(f));
     let noun = count_or_rate(f);
     let mut how = format!(
         "Right of \"same\" the expected {noun} goes up; left of it, down. A faded dot's line crosses \"same\", so the data can't tell up from down. A ratio multiplies the count, so the same ratio is a bigger change in a bigger count.",
@@ -1134,6 +1136,9 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
     let rows: Vec<Vec<String>> = f
         .slopes()
         .map(|t| {
+            if crate::explain::unpinned(t) {
+                return lv::not_estimable(t);
+            }
             vec![
                 label_of(t),
                 ratio_text(t.estimate.exp(), places),
@@ -1160,6 +1165,9 @@ pub fn table(f: &LmFacts) -> Option<Apa> {
         note.push_str(&format!(" χ²({}) = {lr:.2}, p {p}.", num(df, 0)));
     }
     note.push_str(" RR = rate ratio for one unit more of the predictor; CI = confidence interval.");
+    if f.slopes().any(crate::explain::unpinned) {
+        note.push_str(lv::NOT_ESTIMABLE);
+    }
     if let (true, Some(t)) = (f.is_negbin(), f.theta.as_ref()) {
         match t.se {
             Some(se) => note.push_str(&format!(" θ = {:.2} (SE = {se:.2}).", t.value)),

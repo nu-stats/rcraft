@@ -645,8 +645,21 @@ pub fn show(
                     ui.end_row();
                     for (name, cells) in table.rows.iter().take(SHOWN_ROWS) {
                         let Some(t) = facts.term(name) else {
-                            // a coefficient R left out: its NAs, as R printed them
-                            ui.label(RichText::new(name).monospace().color(pal.dim));
+                            // a coefficient R left out: its NAs, as R printed them,
+                            // and its name opens the card that says why (N3)
+                            if facts.aliased.contains(name) {
+                                let r = hot(
+                                    ui,
+                                    RichText::new(name).monospace().color(faded_link),
+                                    true,
+                                    "Why it is NA",
+                                );
+                                if r.clicked() {
+                                    clicked = Some((Topic::Term(name.clone()), r.rect));
+                                }
+                            } else {
+                                ui.label(RichText::new(name).monospace().color(pal.dim));
+                            }
                             for j in 0..3 {
                                 let text = cell(cells, j);
                                 block(ui, width(j), lead(j, room_of(j), len(&text)), |ui| {

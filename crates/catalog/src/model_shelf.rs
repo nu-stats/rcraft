@@ -82,20 +82,36 @@ pub fn coef_plot(fit: Fit, standardized: bool, outcome: &str) -> Option<String> 
 /// The predicted outcome along `var`, the other predictors held at their
 /// means, with the 95% confidence band of the average.
 pub fn predicted_plot(fit: Fit, var: &str, others: &[&str], outcome: &str) -> Option<String> {
+    predicted_plot_dropped(fit, var, others, &[], outcome)
+}
+
+/// [`predicted_plot`] for a model with terms R dropped as redundant
+/// (`dropped`, sweep 2026-12-15, N3): `predict()` still asks for them, so
+/// they are held at their means too, and the prediction leaves them out.
+pub fn predicted_plot_dropped(
+    fit: Fit,
+    var: &str,
+    others: &[&str],
+    dropped: &[&str],
+    outcome: &str,
+) -> Option<String> {
     let line = line(fit)?;
-    if !is_syntactic(var) || others.iter().any(|o| !is_syntactic(o)) {
+    if !is_syntactic(var) || others.iter().chain(dropped).any(|o| !is_syntactic(o)) {
         return None;
     }
     let held: String = others
         .iter()
+        .chain(dropped)
         .take(MAX_NAMES)
         .map(|o| format!(",\n    {o} = mean(mf${o})"))
         .collect();
+    let note = dropped_comment(dropped);
+    let p = predict_call(dropped, "fit, new, interval = \"confidence\"");
     Some(format!(
         "local({{\n{line}  \
-         mf <- stats::model.frame(fit)\n  \
+         mf <- stats::model.frame(fit)\n{note}  \
          new <- data.frame({var} = seq(min(mf${var}), max(mf${var}), length.out = {CURVE_POINTS}){held})\n  \
-         p <- stats::predict(fit, new, interval = \"confidence\")\n  \
+         p <- {p}\n  \
          graphics::plot(new${var}, p[, \"fit\"], type = \"l\", lwd = 2, ylim = range(p),\n    \
          xlab = {}, ylab = {}, main = \"Predicted outcome, the other things in the model at their averages\")\n  \
          graphics::lines(new${var}, p[, \"lwr\"], lty = 2)\n  \
@@ -218,11 +234,18 @@ pub fn with_path(before: &str, after: &str, path: &str) -> String {
 /// What the model predicts at these settings: the average outcome of cars
 /// like this with its 95% interval, and the interval for one car like this.
 pub fn what_if(fit: Fit, values: &[(&str, f64)]) -> Option<String> {
+    what_if_dropped(fit, values, &[])
+}
+
+/// [`what_if`] for a model with terms R dropped as redundant (N3): they are
+/// set at their means in the rows used, and the prediction leaves them out.
+pub fn what_if_dropped(fit: Fit, values: &[(&str, f64)], dropped: &[&str]) -> Option<String> {
     let line = line(fit)?;
     if values.is_empty()
         || values
             .iter()
             .any(|(n, v)| !is_syntactic(n) || !v.is_finite())
+        || dropped.iter().any(|d| !is_syntactic(d))
     {
         return None;
     }
@@ -230,16 +253,50 @@ pub fn what_if(fit: Fit, values: &[(&str, f64)]) -> Option<String> {
         .iter()
         .take(MAX_NAMES)
         .map(|(n, v)| format!("{n} = {}", r_num(*v)))
+        .chain(dropped.iter().map(|d| format!("{d} = mean(mf${d})")))
         .collect();
+    let mf = if dropped.is_empty() {
+        ""
+    } else {
+        "  mf <- stats::model.frame(fit)\n"
+    };
+    let note = dropped_comment(dropped);
+    let average = predict_call(dropped, "fit, new, interval = \"confidence\"");
+    let one = predict_call(dropped, "fit, new, interval = \"prediction\"");
     Some(format!(
-        "local({{\n{line}  \
+        "local({{\n{line}{mf}{note}  \
          new <- data.frame({})\n  \
          cat(\"The average outcome at these settings, with its 95% interval\\n\")\n  \
-         print(stats::predict(fit, new, interval = \"confidence\"))\n  \
+         print({average})\n  \
          cat(\"\\nOne case at these settings, with its 95% interval\\n\")\n  \
-         print(stats::predict(fit, new, interval = \"prediction\"))\n}})",
+         print({one})\n}})",
         new.join(", ")
     ))
+}
+
+/// `predict()` with the model's own call `args`; when R dropped terms as
+/// redundant, without its warning about a rank-deficient fit, which says
+/// nothing here: a dropped term's slope is 0, so its value changes nothing.
+fn predict_call(dropped: &[&str], args: &str) -> String {
+    if dropped.is_empty() {
+        format!("stats::predict({args})")
+    } else {
+        format!("suppressWarnings(stats::predict({args}))")
+    }
+}
+
+/// A comment line naming the dropped terms, or nothing.
+fn dropped_comment(dropped: &[&str]) -> String {
+    match dropped {
+        [] => String::new(),
+        [one] => {
+            format!("  # {one} was dropped as redundant: held at its average, it changes nothing\n")
+        }
+        many => format!(
+            "  # {} were dropped as redundant: held at their averages, they change nothing\n",
+            many.join(", ")
+        ),
+    }
 }
 
 #[cfg(test)]
