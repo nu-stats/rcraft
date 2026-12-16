@@ -106,6 +106,8 @@ pub struct Prefs {
     /// question on the first run is answered (shown as the default).
     pub decimals: Option<u8>,
     file: Option<PathBuf>,
+    /// Kept in the browser's own storage (the browser edition) instead of a file.
+    browser: bool,
 }
 
 impl Default for Prefs {
@@ -118,9 +120,13 @@ impl Default for Prefs {
             font_size: DEFAULT_FONT_SIZE,
             decimals: None,
             file: None,
+            browser: false,
         }
     }
 }
+
+/// The storage key of the browser edition's preferences.
+const KEY: &str = "preferences";
 
 /// Where the preferences are kept on this machine.
 pub fn prefs_file(env: &Env) -> Option<PathBuf> {
@@ -149,7 +155,23 @@ impl Prefs {
         if cfg!(test) {
             return Prefs::default();
         }
+        if crate::platform::store_kept() {
+            return Prefs::in_browser();
+        }
         Prefs::at(prefs_file(env))
+    }
+
+    /// The preferences kept in the browser's storage (the defaults when
+    /// there are none).
+    fn in_browser() -> Prefs {
+        let mut prefs = Prefs {
+            browser: true,
+            ..Prefs::default()
+        };
+        if let Some(text) = crate::platform::store_get(KEY) {
+            prefs.read(&text);
+        }
+        prefs
     }
 
     /// Takes each good `key=value` line; a bad line or a key not known leaves
@@ -227,6 +249,9 @@ impl Prefs {
     /// Writes the file; false when it could not be (the preference stays in
     /// force for this run).
     pub fn save(&self) -> bool {
+        if self.browser {
+            return crate::platform::store_put(KEY, &self.text());
+        }
         let Some(file) = &self.file else { return true };
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -245,6 +270,7 @@ impl Prefs {
     pub fn reset(&mut self) {
         *self = Prefs {
             file: self.file.take(),
+            browser: self.browser,
             ..Prefs::default()
         };
         self.save();
@@ -258,7 +284,7 @@ impl Prefs {
     /// Whether these preferences are kept in a file (not a test's or a
     /// picture's, which live in memory only).
     pub fn is_kept(&self) -> bool {
-        self.file.is_some()
+        self.file.is_some() || self.browser
     }
 
     /// The dated repository packages install from, when a snapshot is set.

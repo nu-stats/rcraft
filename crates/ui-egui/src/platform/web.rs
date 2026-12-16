@@ -40,6 +40,32 @@ impl Platform for Browser {
         fonts::ready()
     }
 
+    fn store_kept() -> bool {
+        storage::local().is_some()
+    }
+
+    fn store_get(key: &str) -> Option<String> {
+        storage::local()?
+            .get_item(&storage::name(key))
+            .ok()
+            .flatten()
+    }
+
+    fn store_put(key: &str, text: &str) -> bool {
+        storage::local().is_some_and(|s| s.set_item(&storage::name(key), text).is_ok())
+    }
+
+    fn store_remove(key: &str) {
+        if let Some(s) = storage::local() {
+            let _ = s.remove_item(&storage::name(key));
+        }
+    }
+
+    fn stamp() -> String {
+        let now = js_sys::Date::new_0();
+        String::from(now.to_locale_string("en-US", &js_sys::Object::new()))
+    }
+
     /// Starts webR on the browser's event loop, so the window opens at once
     /// and shows "Starting R…" meanwhile. There is no folder to start in.
     fn start_engine(_folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {
@@ -257,6 +283,23 @@ mod pictures {
             return Err("the file is too large".to_string());
         }
         Ok(bytes.to_vec())
+    }
+}
+
+/// The browser's own storage (P8.5.5): small things kept between visits, such
+/// as the preferences and the autosave. Each page address has its own; the
+/// keys start with `rcraft.` so they cannot meet another app's.
+mod storage {
+    use eframe::web_sys::Storage;
+
+    /// `localStorage`, if the browser has it and lets this page use it (a
+    /// private window or a blocked setting may not).
+    pub(super) fn local() -> Option<Storage> {
+        eframe::web_sys::window()?.local_storage().ok().flatten()
+    }
+
+    pub(super) fn name(key: &str) -> String {
+        format!("rcraft.{key}")
     }
 }
 

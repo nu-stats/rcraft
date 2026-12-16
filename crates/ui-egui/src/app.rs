@@ -428,6 +428,9 @@ pub struct App {
     prefs: Prefs,
     prefs_window: PrefsWindow,
     feedback_window: FeedbackWindow,
+    /// The browser edition's autosave (P8.5.5), and the last one found, offered back.
+    autosave: crate::autosave::Autosave,
+    restore_offer: Option<crate::autosave::Saved>,
     plan_window: PlanWindow,
     sources_window: SourcesWindow,
     /// Where the kept plan is written (P8.6c), and the last command its
@@ -500,6 +503,14 @@ impl App {
         crate::result_table::set_decimals(ctx, prefs.decimals_shown());
         let theme = prefs.theme.egui();
         ctx.set_theme(theme);
+        // the browser edition offers back the work an earlier visit kept
+        let restore_offer = if cfg!(test) {
+            None
+        } else {
+            crate::platform::store_get(crate::autosave::KEY)
+                .and_then(|t| crate::autosave::Saved::parse(&t))
+                .filter(|s| s.is_worth_restoring(SCRIPT_START))
+        };
         let recent = Recent::load(&Env::from_process());
         let start_folder = rcraft_rhost::folder::load(&Env::from_process());
         let mut import = ImportDialog::default();
@@ -564,6 +575,8 @@ impl App {
             feedback_window: FeedbackWindow::default(),
             plan_window: PlanWindow::default(),
             sources_window: SourcesWindow::default(),
+            autosave: crate::autosave::Autosave::default(),
+            restore_offer,
             plan_path: None,
             plan_seen: 0,
             prefs: prefs.clone(),
@@ -1969,6 +1982,92 @@ impl App {
         chooser.pick_file()
     }
 
+    /// Keeps the script and the kept plan in the browser's storage a moment
+    /// after they change (P8.5.5). Does nothing on the desktop, and waits
+    /// while the last visit's work is still being offered back.
+    fn autosave_step(&mut self, ctx: &egui::Context) {
+        if cfg!(test) || !crate::platform::store_kept() || self.restore_offer.is_some() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_secs(2));
+        if !self.autosave.due(ctx.input(|i| i.time)) {
+            return;
+        }
+        let saved = crate::autosave::Saved {
+            stamp: crate::platform::stamp(),
+            name: self.session_name.clone(),
+            script: self.script.clone(),
+            plan: self.plan_window.kept().map(|k| k.to_markdown()),
+        };
+        if !saved.is_worth_restoring(SCRIPT_START) {
+            // back to a blank session: nothing old is offered next time
+            crate::platform::store_remove(crate::autosave::KEY);
+            self.autosave.forget();
+            return;
+        }
+        let kept = self.autosave.keep(&saved, |text| {
+            crate::platform::store_put(crate::autosave::KEY, text)
+        });
+        if let Some(why) = kept {
+            self.message = Some(why);
+        }
+    }
+
+    /// Offers the work an earlier visit kept: restore it, or start fresh.
+    fn restore_question(&mut self, ctx: &egui::Context) {
+        let Some(saved) = self.restore_offer.clone() else {
+            return;
+        };
+        let mut answer = None;
+        egui::Window::new("Restore your last session?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                let plan = if saved.plan.is_some() {
+                    " and a plan"
+                } else {
+                    ""
+                };
+                let when = if saved.stamp.is_empty() {
+                    String::new()
+                } else {
+                    format!(" from {}", saved.stamp)
+                };
+                ui.label(format!(
+                    "RCraft kept your work{when}: a script of {} lines{plan}.",
+                    saved.lines()
+                ));
+                ui.label("Your data was not kept, so run the script again to get it back.");
+                ui.horizontal(|ui| {
+                    if ui.button("Restore").clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Start fresh").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        match answer {
+            Some(true) => {
+                self.script = saved.script;
+                if let Some(kept) = saved
+                    .plan
+                    .and_then(|p| rcraft_catalog::plan_file::Kept::parse(&p).ok())
+                {
+                    self.plan_seen = self.newest_command();
+                    self.plan_window.set_kept(kept, "this browser's autosave");
+                }
+                self.restore_offer = None;
+            }
+            Some(false) => {
+                crate::platform::store_remove(crate::autosave::KEY);
+                self.restore_offer = None;
+            }
+            None => {}
+        }
+    }
+
     /// Asks whether to save the script's changes before another replaces it.
     fn script_question(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
         if self.script_ask.is_none() {
@@ -2331,6 +2430,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         self.poll(ctx);
+        self.autosave_step(ctx);
         self.follow_offered_install();
         self.follow_downloads();
         self.follow_errors();
@@ -2608,6 +2708,7 @@ impl App {
         dofile_out.extend(self.dofile.show(ctx, &pal, &session));
         // save the script's changes before another replaces them?
         self.script_question(ctx, &mut actions);
+        self.restore_question(ctx);
         if self.dofile.is_running() {
             ctx.request_repaint_after(Duration::from_millis(30));
         }

@@ -74,6 +74,19 @@ pub(crate) trait Platform {
     /// browser edition (`lazy-fonts`) fetches them on the first ask, and
     /// answers with what to tell the user until they have come.
     fn pdf_fonts() -> Result<(), String>;
+
+    /// Whether this edition keeps small things (preferences, the autosave)
+    /// in the browser's own storage between visits. The desktop keeps files.
+    fn store_kept() -> bool;
+    /// What was kept under `key`.
+    fn store_get(key: &str) -> Option<String>;
+    /// Keeps `text` under `key`; false when the browser has no room or refuses.
+    fn store_put(key: &str, text: &str) -> bool;
+    /// Forgets what was kept under `key`.
+    fn store_remove(key: &str);
+    /// The date and time now, as words for a person (the browser edition's
+    /// autosave says when it was made).
+    fn stamp() -> String;
 }
 
 /// See [`Platform::copy_picture`].
@@ -114,4 +127,29 @@ pub(crate) fn manual_picture(name: &str) -> Option<Vec<u8>> {
 /// See [`Platform::pdf_fonts`].
 pub(crate) fn pdf_fonts() -> Result<(), String> {
     Current::pdf_fonts()
+}
+
+/// See [`Platform::store_kept`].
+pub(crate) fn store_kept() -> bool {
+    Current::store_kept()
+}
+
+/// See [`Platform::store_get`].
+pub(crate) fn store_get(key: &str) -> Option<String> {
+    Current::store_get(key)
+}
+
+/// See [`Platform::store_put`].
+pub(crate) fn store_put(key: &str, text: &str) -> bool {
+    Current::store_put(key, text)
+}
+
+/// See [`Platform::store_remove`].
+pub(crate) fn store_remove(key: &str) {
+    Current::store_remove(key);
+}
+
+/// See [`Platform::stamp`].
+pub(crate) fn stamp() -> String {
+    Current::stamp()
 }

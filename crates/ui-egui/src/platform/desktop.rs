@@ -62,6 +62,24 @@ impl Platform for Desktop {
         Ok(())
     }
 
+    fn store_kept() -> bool {
+        false
+    }
+
+    fn store_get(_key: &str) -> Option<String> {
+        None
+    }
+
+    fn store_put(_key: &str, _text: &str) -> bool {
+        false
+    }
+
+    fn store_remove(_key: &str) {}
+
+    fn stamp() -> String {
+        String::new()
+    }
+
     /// Finds R and starts the engine on another thread, so the window opens
     /// at once and shows "Starting R…" meanwhile.
     fn start_engine(folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {
