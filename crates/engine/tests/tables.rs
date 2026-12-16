@@ -19,8 +19,9 @@ fn engine() -> Option<Engine> {
     Engine::start(SessionConfig::new(install)).ok()
 }
 
+// a cold Word-package load takes over a minute on the Windows runner
 fn settle(e: &mut Engine) {
-    let limit = Instant::now() + Duration::from_secs(60);
+    let limit = Instant::now() + Duration::from_secs(240);
     loop {
         e.poll(Duration::from_millis(50));
         if !e.is_working() {
