@@ -9,7 +9,7 @@
 //! notation; below 0.00001 they read "p-value: < .00001" (the owner's rule,
 //! 2026-12-07).
 
-pub use rcraft_rproto::model::{CheckKind, LmFacts, TermFacts};
+pub use rcraft_rproto::model::{CheckKind, LmFacts, Part, TermFacts};
 
 /// The manual page the cards' Read more opens.
 pub const MANUAL_PAGE: &str = "u-reading-a-model";
@@ -515,6 +515,54 @@ pub(crate) fn term_words(t: &TermFacts) -> String {
     }
 }
 
+/// A sentence on a term with a link (sweep 2026-12-15, N1): "More weight,
+/// {tail}." for a slope, "South compared with east: {tail}." for one group
+/// against the base group, and "{Term}: {tail}." for an interaction or a
+/// square. A term the facts could not place, and not `numeric`, is a group
+/// against the first (R sent no categories).
+pub(crate) fn link_lead(t: &TermFacts, numeric: bool, tail: &str) -> String {
+    match &t.part {
+        Part::Group { this, base } => format!("{} compared with {base}: {tail}.", capital(this)),
+        Part::Other => format!("{}: {tail}.", capital(&term_words(t))),
+        Part::Number if numeric => format!("More {}, {tail}.", term_words(t)),
+        Part::Number => format!("{}: {tail} than the first group.", capital(&term_words(t))),
+    }
+}
+
+/// The start of a term card's sentence on its step (N1): "Each extra
+/// 1,000 lb", "Each extra weight", "South, against east,", or "This group,
+/// against the first,".
+pub(crate) fn card_step(t: &TermFacts, numeric: bool) -> String {
+    match (&t.part, numeric, unit(&t.label)) {
+        (Part::Group { this, base }, _, _) => format!("{}, against {base},", capital(this)),
+        (Part::Other, _, _) => capital(&term_words(t)),
+        (Part::Number, true, Some(u)) => format!("Each extra {u}"),
+        (Part::Number, true, None) => format!("Each extra {}", term_words(t)),
+        (Part::Number, false, _) => "This group, against the first,".to_string(),
+    }
+}
+
+/// The numeric predictors whose values look like codes for groups, as a
+/// note (N1): a 1-unit step between codes may mean nothing. Empty when none.
+pub(crate) fn codes_note(f: &LmFacts) -> String {
+    let codes: Vec<String> = f
+        .slopes()
+        .filter(|t| t.codes && t.part == Part::Number)
+        .map(term_words)
+        .collect();
+    match codes.as_slice() {
+        [] => String::new(),
+        [one] => format!(
+            " {} has only a few whole-number values. If they stand for groups and not amounts, a 1-unit step means nothing; treat it as a category instead.",
+            capital(one)
+        ),
+        many => format!(
+            " {} have only a few whole-number values each. If they stand for groups and not amounts, a 1-unit step means nothing; treat them as categories instead.",
+            capital(&and_list(many))
+        ),
+    }
+}
+
 /// How a term is named in a list of rows: its label in full, or R's name.
 pub(crate) fn row_name(t: &TermFacts) -> String {
     if t.label.is_empty() {
@@ -672,14 +720,8 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let numeric = t.beta.is_some() || unit(&t.label).is_some();
     let lead = if null {
         format!("No clear link between {x} and {y}.")
-    } else if numeric {
-        format!("More {x}, {}.", higher_lower(f, down))
     } else {
-        format!(
-            "{}: {} than the first group.",
-            t.name,
-            higher_lower(f, down)
-        )
+        link_lead(t, numeric, &higher_lower(f, down))
     };
     let amount = num(t.estimate.abs(), places);
     let range = format!(
@@ -687,10 +729,12 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
         fixed(t.low, places),
         fixed(t.high, places)
     );
-    let caption = match (numeric, unit(&t.label)) {
-        (true, Some(u)) => format!("Per {u}"),
-        (true, None) => "Per 1 unit".into(),
-        (false, _) => "Against the first group".into(),
+    let caption = match (&t.part, numeric, unit(&t.label)) {
+        (Part::Group { base, .. }, _, _) => format!("Against {base}"),
+        (Part::Other, _, _) => "Estimate".into(),
+        (Part::Number, true, Some(u)) => format!("Per {u}"),
+        (Part::Number, true, None) => "Per 1 unit".into(),
+        (Part::Number, false, _) => "Against the first group".into(),
     };
     let size = if counted(f) {
         format!(
@@ -760,7 +804,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let (title, context) = if t.label.is_empty() {
         (t.name.clone(), in_model(f))
     } else {
-        (t.label.clone(), format!("{} · {}", t.name, in_model(f)))
+        (capital(&t.label), format!("{} · {}", t.name, in_model(f)))
     };
     Card {
         title,

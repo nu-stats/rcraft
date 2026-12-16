@@ -17,9 +17,9 @@ use rcraft_rproto::model::{Check, CheckStatus};
 
 use crate::checks::{fit, run, status_words, test, tone, verdict, words, Assumption};
 use crate::explain::{
-    apa_p, capital, in_model, num, p_label, predictors, response_words, stars_card, term_words,
-    unit, whole, Card, CheckKind, Elsewhere, LmFacts, ManualLink, Measure, Note, Reading, Remedy,
-    TermFacts, Tone, Topic, ASA,
+    apa_p, capital, card_step, in_model, link_lead, num, p_label, predictors, response_words,
+    stars_card, term_words, unit, whole, Card, CheckKind, Elsewhere, LmFacts, ManualLink, Measure,
+    Note, Reading, Remedy, TermFacts, Tone, Topic, ASA,
 };
 use crate::logit::{AGRESTI, AKAIKE, BURNHAM};
 use crate::poisson::{self, CAMERON, HILBE};
@@ -167,23 +167,14 @@ fn zero_term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let numeric = t.sd.is_some() || unit(&t.label).is_some();
     let lead = if null {
         format!("No clear link between {x} and being an always-zero case.")
-    } else if numeric {
-        format!(
-            "More {x}, {} odds of an always-zero case.",
-            if down { "lower" } else { "higher" }
-        )
     } else {
-        format!(
-            "{}: {} odds of an always-zero case than the first group.",
-            t.name,
+        let tail = format!(
+            "{} odds of an always-zero case",
             if down { "lower" } else { "higher" }
-        )
+        );
+        link_lead(t, numeric, &tail)
     };
-    let step = match (numeric, unit(&t.label)) {
-        (true, Some(u)) => format!("Each extra {u}"),
-        (true, None) => format!("Each extra {x}"),
-        (false, _) => "This group, against the first,".to_string(),
-    };
+    let step = card_step(t, numeric);
     let mut readings = Vec::new();
     if let Some((r, lo, hi)) = t.odds_ratio() {
         let (rs, los, his) = (
@@ -228,7 +219,7 @@ fn zero_term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let (title, context) = if t.label.is_empty() {
         (t.name.clone(), in_model(f))
     } else {
-        (t.label.clone(), format!("{} · {}", t.name, in_model(f)))
+        (capital(&t.label), format!("{} · {}", t.name, in_model(f)))
     };
     Card {
         title,

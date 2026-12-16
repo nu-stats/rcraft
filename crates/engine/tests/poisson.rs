@@ -311,16 +311,16 @@ fn a_factor_predictor_gets_a_card_per_level() {
     assert!(f.term("cylinders6").is_some_and(|t| t.sd.is_none()));
     assert!(f.term("wt").is_some_and(|t| t.sd.is_some()));
     matches_r(&mut e, &f, 31.0);
-    // cylinders6 is a group against the first (4 cylinders): its card says so
+    // cylinders6 is a group against the first (4 cylinders): its card says
+    // so in words, never R's name (sweep 2026-12-15, N1 and N6)
     let c = explain::card(&f, &Topic::Term("cylinders6".into()), 2)
         .unwrap_or_else(|| panic!("no card"));
     let rr = c.readings.iter().find(|r| r.caption == "Rate ratio");
     assert!(rr.is_some(), "{c:?}");
     let t = c.lead.clone() + &rr.map_or(String::new(), |r| r.text.clone());
+    assert!(!t.contains("cylinders6"), "{t}");
     assert!(
-        t.contains("cylinders6")
-            || t.contains("This group, against the first,")
-            || t.contains("1 would mean no change"),
+        t.contains("ylinders 6 compared with 4") || t.contains("1 would mean no change"),
         "{t}"
     );
 }

@@ -262,6 +262,52 @@ local({
   # holds is used, and the data frame its call names, when that is a plain
   # name, for the variable labels: nothing is run again. "" when anything is
   # odd, and the table comes without cards.
+  # Sweep 2026-12-15, N1: each predictor that is a category (`fvar`: its name
+  # as the formula writes it, factor, ordered or logical, its variable label
+  # and its levels, the base first), or a number that is 0/1 or looks like
+  # codes for groups (`nvar`), so the cards say "south compared with east" and
+  # "female 1 compared with 0", never "each 1 more". `tt` is a terms object;
+  # only the data frame is read, nothing is run again.
+  model_vars <- function(tt) {
+    if (is.null(tt)) return(character())
+    vs <- as.list(attr(tt, "variables"))[-1L]
+    resp <- attr(tt, "response")
+    if (length(resp) == 1L && resp >= 1L) vs <- vs[-resp]
+    vapply(vs, function(x) paste(deparse(x, width.cutoff = 500L), collapse = " "), "")
+  }
+  var_lines <- function(vars, d, num, word, line) {
+    out <- character()
+    if (!is.data.frame(d)) return(out)
+    for (e in utils::head(unique(vars), 50L)) {
+      inner <- sub("^(as\\.)?(factor|ordered)\\(([^(),]+)\\)$", "\\3", e)
+      wrapped <- !identical(inner, e)
+      inner <- trimws(inner)
+      if (!(inner %in% names(d))) next
+      x <- d[[inner]]
+      l <- attr(x, "label", exact = TRUE)
+      lab <- if (is.character(l) && length(l) == 1L && !is.na(l)) word(l) else ""
+      if (wrapped) x <- if (grepl("ordered", e, fixed = TRUE)) factor(x, ordered = TRUE) else factor(x)
+      if (is.logical(x)) {
+        out <- c(out, line("fvar", word(e), "logical", lab, "FALSE", "TRUE"))
+      } else if (is.factor(x) || is.character(x)) {
+        lv <- if (is.factor(x)) levels(droplevels(x)) else levels(factor(x))
+        if (length(lv) >= 2L && length(lv) <= 50L) {
+          out <- c(out, line("fvar", word(e), if (is.ordered(x)) "ordered" else "factor", lab,
+                             vapply(lv, word, "")))
+        }
+      } else if (is.numeric(x)) {
+        u <- sort(unique(as.numeric(x[is.finite(x)])))
+        labelled <- !is.null(attr(x, "labels", exact = TRUE))
+        if (length(u) == 2L) {
+          out <- c(out, line("nvar", word(e), "binary", num(u[[1L]]), num(u[[2L]])))
+        } else if (length(u) >= 3L && length(u) <= 20L && all(u == round(u)) &&
+                   (labelled || length(u) <= 5L)) {
+          out <- c(out, line("nvar", word(e), if (labelled) "labelled" else "few", num(length(u))))
+        }
+      }
+    }
+    out
+  }
   lm_facts <- function(v) {
     if (!identical(class(v), "summary.lm")) return("")
     cf <- v$coefficients
@@ -349,6 +395,7 @@ local({
                          num(b - tcrit * se), num(b + tcrit * se), num(beta), num(sdx),
                          num(meanx), label_of(name)))
     }
+    out <- c(out, tryCatch(var_lines(model_vars(tt), d, num, word, line), error = function(e) character()))
     # P8.7.3: what the Visualizations shelf draws a prediction from: the
     # coefficients' covariance (sigma^2 times the unscaled one), and each
     # predictor's range in the data frame
@@ -515,6 +562,7 @@ local({
         out <- c(out, line("xq", word(name), num(q[[1L]]), num(q[[2L]]), num(q[[3L]])))
       }
     }
+    out <- c(out, tryCatch(var_lines(model_vars(tt), d, num, word, line), error = function(e) character()))
     # P8.7o step 3: what the Visualizations shelf draws a chance from, as
     # lm_facts() sends it: the coefficients' covariance and each numeric
     # predictor's range in the data frame; a Poisson model's shelf also
@@ -707,6 +755,8 @@ local({
                          num(b - zcrit * se), num(b + zcrit * se), "NA", num(sdx), num(meanx),
                          label_of(name)))
     }
+    zvars <- if (!is.null(m) && is.list(m$terms) && !is.null(m$terms$full)) model_vars(m$terms$full) else all.vars(fml[[3L]])
+    out <- c(out, tryCatch(var_lines(zvars, d, num, word, line), error = function(e) character()))
     if (!identical(part, "count")) return(paste(out, collapse = "\n"))
     if (is.null(m) || !is.numeric(m$y) || !(is.null(m$weights) || all(m$weights == 1))) {
       return(paste(out, collapse = "\n"))

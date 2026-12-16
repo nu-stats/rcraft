@@ -14,8 +14,9 @@ use rcraft_catalog::model_shelf;
 use rcraft_rcodegen::is_syntactic;
 
 use crate::explain::{
-    capital, fixed, higher_lower, manual, num, response_words, term_words, trimmed, unit,
-    Elsewhere, LmFacts, ManualLink, Note, Picture, TermFacts, Tone, UCLA_REGRESSION_OUTPUT,
+    capital, codes_note, fixed, higher_lower, link_lead, manual, num, response_words, term_words,
+    trimmed, unit, Elsewhere, LmFacts, ManualLink, Note, Part, Picture, TermFacts, Tone,
+    UCLA_REGRESSION_OUTPUT,
 };
 
 /// One of the shelf's tiles.
@@ -258,6 +259,8 @@ pub struct CoefRow {
     pub high: f64,
     /// The interval reaches zero: drawn faded.
     pub null: bool,
+    /// What the term stands for (N1).
+    pub part: Part,
 }
 
 /// Each slope with its 95% interval, the largest effect first. Standardized,
@@ -276,6 +279,7 @@ pub fn coef_rows(f: &LmFacts, standardized: bool) -> Vec<CoefRow> {
                 low,
                 high,
                 null: t.is_null(),
+                part: t.part.clone(),
             })
         })
         .collect();
@@ -362,7 +366,10 @@ pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
             words(r),
             higher_lower(f, r.est < 0.0)
         ),
-        Some((_, r)) => format!("More {}, {}.", words(r), higher_lower(f, r.est < 0.0)),
+        Some((_, r)) => match f.slopes().find(|t| t.name == r.name) {
+            Some(t) => link_lead(t, true, &higher_lower(f, r.est < 0.0)),
+            None => format!("More {}, {}.", words(r), higher_lower(f, r.est < 0.0)),
+        },
     };
     let mut said = Vec::new();
     if standardized {
@@ -383,9 +390,12 @@ pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
         }
     } else if let Some(r) = first.and_then(|i| rows.get(i)) {
         let t = f.slopes().find(|t| t.name == r.name);
-        let step = match t.and_then(|t| unit(&t.label)) {
-            Some(u) => format!("Each {u} more {}", words(r)),
-            None => format!("Each 1 more {}", words(r)),
+        // a group reads against its base group, never "each 1 more" (N1)
+        let step = match (&r.part, t.and_then(|t| unit(&t.label))) {
+            (Part::Group { this, base }, _) => format!("{} compared with {base}", capital(this)),
+            (Part::Other, _) => capital(&words(r)),
+            (Part::Number, Some(u)) => format!("Each {u} more {}", words(r)),
+            (Part::Number, None) => format!("Each 1 more {}", words(r)),
         };
         said.push(format!(
             "{step} goes with {} {}. The units differ from dot to dot, so the sizes can't be compared; pick Slopes on one scale to compare them.",
@@ -433,7 +443,9 @@ pub fn coef_reading(f: &LmFacts, standardized: bool, places: usize) -> Plain {
     };
     Plain {
         lead,
-        text: said.join(" "),
+        text: format!("{}{}", said.join(" "), codes_note(f))
+            .trim()
+            .to_string(),
         how,
         raw,
         rocky,

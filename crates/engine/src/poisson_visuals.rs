@@ -25,7 +25,8 @@ use rcraft_catalog::model_shelf::CURVE_POINTS;
 use rcraft_catalog::{poisson_shelf, zeroinfl_shelf};
 
 use crate::explain::{
-    capital, fixed, num, trimmed, whole, Elsewhere, LmFacts, ManualLink, Note, Tone, ASA,
+    capital, codes_note, fixed, link_lead, num, trimmed, whole, Elsewhere, LmFacts, ManualLink,
+    Note, Tone, ASA,
 };
 use crate::logit_visuals::{self as lv, ChanceLine, Choices, Levels, LevelsTable, Per};
 
@@ -241,7 +242,10 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
             lv::plain_name(&r.label),
             amount(r)
         ),
-        Some(r) => format!("More {}, {} {what}.", lv::plain_name(&r.label), amount(r)),
+        Some(r) => match f.term(&r.name) {
+            Some(t) => link_lead(t, true, &format!("{} {what}", amount(r))),
+            None => format!("More {}, {} {what}.", lv::plain_name(&r.label), amount(r)),
+        },
     };
     let mut said: Vec<String> = clear
         .iter()
@@ -274,6 +278,7 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     }
     let mut text = said.join(" ");
     text.push_str(&rate_words(f));
+    text.push_str(&codes_note(f));
     let noun = count_or_rate(f);
     let mut how = format!(
         "Right of \"same\" the expected {noun} goes up; left of it, down. A faded dot's line crosses \"same\", so the data can't tell up from down. A ratio multiplies the count, so the same ratio is a bigger change in a bigger count.",
@@ -295,9 +300,13 @@ pub fn rate_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
         "Rate ratios, 95% intervals: {}",
         rows.iter()
             .map(|r| format!(
-                "{} {} {} [{}, {}]",
+                "{}{} {} [{}, {}]",
                 lv::row_name(r),
-                r.per,
+                if r.per.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", r.per)
+                },
                 lv::or_short(r.or),
                 lv::or_short(r.low),
                 lv::or_short(r.high)

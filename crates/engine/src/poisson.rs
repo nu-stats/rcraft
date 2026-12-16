@@ -11,9 +11,10 @@
 //! [`ModelKind::Poisson`]: rcraft_rproto::model::ModelKind::Poisson
 
 use crate::explain::{
-    apa_p, capital, count_words, how_often, in_model, num, p_label, predictors, response_words,
-    rows, stars_card, term_words, unit, whole, Card, Elsewhere, LmFacts, ManualLink, Measure, Note,
-    Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA, GELMAN_HILL,
+    apa_p, capital, card_step, count_words, how_often, in_model, link_lead, num, p_label,
+    predictors, response_words, rows, stars_card, term_words, unit, whole, Card, Elsewhere,
+    LmFacts, ManualLink, Measure, Note, Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA,
+    GELMAN_HILL,
 };
 use crate::logit::{unit_note, AGRESTI, AKAIKE, BURNHAM};
 
@@ -240,25 +241,15 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let numeric = t.sd.is_some() || unit(&t.label).is_some();
     let lead = if null {
         format!("No clear link between {x} and {}.", what(f))
-    } else if numeric {
-        format!(
-            "More {x}, a {} {}.",
-            if down { "lower" } else { "higher" },
-            quantity(f)
-        )
     } else {
-        format!(
-            "{}: a {} {} than the first group.",
-            t.name,
+        let tail = format!(
+            "a {} {}",
             if down { "lower" } else { "higher" },
             quantity(f)
-        )
+        );
+        link_lead(t, numeric, &tail)
     };
-    let step = match (numeric, unit(&t.label)) {
-        (true, Some(u)) => format!("Each extra {u}"),
-        (true, None) => format!("Each extra {x}"),
-        (false, _) => "This group, against the first,".to_string(),
-    };
+    let step = card_step(t, numeric);
     let mut readings = Vec::new();
     let rr = t.rate_ratio();
     if let Some((r, lo, hi)) = rr {
@@ -349,7 +340,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let (title, context) = if t.label.is_empty() {
         (t.name.clone(), in_model(f))
     } else {
-        (t.label.clone(), format!("{} · {}", t.name, in_model(f)))
+        (capital(&t.label), format!("{} · {}", t.name, in_model(f)))
     };
     Card {
         title,

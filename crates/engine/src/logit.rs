@@ -8,9 +8,10 @@
 //! [`ModelKind::Logistic`]: rcraft_rproto::model::ModelKind::Logistic
 
 use crate::explain::{
-    apa_p, capital, count_words, how_often, in_model, num, p_label, predictors, response_words,
-    rows, stars_card, term_words, unit, whole, Card, Elsewhere, LmFacts, ManualLink, Measure, Note,
-    Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA, GELMAN_HILL,
+    apa_p, capital, card_step, count_words, how_often, in_model, link_lead, num, p_label,
+    predictors, response_words, rows, stars_card, term_words, unit, whole, Card, Elsewhere,
+    LmFacts, ManualLink, Measure, Note, Reading, TermFacts, Tone, Topic, ALTMAN, APA, ASA,
+    GELMAN_HILL,
 };
 
 /// The manual page the logistic cards' Read more opens.
@@ -168,16 +169,10 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let what = yes_word(f);
     let lead = if null {
         format!("No clear link between {x} and the chance of {what}.")
-    } else if numeric {
-        format!("More {x}, {}.", likely(f, down))
     } else {
-        format!("{}: {} than the first group.", t.name, likely(f, down))
+        link_lead(t, numeric, &likely(f, down))
     };
-    let step = match (numeric, unit(&t.label)) {
-        (true, Some(u)) => format!("Each extra {u}"),
-        (true, None) => format!("Each extra {x}"),
-        (false, _) => "This group, against the first,".to_string(),
-    };
+    let step = card_step(t, numeric);
     let mut readings = Vec::new();
     let mut odds_line = String::new();
     if let Some((r, lo, hi)) = t.odds_ratio() {
@@ -269,7 +264,7 @@ fn term_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
     let (title, context) = if t.label.is_empty() {
         (t.name.clone(), in_model(f))
     } else {
-        (t.label.clone(), format!("{} · {}", t.name, in_model(f)))
+        (capital(&t.label), format!("{} · {}", t.name, in_model(f)))
     };
     Card {
         title,
