@@ -470,7 +470,7 @@ impl Session {
             texts: STREG_TEXTS.iter().map(|s| s.to_string()).collect(),
         };
         out.caveat(
-            "streg's likelihood is maximised exactly (Newton's method, analytic derivatives): \
+            "streg's likelihood is maximized exactly (Newton's method, analytic derivatives): \
              Stata stops at its tolerance, so its last digits can differ",
         );
         Ok(())

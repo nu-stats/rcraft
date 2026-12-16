@@ -17,7 +17,7 @@ The [Variables tab](data-and-properties) now lists the eleven columns of `mtcars
 
 Looking costs nothing in R: the grid and Current data work from the table RCraft already has.
 
-## 3. Summarise it
+## 3. Summarize it
 
 1. Choose **Statistics > Descriptives > Summary statistics**.
 2. Under **Variables**, pick `mpg`, `wt` and `hp`.

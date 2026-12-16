@@ -1538,7 +1538,7 @@ installation of package 'fixest' had non-zero exit status"
                     .desired_width(300.0)
                     .hint_text("Search, e.g. fixed effects or survival"),
             );
-            ui.label("Licence");
+            ui.label("License");
             ui.add(egui::TextEdit::singleline(&mut self.licence).desired_width(70.0));
             if let Some(views) = index.views() {
                 let shown = self
@@ -1735,7 +1735,7 @@ installation of package 'fixest' had non-zero exit status"
                 ui.add_space(6.0);
                 for (label, value) in [
                     ("Published", p.published.as_str()),
-                    ("Licence", p.license.as_str()),
+                    ("License", p.license.as_str()),
                     ("Maintainer", p.maintainer.as_str()),
                     ("Authors", p.authors.as_str()),
                     ("System requirements", p.system_requirements.as_str()),
@@ -3493,7 +3493,7 @@ impl PackagesWindow {
             ("Depends", p.depends.as_str()),
             ("Imports", p.imports.as_str()),
             ("LinkingTo", p.linking_to.as_str()),
-            ("Licence", p.license.as_str()),
+            ("License", p.license.as_str()),
         ] {
             if !value.is_empty() {
                 ui.label(RichText::new(label).small().color(pal.dim));

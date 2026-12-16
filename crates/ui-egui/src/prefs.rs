@@ -437,7 +437,7 @@ impl PrefsWindow {
                 look::dropdown_end(ui, saved_look);
                 ui.end_row();
 
-                ui.label("Accent colour");
+                ui.label("Accent color");
                 let saved_look = look::dropdown_begin(ui, &pal);
                 egui::ComboBox::from_id_salt("pref-accent")
                     .selected_text(prefs.accent.name())

@@ -1047,7 +1047,7 @@ fn haven_options(ui: &mut egui::Ui, spec: &mut HavenImport) {
     }
     if spec.kind.has_catalog() {
         ui.horizontal(|ui| {
-            ui.label("Format catalogue");
+            ui.label("Format catalog");
             ui.add(
                 egui::TextEdit::singleline(&mut spec.catalog)
                     .hint_text("none: a .sas7bcat file holds the value labels")
@@ -1059,8 +1059,8 @@ fn haven_options(ui: &mut egui::Ui, spec: &mut HavenImport) {
             );
             if ui.button("Browse…").clicked() {
                 let mut chooser = crate::platform::FileDialog::new()
-                    .set_title("Choose the format catalogue")
-                    .add_filter("SAS format catalogues", &["sas7bcat"])
+                    .set_title("Choose the format catalog")
+                    .add_filter("SAS format catalogs", &["sas7bcat"])
                     .add_filter("All files", &["*"]);
                 if let Some(dir) = Path::new(&spec.path).parent() {
                     chooser = chooser.set_directory(dir);

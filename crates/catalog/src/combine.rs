@@ -237,7 +237,7 @@ pub const AGGREGATE: Spec = Spec {
         },
         Widget::Variables {
             id: "values",
-            label: "Summarise",
+            label: "Summarize",
             kinds: &[VarKind::Number],
             min: 1,
             hint: "",

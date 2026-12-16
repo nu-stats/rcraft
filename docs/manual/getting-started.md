@@ -5,7 +5,7 @@ RCraft is a window for R. You choose what to do from menus and dialogs, or type 
 This volume takes you from starting RCraft to a saved piece of work. Read the chapters in order the first time:
 
 - This chapter: what RCraft needs, the first start, and the parts of the window.
-- [A first session](gs-first-session): load example data, summarise it, draw it, fit a model and save the work, step by step.
+- [A first session](gs-first-session): load example data, summarize it, draw it, fit a model and save the work, step by step.
 - [Your own data](gs-your-data): reading your files, and writing data back out.
 - [Getting help](gs-help): the [Help window](gs-help), each dialog's own page, R's help and this manual.
 
@@ -21,7 +21,7 @@ RCraft drives R as a separate program. It does not contain R and never changes t
 
 When RCraft finds an R, it starts it and the status line at the bottom says **R ready**. That is all.
 
-When it finds none, the Results pane offers to set up R for RCraft. The offer says which R version it would fetch, how large the download is, where it comes from and what R's licence is (GPL-2 | GPL-3); nothing is fetched until you press the button. The download runs in the background with a progress bar and a Cancel button, its checksum is checked before anything runs, and R is installed into RCraft's own folder, where it does not touch any other R. Once it is set up, RCraft starts it.
+When it finds none, the Results pane offers to set up R for RCraft. The offer says which R version it would fetch, how large the download is, where it comes from and what R's license is (GPL-2 | GPL-3); nothing is fetched until you press the button. The download runs in the background with a progress bar and a Cancel button, its checksum is checked before anything runs, and R is installed into RCraft's own folder, where it does not touch any other R. Once it is set up, RCraft starts it.
 
 If you would rather install R yourself, install it from CRAN in the usual way and start RCraft again.
 

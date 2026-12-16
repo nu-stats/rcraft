@@ -45,7 +45,7 @@ impl Access {
                 "Apply with a project description; often a data use agreement, a short \
                  training course or ethics approval. Usually free, and takes days to months"
             }
-            Access::Fee => "A paid licence or subscription, often through your university",
+            Access::Fee => "A paid license or subscription, often through your university",
         }
     }
 
@@ -261,7 +261,7 @@ pub const SOURCES: &[Source] = &[
         url: "https://www.cdc.gov/brfss/",
         topics: &[Health],
         access: &[Open],
-        what: "A yearly U.S. telephone survey of health behaviours and conditions, by \
+        what: "A yearly U.S. telephone survey of health behaviors and conditions, by \
                state, with survey weights.",
         terms: "Download each year's file. U.S. government work, free to use.",
     },
@@ -290,7 +290,7 @@ pub const SOURCES: &[Source] = &[
         url: "https://gss.norc.org",
         topics: &[Society],
         access: &[Open],
-        what: "U.S. attitudes and behaviours asked of adults since 1972, many questions \
+        what: "U.S. attitudes and behaviors asked of adults since 1972, many questions \
                repeated over the years.",
         terms: "Download the cumulative file in Stata or SPSS format. Cite the GSS; \
                 terms on the site.",
@@ -321,7 +321,7 @@ pub const SOURCES: &[Source] = &[
         access: &[Open],
         what: "Data shared by researchers with their papers, in every field; good for \
                repeating a published analysis.",
-        terms: "Most files download without an account. The licence is set by each \
+        terms: "Most files download without an account. The license is set by each \
                 data set (often CC0); read it on the data set's page.",
     },
     Source {
@@ -331,14 +331,14 @@ pub const SOURCES: &[Source] = &[
         access: &[Open],
         what: "Projects shared by researchers, often with data, code and \
                pre-registrations.",
-        terms: "Public projects download freely; each project chooses its licence.",
+        terms: "Public projects download freely; each project chooses its license.",
     },
     Source {
         name: "Data.gov",
         url: "https://data.gov",
         topics: &[Many],
         access: &[Open],
-        what: "A catalogue of U.S. government data sets from many agencies.",
+        what: "A catalog of U.S. government data sets from many agencies.",
         terms: "Search, then download from the agency. Terms are set by each data set.",
     },
     // free sign-up
@@ -357,7 +357,7 @@ pub const SOURCES: &[Source] = &[
         url: "https://www.europeansocialsurvey.org",
         topics: &[Society],
         access: &[SignUp],
-        what: "Attitudes, values and behaviour in European countries, asked every two \
+        what: "Attitudes, values and behavior in European countries, asked every two \
                years since 2002.",
         terms: "Free account on the data portal. Free for non-commercial use; terms on \
                 the site.",
@@ -388,7 +388,7 @@ pub const SOURCES: &[Source] = &[
         access: &[SignUp],
         what: "Climate records and reanalyses for the whole globe: temperature, rain, \
                wind, by hour or month.",
-        terms: "Free account; accept each data set's licence before downloading.",
+        terms: "Free account; accept each data set's license before downloading.",
     },
     Source {
         name: "Kaggle Datasets",
@@ -396,7 +396,7 @@ pub const SOURCES: &[Source] = &[
         topics: &[MachineLearning, Many],
         access: &[SignUp],
         what: "Data sets shared by users and competitions, on almost anything.",
-        terms: "Free account to download. Quality and licence vary: check each data \
+        terms: "Free account to download. Quality and license vary: check each data \
                 set's source and licence.",
     },
     // tiers, from open to application

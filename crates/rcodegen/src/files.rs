@@ -276,7 +276,7 @@ impl HavenImport {
             && !catalog.is_empty()
             && !catalog.to_ascii_lowercase().ends_with(".sas7bcat")
         {
-            return Some("The format catalogue is a file ending in .sas7bcat.");
+            return Some("The format catalog is a file ending in .sas7bcat.");
         }
         name_problem(&self.name)
     }

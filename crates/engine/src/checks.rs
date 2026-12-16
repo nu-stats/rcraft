@@ -229,6 +229,22 @@ pub(crate) fn and_list(items: &[&str]) -> String {
     }
 }
 
+/// Why there are no checks, after "Model checks", when R left them out on
+/// purpose (a weighted model, or one with an offset).
+pub fn skipped_note(f: &LmFacts) -> Option<&'static str> {
+    match f.checks_skipped.as_str() {
+        "weights" => Some(
+            "not run for a weighted model: the usual residual checks assume every row \
+             counts the same, and they would mislead here.",
+        ),
+        "offset" => Some(
+            "not run for a model with an offset: the usual residual checks do not allow \
+             for it, and they would mislead here.",
+        ),
+        _ => None,
+    }
+}
+
 /// The checks summed up, after "Model checks": "1 serious (cases that pull
 /// the line) · 2 mild (normal residuals, functional form) · 2 fine", or
 /// "all 5 fine: no problem found" when nothing is flagged. `None` when R

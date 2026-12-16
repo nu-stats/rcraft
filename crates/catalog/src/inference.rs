@@ -461,7 +461,7 @@ pub const KRUSKAL: Spec = Spec {
 const VARIANCE_TESTS: &[Opt] = &[
     Opt {
         value: "levene",
-        label: "Brown-Forsythe (Levene, centred on the median)",
+        label: "Brown-Forsythe (Levene, centered on the median)",
     },
     Opt {
         value: "bartlett",
@@ -502,7 +502,7 @@ pub const VARIANCE: Spec = Spec {
             "f" => format!("stats::var.test({y} ~ {g}, data = {d})"),
             _ => format!(
                 "(function(y, g) {{\n  g <- factor(g)\n  \
-                 cat(\"Brown-Forsythe test of equal variances (Levene's test centred on the median)\\n\")\n  \
+                 cat(\"Brown-Forsythe test of equal variances (Levene's test centered on the median)\\n\")\n  \
                  spread <- abs(y - stats::ave(y, g, FUN = function(v) stats::median(v, na.rm = TRUE)))\n  \
                  stats::anova(stats::lm(spread ~ g))\n}})({d}[[{ys}]], {d}[[{gs}]])",
                 ys = a.var_string("y").unwrap_or_default(),

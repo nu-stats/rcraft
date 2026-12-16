@@ -83,7 +83,7 @@ pub const PRINCIPAL_COMPONENTS: Spec = Spec {
         },
         Widget::Check {
             id: "scale",
-            label: "Standardise the variables (use the correlation matrix)",
+            label: "Standardize the variables (use the correlation matrix)",
             default: true,
             hint: "Untick to use the covariance matrix, which lets a variable with a large spread \
                    dominate.",
@@ -636,7 +636,7 @@ pub const CLUSTER_ANALYSIS: Spec = Spec {
             label: "Variables",
             kinds: NUMBERS,
             min: 1,
-            hint: "Numeric variables; the clustering uses them as they are, so standardise first \
+            hint: "Numeric variables; the clustering uses them as they are, so standardize first \
                    if their scales differ.",
         },
         Widget::Choice {

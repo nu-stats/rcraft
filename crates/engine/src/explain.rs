@@ -367,6 +367,25 @@ pub fn p_label(p: f64) -> String {
     format!("p-value: {}", p_value(p))
 }
 
+/// p inside a sentence: "p = 0.00036", or "p < .00001".
+pub fn p_inline(p: f64) -> String {
+    let v = p_value(p);
+    if v.starts_with('<') {
+        format!("p {v}")
+    } else {
+        format!("p = {v}")
+    }
+}
+
+/// p after "is": "0.00036", or "below .00001".
+fn p_is(p: f64) -> String {
+    let v = p_value(p);
+    match v.strip_prefix("< ") {
+        Some(rest) => format!("below {rest}"),
+        None => v,
+    }
+}
+
 /// p as APA writes it: "p = .199", or "p < .001".
 pub(crate) fn apa_p(p: f64) -> String {
     if p < 0.001 {
@@ -992,7 +1011,7 @@ fn intercept_card(f: &LmFacts, t: &TermFacts, places: usize) -> Card {
             "SE {} · t {} · {}: the raw numbers behind it.",
             num(t.se, places),
             num(t.t, places),
-            p_label(t.p)
+            p_inline(t.p)
         ),
         rocky: crate::rocky::start(),
     }
@@ -1022,8 +1041,8 @@ pub(crate) fn stars_card(f: &LmFacts, t: &TermFacts) -> Card {
         )
     };
     let lead = format!(
-        "{means} The exact probability for {x} is {}{reading}",
-        p_label(t.p)
+        "{means} The exact p-value for {x} is {}{reading}",
+        p_is(t.p)
     );
     let rows: Vec<[String; 3]> = f
         .terms
@@ -1559,7 +1578,7 @@ mod tests {
             "The starting point of the line.",
             "The predicted miles per gallon when weight, hp and drat are all 0.",
             "Plain: To make it useful, center weight, hp and drat on their averages. Then this number is the miles per gallon of a typical case, 20.09.",
-            "raw: SE 6.16 · t 4.77 · p-value: 0.00005",
+            "raw: SE 6.16 · t 4.77 · p = 0.00005",
             "rocky: Rocky with no training at all is the starting point",
         ] {
             assert!(text.contains(want), "{want}\n---\n{text}");
@@ -1569,7 +1588,7 @@ mod tests {
         assert_eq!(c.context, "on the Weight (1,000 lb) row");
         assert!(
             c.lead.starts_with(
-                "Three stars mean p is below 0.001. The exact probability for weight is p-value: 0.00036: if weight had no link with mpg"
+                "Three stars mean p is below 0.001. The exact p-value for weight is 0.00036: if weight had no link with mpg"
             ),
             "{}",
             c.lead
