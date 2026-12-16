@@ -273,10 +273,17 @@ local({
     p <- v$p.value
     if (!(is.null(p) || (is.numeric(p) && length(p) == 1L))) return(NULL)
     show <- function(x) format(signif(as.numeric(x), 4L))
+    # R's short names, said in words (the rest are R's own: t, df, W, F, ...)
+    plain <- function(name) {
+      switch(name,
+             "X-squared" = "chi-squared", "num df" = "df (numerator)",
+             "denom df" = "df (denominator)", "p" = "proportion", "cor" = "correlation",
+             name)
+    }
     cols <- character()
     cells <- character()
     add <- function(name, text) {
-      cols <<- c(cols, name)
+      cols <<- c(cols, plain(name))
       cells <<- c(cells, text)
     }
     for (part in list(v$statistic, v$parameter)) {
