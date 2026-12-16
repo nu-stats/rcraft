@@ -273,6 +273,13 @@ pub fn build(args: &[String]) -> Result {
         copy_dir(&top, &site.join("webr"))?;
     }
 
+    // the manual's pictures stay out of the program (the `lazy-pictures`
+    // feature) and are fetched from here when a page shows one (P8.5.4c)
+    copy_dir(
+        &root().join("docs").join("manual").join("images"),
+        &site.join("manual"),
+    )?;
+
     let index = site.join("index.html");
     std::fs::write(&index, INDEX_HTML).map_err(|e| format!("{}: {e}", index.display()))?;
     let program = site.join("rcraft_web_bg.wasm");

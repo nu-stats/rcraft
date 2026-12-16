@@ -32,6 +32,10 @@ impl Platform for Browser {
         clipboard::take_problem()
     }
 
+    fn manual_picture(name: &str) -> Option<Vec<u8>> {
+        pictures::get(name)
+    }
+
     /// Starts webR on the browser's event loop, so the window opens at once
     /// and shows "Starting R…" meanwhile. There is no folder to start in.
     fn start_engine(_folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {
@@ -149,6 +153,106 @@ mod clipboard {
     /// The refusal of a copy that had started, once.
     pub(super) fn take_problem() -> Option<String> {
         PROBLEM.with(|p| p.borrow_mut().take())
+    }
+}
+
+/// The manual's pictures (P8.5.4c): the browser edition's program leaves
+/// them out (about 4 MB of PNG files, half of what a visitor downloads), so
+/// each is fetched from the site's own `manual/` folder the first time a
+/// page shows it, then kept for the page's life. The browser caches it too.
+mod pictures {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use eframe::web_sys;
+    use js_sys::{Function, Promise, Reflect, Uint8Array};
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+
+    /// A picture is never larger than this (the manual's are under 1 MB).
+    const MAX_BYTES: u32 = 16 * 1024 * 1024;
+
+    enum Slot {
+        Loading,
+        Ready(Vec<u8>),
+        /// Handed over, or could not be had: not asked for again.
+        Done,
+    }
+
+    thread_local! {
+        static SLOTS: RefCell<HashMap<String, Slot>> = RefCell::new(HashMap::new());
+    }
+
+    /// The picture's PNG, once it has come, and only once; the first call
+    /// starts the download.
+    pub(super) fn get(name: &str) -> Option<Vec<u8>> {
+        let start = SLOTS.with(|slots| {
+            let mut slots = slots.borrow_mut();
+            match slots.remove(name) {
+                Some(Slot::Ready(bytes)) => {
+                    slots.insert(name.to_string(), Slot::Done);
+                    return Err(Some(bytes));
+                }
+                Some(other) => {
+                    slots.insert(name.to_string(), other);
+                    return Err(None);
+                }
+                None => {}
+            }
+            slots.insert(name.to_string(), Slot::Loading);
+            Ok(())
+        });
+        match start {
+            Err(answer) => answer,
+            Ok(()) => {
+                let name = name.to_string();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let slot = match fetch(&name).await {
+                        Ok(bytes) => Slot::Ready(bytes),
+                        Err(why) => {
+                            web_sys::console::warn_1(
+                                &format!("manual picture {name}: {why}").into(),
+                            );
+                            Slot::Done
+                        }
+                    };
+                    SLOTS.with(|slots| slots.borrow_mut().insert(name, slot));
+                    // draw the window again, so the picture shows
+                    super::super::files::wake();
+                });
+                None
+            }
+        }
+    }
+
+    async fn fetch(name: &str) -> Result<Vec<u8>, String> {
+        let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
+        let window = web_sys::window().ok_or("the page has no window")?;
+        let response = JsFuture::from(window.fetch_with_str(&format!("manual/{name}")))
+            .await
+            .map_err(why)?;
+        let ok = Reflect::get(&response, &"ok".into())
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !ok {
+            return Err("the site has no such file".to_string());
+        }
+        let array_buffer: Function = Reflect::get(&response, &"arrayBuffer".into())
+            .map_err(why)?
+            .dyn_into()
+            .map_err(|_| "no arrayBuffer".to_string())?;
+        let promise: Promise = array_buffer
+            .call0(&response)
+            .map_err(why)?
+            .dyn_into()
+            .map_err(|_| "no answer".to_string())?;
+        let buffer = JsFuture::from(promise).await.map_err(why)?;
+        let bytes = Uint8Array::new(&buffer);
+        if bytes.length() > MAX_BYTES {
+            return Err("the file is too large".to_string());
+        }
+        Ok(bytes.to_vec())
     }
 }
 

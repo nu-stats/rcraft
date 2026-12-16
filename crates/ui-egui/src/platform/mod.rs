@@ -64,6 +64,11 @@ pub(crate) trait Platform {
     /// Called each frame while R is ready (the browser edition notes when
     /// each command has finished, for its measurements).
     fn each_frame(engine: &Engine);
+    /// The PNG of a manual picture that the program does not carry (the
+    /// `lazy-pictures` build of the browser edition), once it has come: the
+    /// first call starts the download and answers `None`, and the window is
+    /// drawn again when it arrives. The desktop carries every picture.
+    fn manual_picture(name: &str) -> Option<Vec<u8>>;
 }
 
 /// See [`Platform::copy_picture`].
@@ -94,4 +99,9 @@ pub(crate) fn engine_ready(engine: &Engine) {
 /// See [`Platform::each_frame`].
 pub(crate) fn each_frame(engine: &Engine) {
     Current::each_frame(engine);
+}
+
+/// See [`Platform::manual_picture`].
+pub(crate) fn manual_picture(name: &str) -> Option<Vec<u8>> {
+    Current::manual_picture(name)
 }

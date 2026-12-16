@@ -175,17 +175,35 @@ pub fn page(slug: &str) -> Option<&'static Page> {
 }
 
 /// A picture the pages can show: its file under `docs/manual/images/`.
+///
+/// `png` is empty when the build leaves the pictures out of the program
+/// (the `lazy-pictures` feature, for the browser edition, which downloads
+/// each one from its own site the first time a page shows it).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Picture {
     pub name: &'static str,
     pub png: &'static [u8],
 }
 
+#[cfg(not(feature = "lazy-pictures"))]
+macro_rules! picture_bytes {
+    ($name:literal) => {
+        include_bytes!(concat!("../../../docs/manual/images/", $name))
+    };
+}
+
+#[cfg(feature = "lazy-pictures")]
+macro_rules! picture_bytes {
+    ($name:literal) => {
+        &[]
+    };
+}
+
 macro_rules! picture {
     ($name:literal) => {
         Picture {
             name: $name,
-            png: include_bytes!(concat!("../../../docs/manual/images/", $name)),
+            png: picture_bytes!($name),
         }
     };
 }
