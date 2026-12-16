@@ -28,6 +28,8 @@ pub struct Saved {
     pub script: String,
     /// The kept plan, as its Markdown file.
     pub plan: Option<String>,
+    /// R's workspace is kept in the browser's database as well.
+    pub data: bool,
 }
 
 impl Saved {
@@ -39,6 +41,9 @@ impl Saved {
         block(&mut out, "script", &self.script);
         if let Some(plan) = &self.plan {
             block(&mut out, "plan", plan);
+        }
+        if self.data {
+            block(&mut out, "data", "1");
         }
         (out.len() <= MAX_BYTES).then_some(out)
     }
@@ -63,6 +68,7 @@ impl Saved {
                     has_script = true;
                 }
                 "plan" => saved.plan = Some(body.to_string()),
+                "data" => saved.data = body == "1",
                 _ => {}
             }
         }
@@ -74,6 +80,7 @@ impl Saved {
     pub fn is_worth_restoring(&self, start: &str) -> bool {
         (self.script.trim() != start.trim() && !self.script.trim().is_empty())
             || self.plan.is_some()
+            || self.data
     }
 
     /// The script's lines.
@@ -160,6 +167,7 @@ mod tests {
             name: "R 1".into(),
             script: "x <- 1\n@@ script 5\nlibrary(é)\n".into(),
             plan: Some("# Plan\n".into()),
+            data: true,
         }
     }
 
@@ -210,6 +218,10 @@ mod tests {
         assert!(s.is_worth_restoring(start));
         s.script = start.to_string();
         s.plan = Some("plan".into());
+        assert!(s.is_worth_restoring(start));
+        s.plan = None;
+        assert!(!s.is_worth_restoring(start));
+        s.data = true;
         assert!(s.is_worth_restoring(start));
     }
 

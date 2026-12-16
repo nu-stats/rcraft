@@ -24,6 +24,7 @@ mod model_shelf;
 mod plan_window;
 mod platform;
 mod poisson_shelf;
+mod workspace_keep;
 pub(crate) use rcraft_engine::manual;
 mod package_window;
 mod packages;

@@ -431,6 +431,15 @@ pub struct App {
     /// The browser edition's autosave (P8.5.5), and the last one found, offered back.
     autosave: crate::autosave::Autosave,
     restore_offer: Option<crate::autosave::Saved>,
+    /// R's kept workspace (P8.5.5b): the keeper, whether one is in the database,
+    /// the bytes found for the offer, and the bytes on their way back into R.
+    ws_keep: crate::workspace_keep::WorkspaceKeep,
+    data_kept: bool,
+    restore_bytes: crate::workspace_keep::Fetch,
+    restore_results: crate::workspace_keep::Fetch,
+    restore_load: Option<Vec<u8>>,
+    restore_shown: Option<Vec<u8>>,
+    restore_path: Option<String>,
     plan_window: PlanWindow,
     sources_window: SourcesWindow,
     /// Where the kept plan is written (P8.6c), and the last command its
@@ -576,7 +585,14 @@ impl App {
             plan_window: PlanWindow::default(),
             sources_window: SourcesWindow::default(),
             autosave: crate::autosave::Autosave::default(),
+            data_kept: restore_offer.as_ref().is_some_and(|s| s.data),
             restore_offer,
+            ws_keep: crate::workspace_keep::WorkspaceKeep::default(),
+            restore_bytes: crate::workspace_keep::Fetch::default(),
+            restore_results: crate::workspace_keep::Fetch::default(),
+            restore_shown: None,
+            restore_load: None,
+            restore_path: None,
             plan_path: None,
             plan_seen: 0,
             prefs: prefs.clone(),
@@ -1982,6 +1998,83 @@ impl App {
         chooser.pick_file()
     }
 
+    /// R's workspace in the browser's database (P8.5.5b): kept after commands
+    /// have run, found for the restore card, and loaded again on Restore.
+    fn workspace_step(&mut self, ctx: &egui::Context) {
+        use crate::workspace_keep::{self as keep, Step};
+        if cfg!(test) || !crate::platform::blob_kept() {
+            return;
+        }
+        if let Some(why) = crate::platform::take_blob_problem() {
+            self.message = Some(why);
+        }
+        // the offer waits for the bytes the last visit kept
+        if let Some(offer) = &self.restore_offer {
+            if offer.data {
+                self.restore_bytes.look(keep::KEY);
+                self.restore_results.look(keep::RESULTS_KEY);
+            }
+            return;
+        }
+        // Restore was chosen: give R the file, then load it
+        if self.restore_load.is_some()
+            || self.restore_path.is_some()
+            || self.restore_shown.is_some()
+        {
+            let quiet = matches!(&self.engine, EngineState::Ready(e) if e.is_quiet());
+            if !quiet || crate::platform::sending() {
+                return;
+            }
+            // the Results shown last time, with their plots, go back first
+            if let Some(bytes) = self.restore_shown.take() {
+                if let EngineState::Ready(engine) = &mut self.engine {
+                    let mut n = 0;
+                    let put = &mut |name: &str, png: &[u8]| {
+                        n += 1;
+                        crate::platform::give_to_r(&format!("restored-{n}-{name}"), png)
+                            .map(std::path::PathBuf::from)
+                    };
+                    if !engine.restore_results(&bytes, put) {
+                        self.message = Some("The Results kept last time could not be read.".into());
+                    }
+                }
+                return;
+            }
+            if let Some(path) = self.restore_path.take() {
+                self.perform(
+                    ctx,
+                    Action::Submit(
+                        Source::Menu("Restore your last session".into()),
+                        keep::load_code(&path),
+                    ),
+                );
+                self.ws_keep = keep::WorkspaceKeep::default();
+            } else if let Some(bytes) = self.restore_load.take() {
+                match crate::platform::give_to_r("rcraft-workspace.RData", &bytes) {
+                    Some(path) => self.restore_path = Some(path),
+                    None => self.message = Some("R could not be given your data.".into()),
+                }
+            }
+            return;
+        }
+        let newest = self.newest_command();
+        let now = ctx.input(|i| i.time);
+        let EngineState::Ready(engine) = &mut self.engine else {
+            return;
+        };
+        if self.ws_keep.keep_results(engine, now, newest) {
+            self.data_kept = true;
+        }
+        match self.ws_keep.tick(engine, now, newest) {
+            Step::Nothing => {}
+            Step::Kept => self.data_kept = true,
+            Step::Emptied => {
+                crate::platform::blob_remove(keep::KEY);
+            }
+            Step::Problem(why) => self.message = Some(why),
+        }
+    }
+
     /// Keeps the script and the kept plan in the browser's storage a moment
     /// after they change (P8.5.5). Does nothing on the desktop, and waits
     /// while the last visit's work is still being offered back.
@@ -1998,6 +2091,7 @@ impl App {
             name: self.session_name.clone(),
             script: self.script.clone(),
             plan: self.plan_window.kept().map(|k| k.to_markdown()),
+            data: self.data_kept,
         };
         if !saved.is_worth_restoring(SCRIPT_START) {
             // back to a blank session: nothing old is offered next time
@@ -2015,6 +2109,10 @@ impl App {
 
     /// Offers the work an earlier visit kept: restore it, or start fresh.
     fn restore_question(&mut self, ctx: &egui::Context) {
+        // the first-run question about decimals is answered first, so only one card shows
+        if self.prefs.is_kept() && self.prefs.decimals.is_none() {
+            return;
+        }
         let Some(saved) = self.restore_offer.clone() else {
             return;
         };
@@ -2038,9 +2136,30 @@ impl App {
                     "RCraft kept your work{when}: a script of {} lines{plan}.",
                     saved.lines()
                 ));
-                ui.label("Your data was not kept, so run the script again to get it back.");
+                let waiting = saved.data
+                    && (self.restore_bytes.is_asking() || self.restore_results.is_asking());
+                if saved.data {
+                    let size = self.restore_bytes.len() + self.restore_results.len();
+                    if waiting {
+                        ui.label("Your data and results are kept too; looking for them…");
+                    } else if size > 0 {
+                        ui.label(format!(
+                            "Your data and the results shown are kept too ({}).",
+                            crate::workspace_keep::size_words(size)
+                        ));
+                    } else {
+                        ui.label(
+                            "Your data could not be found; run the script again to get it back.",
+                        );
+                    }
+                } else {
+                    ui.label("Your data was not kept, so run the script again to get it back.");
+                }
                 ui.horizontal(|ui| {
-                    if ui.button("Restore").clicked() {
+                    if ui
+                        .add_enabled(!waiting, egui::Button::new("Restore"))
+                        .clicked()
+                    {
                         answer = Some(true);
                     }
                     if ui.button("Start fresh").clicked() {
@@ -2051,6 +2170,8 @@ impl App {
         match answer {
             Some(true) => {
                 self.script = saved.script;
+                self.restore_load = self.restore_bytes.take();
+                self.restore_shown = self.restore_results.take();
                 if let Some(kept) = saved
                     .plan
                     .and_then(|p| rcraft_catalog::plan_file::Kept::parse(&p).ok())
@@ -2062,6 +2183,9 @@ impl App {
             }
             Some(false) => {
                 crate::platform::store_remove(crate::autosave::KEY);
+                crate::platform::blob_remove(crate::workspace_keep::KEY);
+                crate::platform::blob_remove(crate::workspace_keep::RESULTS_KEY);
+                self.data_kept = false;
                 self.restore_offer = None;
             }
             None => {}
@@ -2431,6 +2555,7 @@ impl App {
         }
         self.poll(ctx);
         self.autosave_step(ctx);
+        self.workspace_step(ctx);
         self.follow_offered_install();
         self.follow_downloads();
         self.follow_errors();

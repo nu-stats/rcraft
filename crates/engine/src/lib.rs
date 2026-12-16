@@ -18,6 +18,7 @@ pub mod poisson;
 pub mod poisson_checks;
 pub mod poisson_visuals;
 pub mod results;
+pub mod results_keep;
 pub mod rocky;
 pub mod rsession;
 pub mod sources;

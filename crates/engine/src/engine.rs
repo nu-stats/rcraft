@@ -651,6 +651,40 @@ impl Engine {
         Ok(())
     }
 
+    /// P8.5.5b: History and Results as bytes for the browser edition to keep
+    /// (see [`crate::results_keep`]). `png` gives a plot's bytes by its path.
+    pub fn keep_results(&self, png: &dyn Fn(&std::path::Path) -> Option<Vec<u8>>) -> Vec<u8> {
+        crate::results_keep::dump(&self.history, &self.results, png)
+    }
+
+    /// P8.5.5b: the paths of the plots in Results, oldest first.
+    pub fn plot_paths(&self) -> Vec<std::path::PathBuf> {
+        self.results
+            .blocks()
+            .iter()
+            .flat_map(|b| b.items.iter())
+            .filter_map(|i| match i {
+                Item::Plot { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// P8.5.5b: puts back the History and Results [`Engine::keep_results`]
+    /// made. `put_plot` gives a plot to R's file system and answers with the
+    /// path R reads it at. False when the bytes are not a kept result set.
+    pub fn restore_results(
+        &mut self,
+        bytes: &[u8],
+        put_plot: &mut dyn FnMut(&str, &[u8]) -> Option<std::path::PathBuf>,
+    ) -> bool {
+        let Some(kept) = crate::results_keep::parse(bytes) else {
+            return false;
+        };
+        crate::results_keep::restore(&mut self.history, &mut self.results, kept, put_plot);
+        true
+    }
+
     /// Clears the Results window (the history and log are kept).
     pub fn clear_results(&mut self) {
         self.results.clear();

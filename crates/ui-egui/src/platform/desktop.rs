@@ -80,6 +80,22 @@ impl Platform for Desktop {
         String::new()
     }
 
+    fn blob_kept() -> bool {
+        false
+    }
+
+    fn blob_put(_key: &str, _bytes: Vec<u8>) {}
+
+    fn blob_get(_key: &str) -> super::Stored {
+        super::Stored::Missing
+    }
+
+    fn blob_remove(_key: &str) {}
+
+    fn take_blob_problem() -> Option<String> {
+        None
+    }
+
     /// Finds R and starts the engine on another thread, so the window opens
     /// at once and shows "Starting R…" meanwhile.
     fn start_engine(folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {
