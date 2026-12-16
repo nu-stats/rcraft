@@ -824,6 +824,26 @@ impl App {
         }
     }
 
+    /// Why nothing can run now, when R is still starting or was not found.
+    fn not_ready_note(&self) -> Option<&'static str> {
+        match &self.engine {
+            EngineState::Ready(_) => None,
+            EngineState::Starting(_) => Some("R is still starting, so this was not run. Try it again in a moment."),
+            EngineState::Failed(_) => Some("R was not found, so this was not run. Set R up first (see the offer in the Results pane, or Session > Restart R)."),
+        }
+    }
+
+    /// Says so and returns true when R is not ready to take a line.
+    fn refuse_while_not_ready(&mut self) -> bool {
+        match self.not_ready_note() {
+            Some(note) => {
+                self.message = Some(note.to_string());
+                true
+            }
+            None => false,
+        }
+    }
+
     fn engine(&self) -> Option<&Engine> {
         match &self.engine {
             EngineState::Ready(e) => Some(&**e),
@@ -978,6 +998,9 @@ impl App {
     fn perform(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Submit(source, code) => {
+                if self.refuse_while_not_ready() {
+                    return;
+                }
                 if let EngineState::Ready(engine) = &mut self.engine {
                     match engine.submit(source, &code) {
                         Ok(_) => self.message = None,
@@ -986,6 +1009,9 @@ impl App {
                 }
             }
             Action::SubmitThenDownload(source, code, path) => {
+                if self.refuse_while_not_ready() {
+                    return;
+                }
                 if let EngineState::Ready(engine) = &mut self.engine {
                     match engine.submit(source, &code) {
                         Ok(id) => {
@@ -1026,6 +1052,9 @@ impl App {
                         self.stata.typed(text.trim());
                     }
                     self.help_window.show_stata(&target);
+                    return;
+                }
+                if self.refuse_while_not_ready() {
                     return;
                 }
                 let mut offer = Vec::new();
@@ -4295,6 +4324,10 @@ Click to choose another folder"
                 None => cursor_to_end(ui.ctx(), id, &self.command),
             }
         }
+        // R still starting, or not found: the line stays in the box, with a note
+        if submit && !self.command.trim().is_empty() && !busy && self.refuse_while_not_ready() {
+            submit = false;
+        }
         if submit && !self.command.trim().is_empty() && !busy {
             let code = std::mem::take(&mut self.command);
             self.recall.reset();
@@ -5652,6 +5685,37 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_sent_while_r_is_starting_or_missing_says_so() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        // R is still starting: said, not dropped without a word
+        let (_keep_open, rx) = std::sync::mpsc::channel();
+        app.engine = EngineState::Starting(rx);
+        app.perform(&ctx, Action::Submit(Source::Typed, "1+1".into()));
+        assert!(
+            app.message
+                .as_deref()
+                .is_some_and(|m| m.contains("still starting")),
+            "{:?}",
+            app.message
+        );
+        // R not found: said too, for R and Stata lines alike
+        app.engine = EngineState::Failed("R not found".into());
+        app.message = None;
+        app.perform(&ctx, Action::Submit(Source::Typed, "1+1".into()));
+        assert!(app
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("not found")));
+        app.message = None;
+        app.perform(&ctx, Action::SubmitStata(Source::Typed, "display 1".into()));
+        assert!(app
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("not found")));
     }
 
     #[test]
