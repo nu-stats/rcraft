@@ -718,3 +718,58 @@ fn the_table_for_a_paper_saves_as_csv_and_as_word() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_hypothesis_test_comes_as_a_one_row_table_with_rs_own_text() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+
+    // Welch's t test: the statistic, df, p-value, both means and the interval
+    let code = "t.test(mpg ~ am, data = mtcars)";
+    let items = run(&mut e, code);
+    assert_eq!(items.len(), 1, "{items:?}");
+    let (text, table) = &items[0];
+    assert_eq!(*text, printed(&mut e, code));
+    let t = table.clone().unwrap_or_default();
+    assert_eq!(t.title, "Welch Two Sample t-test");
+    assert_eq!(
+        t.columns,
+        vec!["t", "df", "p-value", "mean in group 0", "mean in group 1", "95% CI"]
+    );
+    assert_eq!(t.rows.len(), 1, "{t:?}");
+    let cells = t.rows.first().map(|r| r.1.clone()).unwrap_or_default();
+    assert_eq!(
+        cells,
+        vec!["-3.767", "18.33", "0.00137", "17.15", "24.39", "-11.28 to -3.21"]
+    );
+    assert!(t.above.starts_with("data:  mpg by am"), "{}", t.above);
+    assert!(t.below.starts_with("alternative hypothesis:"), "{}", t.below);
+    // the log keeps what R printed
+    assert!(e.log_text().contains("Welch Two Sample t-test"));
+
+    // a tiny p-value keeps R's "<" form, and a test with no estimate has no such columns
+    let items = run(&mut e, "shapiro.test(mtcars$mpg)");
+    let t = items.first().and_then(|i| i.1.clone()).unwrap_or_default();
+    assert_eq!(t.columns, vec!["W", "p-value"], "{items:?}");
+    let items = run(&mut e, "t.test(mtcars$mpg[1:16], mtcars$mpg[17:32] + 100)");
+    let t = items.first().and_then(|i| i.1.clone()).unwrap_or_default();
+    let p = t.rows.first().and_then(|r| r.1.get(2).cloned()).unwrap_or_default();
+    assert!(p.starts_with('<'), "{p}");
+
+    // a chi-squared test (R warns about small counts; the table is still made)
+    let items = run(&mut e, "chisq.test(table(mtcars$cyl, mtcars$am))");
+    let t = items.first().and_then(|i| i.1.clone()).unwrap_or_default();
+    assert_eq!(t.columns, vec!["X-squared", "df", "p-value"], "{items:?}");
+    assert_eq!(t.title, "Pearson's Chi-squared test");
+
+    // an assignment shows nothing, and turned off the test prints as text
+    let items = run(&mut e, "r <- t.test(mpg ~ am, data = mtcars)");
+    assert!(items.iter().all(|(_, t)| t.is_none()), "{items:?}");
+    let items = run(
+        &mut e,
+        "options(rcraft.tables = FALSE); t.test(mpg ~ am, data = mtcars)",
+    );
+    assert!(items.iter().all(|(_, t)| t.is_none()), "{items:?}");
+    assert!(items.iter().any(|(t, _)| t.contains("Welch")));
+    let _ = run(&mut e, "options(rcraft.tables = TRUE)");
+}
