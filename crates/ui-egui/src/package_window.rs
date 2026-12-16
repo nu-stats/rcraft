@@ -5,6 +5,7 @@
 //! nothing is installed, updated or removed without a clear yes to a list that
 //! shows the source and the exact R call (AGENTS.md section 1).
 
+use crate::platform::PickLater;
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, RichText};
@@ -2464,18 +2465,20 @@ impl PackagesWindow {
         let Some(path) = crate::platform::FileDialog::new()
             .set_file_name("rcraft-packages.txt")
             .add_filter("Package list", &["txt"])
-            .save_file()
+            .save_file_or_name()
         else {
             return;
         };
-        self.lock_note = Some(match std::fs::write(&path, lock.to_text()) {
-            Ok(()) => format!(
-                "Saved {} packages to {}.",
-                lock.packages.len(),
-                path.display()
-            ),
-            Err(e) => format!("Could not save the list: {e}"),
-        });
+        self.lock_note = Some(
+            match crate::platform::write_file(&path, lock.to_text().as_bytes()) {
+                Ok(()) => format!(
+                    "Saved {} packages to {}.",
+                    lock.packages.len(),
+                    path.display()
+                ),
+                Err(e) => format!("Could not save the list: {e}"),
+            },
+        );
     }
 
     fn open_list(&mut self) {

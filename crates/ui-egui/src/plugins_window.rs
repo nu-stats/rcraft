@@ -6,6 +6,7 @@
 //! checks live there. A change is reported to the app, which reads the plugins
 //! folder again so the menus follow.
 
+use crate::platform::PickLater;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
@@ -217,10 +218,22 @@ impl PluginsWindow {
             .set_title("Export a plugin")
             .add_filter("Plugin file", &["toml"])
             .set_file_name(file)
-            .save_file()
+            .save_file_or_name()
         else {
             return;
         };
+        // a browser downloads the file (the plugin file is read from where R can see it)
+        if crate::platform::saves_as_download() {
+            let from = dir.join(file);
+            self.message = Some(match crate::platform::read_file(&from) {
+                Ok(bytes) => match crate::platform::write_file(&to, &bytes) {
+                    Ok(()) => format!("{file} downloaded, unchanged."),
+                    Err(why) => format!("Not exported: {why}"),
+                },
+                Err(why) => format!("Not exported: {file} cannot be read ({why})."),
+            });
+            return;
+        }
         let to: PathBuf = if to.extension().is_some() {
             to
         } else {

@@ -10,6 +10,7 @@
 //! unless chosen): longer numbers are cut to that many places, never padded,
 //! so each number is printed once. Copy and Save take R's cells as they are.
 
+use crate::platform::PickLater;
 use std::borrow::Cow;
 
 use eframe::egui::{self, RichText};
@@ -328,11 +329,11 @@ fn save_csv(table: &ResultTable) -> String {
     let Some(path) = crate::platform::FileDialog::new()
         .set_file_name(name)
         .add_filter("CSV (comma-separated)", &["csv"])
-        .save_file()
+        .save_file_or_name()
     else {
         return String::new();
     };
-    match std::fs::write(&path, table.csv()) {
+    match crate::platform::write_file(&path, table.csv().as_bytes()) {
         Ok(()) => format!("Saved {}.", path.display()),
         Err(e) => format!("Could not save: {e}"),
     }

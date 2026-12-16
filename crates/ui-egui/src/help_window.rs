@@ -11,6 +11,7 @@
 //! ranks the manual's pages and R's help pages together. With no R, a search
 //! answers from the manual alone.
 
+use crate::platform::PickLater;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -127,7 +128,7 @@ pub enum SavePdf {
 /// Writes a PDF and says what happened.
 fn write_pdf(path: &Path, made: Result<Written, String>) -> String {
     match made {
-        Ok(w) => match std::fs::write(path, &w.bytes) {
+        Ok(w) => match crate::platform::write_file(path, &w.bytes) {
             Ok(()) => format!("Saved {} ({} pages).", path.display(), w.pages),
             Err(e) => format!("Could not save {}: {e}", path.display()),
         },
@@ -249,7 +250,7 @@ impl HelpWindow {
             .set_title("Save as PDF")
             .set_file_name(name)
             .add_filter("PDF", &["pdf"])
-            .save_file()
+            .save_file_or_name()
         else {
             return;
         };

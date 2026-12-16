@@ -10,6 +10,7 @@
 //! The window only drives the translator (`statatr::dofile`) and the engine;
 //! what each line means is decided there.
 
+use crate::platform::PickLater;
 use rcraft_core::platform::Instant;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -436,11 +437,11 @@ impl DoFileWindow {
         if let Some(dir) = self.path.parent() {
             chooser = chooser.set_directory(dir);
         }
-        let Some(to) = chooser.save_file() else {
+        let Some(to) = chooser.save_file_or_name() else {
             return;
         };
         let text = self.saved_text(what);
-        self.message = Some(match std::fs::write(&to, text) {
+        self.message = Some(match crate::platform::write_file(&to, text.as_bytes()) {
             Ok(()) => format!("Saved {}.", to.display()),
             Err(e) => format!("{}: {e}", to.display()),
         });

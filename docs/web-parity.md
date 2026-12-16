@@ -2,7 +2,7 @@
 | Kept workspace (data and objects) | none | R saves every object after commands; the bytes are kept in the browser's database and offered back with the script | Browser only | Up to 400 MB; the Results pane's past text is not kept (rerun the script). Needs a browser that allows storage |
 | Preferences (Edit > Preferences) | a file in RCraft's own folder | the browser's own storage for the page (`localStorage`) | Same | Kept between visits on the same computer and browser; clearing the site's data or a private window forgets them |
 | Autosave and restore (script, plan) | none: the desktop asks before closing a script that is not saved | the script and plan are kept in the browser's storage two seconds after a change; the next visit offers to restore them | Browser only | Data frames and results are not kept yet; run the script again. Needs a browser that allows storage (not a private window) |
-| Help window: Save as PDF (the manual, a volume, a package's reference manual) | the system's save dialog; fonts compiled in | nothing yet; the four PDF fonts are fetched from the site's own `fonts/` folder on the first ask, then kept | Desktop only for now | The browser has no save dialog yet, so the button does nothing there; the fonts path is checked and ready. The program is 0.8 MB smaller compressed |
+| Help window: Save as PDF (the manual, a volume, a package's reference manual) | the system's save dialog; fonts compiled in | nothing yet; the four PDF fonts are fetched from the site's own `fonts/` folder on the first ask, then kept | Same | The PDF is made in the page and downloaded. The first press fetches the fonts ("save again in a moment"), then it saves. The program is 0.8 MB smaller compressed |
 # What the browser edition does, next to the desktop app
 
 Each row says whether a feature works the same in the browser edition, works with a limit (and
@@ -60,7 +60,8 @@ installs them) and stay until the page is closed or reloaded.
 | File > Save script, Save script as | the system's save dialog | downloaded under the script's name (`script.R` if new) | Limited | A browser cannot ask where to save; each Save downloads a fresh copy |
 | File > Save session as (R, Quarto, R Markdown) | the system's save dialog | downloaded under the session's name | Limited | Same |
 | Visualizations shelf: picture (PNG, PDF), table (Word, CSV) | the system's save dialog; R writes it | R writes it; downloaded under `model.png`, `table.csv` and so on | Limited | Checked with PNG and CSV. Word needs flextable and officer; PDF not tried. |
-| Quarto project folder, the plan as a pre-registration, the do-file window's R, help, package and plug-in windows, result tables | the system's save dialog | nothing yet | Desktop only for now | |
+| The plan as a pre-registration, the do-file window's R, Quarto and log, the package list, a plug-in export, result tables as CSV | the system's save dialog | the file is downloaded under the suggested name | Same | The browser asks where to put it, by its own rules |
+| File > Save session as Quarto project | a folder with `_quarto.yml` and the session's `.qmd` | one `.zip` with the same two files, downloaded | Same | Unpack it, then `quarto render` |
 | Help window: the manual's pictures (screenshots) | compiled into the program | downloaded from the site's own `manual/` folder the first time a page shows one, then kept | Same | The pages show the same pictures; a page shows its picture a moment after opening. The program is 3.9 MB smaller compressed. Saving the manual as PDF is not in the browser yet (the row above) and will need the pictures fetched first |
 
 ## Big files, measured
