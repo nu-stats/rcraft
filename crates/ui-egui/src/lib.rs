@@ -8,6 +8,7 @@
 //! CPU with no window and no graphics driver ([`run_headless`]).
 
 mod app;
+mod autosave;
 mod data_view;
 mod dofile_window;
 mod error_card;
@@ -23,6 +24,7 @@ mod model_shelf;
 mod plan_window;
 mod platform;
 mod poisson_shelf;
+mod workspace_keep;
 pub(crate) use rcraft_engine::manual;
 mod package_window;
 mod packages;

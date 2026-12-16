@@ -1,3 +1,6 @@
+| Kept workspace (data and objects) | none | R saves every object after commands; the bytes are kept in the browser's database and offered back with the script | Browser only | Up to 400 MB; the Results pane's past text is not kept (rerun the script). Needs a browser that allows storage |
+| Preferences (Edit > Preferences) | a file in RCraft's own folder | the browser's own storage for the page (`localStorage`) | Same | Kept between visits on the same computer and browser; clearing the site's data or a private window forgets them |
+| Autosave and restore (script, plan) | none: the desktop asks before closing a script that is not saved | the script and plan are kept in the browser's storage two seconds after a change; the next visit offers to restore them | Browser only | Data frames and results are not kept yet; run the script again. Needs a browser that allows storage (not a private window) |
 | Help window: Save as PDF (the manual, a volume, a package's reference manual) | the system's save dialog; fonts compiled in | nothing yet; the four PDF fonts are fetched from the site's own `fonts/` folder on the first ask, then kept | Desktop only for now | The browser has no save dialog yet, so the button does nothing there; the fonts path is checked and ready. The program is 0.8 MB smaller compressed |
 # What the browser edition does, next to the desktop app
 

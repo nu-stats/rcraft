@@ -30,9 +30,9 @@ mod web;
 use web::Browser as Current;
 
 pub(crate) use files::{
-    download, exists, installs_from_cran, is_file, is_large, open_folder_later, open_packed,
-    opens_folders, read_file, reads_feather, receive_dropped, saves_as_download, sending, sniff,
-    take_out, take_received, unpack_limit, write_file, FileDialog, PickLater,
+    download, exists, give_to_r, installs_from_cran, is_file, is_large, open_folder_later,
+    open_packed, opens_folders, read_file, reads_feather, receive_dropped, saves_as_download,
+    sending, sniff, take_out, take_received, unpack_limit, write_file, FileDialog, PickLater,
 };
 
 /// The entry points each shell calls: `run` and `run_software` for the
@@ -45,6 +45,19 @@ pub mod entry {
 }
 
 /// What the window needs from the platform it runs on.
+/// What the browser's database answered about a key.
+// the desktop has no such database: only the browser edition builds the others
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Stored {
+    /// The look has not ended.
+    Pending,
+    /// Nothing is kept under it.
+    Missing,
+    /// The bytes, handed over this once.
+    Found(Vec<u8>),
+}
+
 pub(crate) trait Platform {
     /// Puts a picture, the bytes of a PNG file, on the clipboard. The
     /// browser's clipboard answers later: `Ok` there means the copy has
@@ -74,6 +87,32 @@ pub(crate) trait Platform {
     /// browser edition (`lazy-fonts`) fetches them on the first ask, and
     /// answers with what to tell the user until they have come.
     fn pdf_fonts() -> Result<(), String>;
+
+    /// Whether this edition keeps small things (preferences, the autosave)
+    /// in the browser's own storage between visits. The desktop keeps files.
+    fn store_kept() -> bool;
+    /// What was kept under `key`.
+    fn store_get(key: &str) -> Option<String>;
+    /// Keeps `text` under `key`; false when the browser has no room or refuses.
+    fn store_put(key: &str, text: &str) -> bool;
+    /// Forgets what was kept under `key`.
+    fn store_remove(key: &str);
+    /// Whether this edition keeps big things (R's saved workspace) in the
+    /// browser's own database between visits.
+    fn blob_kept() -> bool;
+    /// Starts keeping `bytes` under `key` (the answer to a refusal comes later,
+    /// from [`Platform::take_blob_problem`]).
+    fn blob_put(key: &str, bytes: Vec<u8>);
+    /// What was kept under `key`: the first call starts the look, and the
+    /// window is drawn again when the answer is in. The bytes are handed over once.
+    fn blob_get(key: &str) -> Stored;
+    /// Forgets what was kept under `key`.
+    fn blob_remove(key: &str);
+    /// Why the browser would not keep something, once.
+    fn take_blob_problem() -> Option<String>;
+    /// The date and time now, as words for a person (the browser edition's
+    /// autosave says when it was made).
+    fn stamp() -> String;
 }
 
 /// See [`Platform::copy_picture`].
@@ -114,4 +153,54 @@ pub(crate) fn manual_picture(name: &str) -> Option<Vec<u8>> {
 /// See [`Platform::pdf_fonts`].
 pub(crate) fn pdf_fonts() -> Result<(), String> {
     Current::pdf_fonts()
+}
+
+/// See [`Platform::store_kept`].
+pub(crate) fn store_kept() -> bool {
+    Current::store_kept()
+}
+
+/// See [`Platform::store_get`].
+pub(crate) fn store_get(key: &str) -> Option<String> {
+    Current::store_get(key)
+}
+
+/// See [`Platform::store_put`].
+pub(crate) fn store_put(key: &str, text: &str) -> bool {
+    Current::store_put(key, text)
+}
+
+/// See [`Platform::store_remove`].
+pub(crate) fn store_remove(key: &str) {
+    Current::store_remove(key);
+}
+
+/// See [`Platform::blob_kept`].
+pub(crate) fn blob_kept() -> bool {
+    Current::blob_kept()
+}
+
+/// See [`Platform::blob_put`].
+pub(crate) fn blob_put(key: &str, bytes: Vec<u8>) {
+    Current::blob_put(key, bytes);
+}
+
+/// See [`Platform::blob_get`].
+pub(crate) fn blob_get(key: &str) -> Stored {
+    Current::blob_get(key)
+}
+
+/// See [`Platform::blob_remove`].
+pub(crate) fn blob_remove(key: &str) {
+    Current::blob_remove(key);
+}
+
+/// See [`Platform::take_blob_problem`].
+pub(crate) fn take_blob_problem() -> Option<String> {
+    Current::take_blob_problem()
+}
+
+/// See [`Platform::stamp`].
+pub(crate) fn stamp() -> String {
+    Current::stamp()
 }

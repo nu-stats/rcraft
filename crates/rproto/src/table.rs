@@ -51,9 +51,53 @@ pub struct ResultTable {
     /// A linear model's numbers, when the table is the coefficients of
     /// `summary(lm(...))`: Results links its terms and fit measures to cards.
     pub model: Option<Box<LmFacts>>,
+    /// The `MODEL` text R sent, as it came, so a table kept and read again
+    /// (the browser edition's kept results) has its model cards back.
+    pub model_wire: String,
 }
 
 impl ResultTable {
+    /// The table as the file R writes (`parse_table` reads it back), with
+    /// `printed` as R's own text. The browser edition keeps its Results this
+    /// way between visits.
+    pub fn to_wire(&self, printed: &str) -> String {
+        use crate::escape;
+        let join = |fields: Vec<String>| fields.join("\t");
+        let mut out = String::from("RCT1\n");
+        out.push_str(&escape(&self.title));
+        out.push('\n');
+        out.push_str(&escape(&self.corner));
+        out.push('\n');
+        out.push_str(&join(self.columns.iter().map(|c| escape(c)).collect()));
+        out.push('\n');
+        out.push_str(&join(
+            self.numeric
+                .iter()
+                .map(|n| if *n { "1" } else { "0" }.to_string())
+                .collect(),
+        ));
+        out.push('\n');
+        for (name, cells) in &self.rows {
+            let mut fields = vec![escape(name)];
+            fields.extend(cells.iter().map(|c| escape(c)));
+            out.push_str(&join(fields));
+            out.push('\n');
+        }
+        out.push_str("TEXT\n");
+        out.push_str(&escape(printed));
+        out.push('\n');
+        if !self.above.is_empty() {
+            out.push_str(&format!("ABOVE\n{}\n", escape(&self.above)));
+        }
+        if !self.below.is_empty() {
+            out.push_str(&format!("BELOW\n{}\n", escape(&self.below)));
+        }
+        if !self.model_wire.is_empty() {
+            out.push_str(&format!("MODEL\n{}\n", escape(&self.model_wire)));
+        }
+        out
+    }
+
     /// Tab-separated text with a header line: pastes as cells into a
     /// spreadsheet or a word processor's table.
     pub fn tsv(&self) -> String {
@@ -206,18 +250,15 @@ pub fn parse_table(text: &str) -> Result<(ResultTable, String), String> {
     let printed = unescape(next("its text")?);
     let (mut above, mut below) = (String::new(), String::new());
     let mut model = None;
+    let mut model_wire = String::new();
     while let Some(line) = lines.next() {
         match line {
             "ABOVE" => above = lines.next().map(unescape).unwrap_or_default(),
             "BELOW" => below = lines.next().map(unescape).unwrap_or_default(),
             // numbers that do not read leave the table as it was, never fail it
             "MODEL" => {
-                model = lines
-                    .next()
-                    .map(unescape)
-                    .as_deref()
-                    .and_then(parse_lm)
-                    .map(Box::new)
+                model_wire = lines.next().map(unescape).unwrap_or_default();
+                model = parse_lm(&model_wire).map(Box::new);
             }
             _ => {}
         }
@@ -232,6 +273,7 @@ pub fn parse_table(text: &str) -> Result<(ResultTable, String), String> {
             above,
             below,
             model,
+            model_wire,
         },
         printed,
     ))
@@ -282,6 +324,30 @@ mod tests {
             t.csv(),
             "arm,n,mean\tvalue\r\na,3,1.5\r\nb\tc,10,NA\r\n",
             "tabs need no quotes in CSV"
+        );
+    }
+
+    #[test]
+    fn a_table_is_written_and_read_back_whole() {
+        let t = ResultTable {
+            title: "a\tb".into(),
+            corner: "arm".into(),
+            columns: vec!["n".into(), "mean\nvalue".into()],
+            numeric: vec![true, false],
+            rows: vec![("r\\1".into(), vec!["3".into(), "x y".into()])],
+            above: "Call:\nlm(y ~ x)".into(),
+            below: "R-squared: 0.5".into(),
+            model_wire: "kind\tlm\nformula\ty ~ x".into(),
+            ..ResultTable::default()
+        };
+        let wire = t.to_wire("printed\nhere");
+        let (back, printed) = parse_table(&wire).unwrap();
+        assert_eq!(printed, "printed\nhere");
+        assert_eq!(back.model_wire, t.model_wire);
+        assert_eq!(back.rows, t.rows);
+        assert_eq!(
+            (back.title, back.corner, back.above, back.below),
+            (t.title, t.corner, t.above, t.below)
         );
     }
 

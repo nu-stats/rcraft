@@ -40,6 +40,52 @@ impl Platform for Browser {
         fonts::ready()
     }
 
+    fn store_kept() -> bool {
+        storage::local().is_some()
+    }
+
+    fn store_get(key: &str) -> Option<String> {
+        storage::local()?
+            .get_item(&storage::name(key))
+            .ok()
+            .flatten()
+    }
+
+    fn store_put(key: &str, text: &str) -> bool {
+        storage::local().is_some_and(|s| s.set_item(&storage::name(key), text).is_ok())
+    }
+
+    fn store_remove(key: &str) {
+        if let Some(s) = storage::local() {
+            let _ = s.remove_item(&storage::name(key));
+        }
+    }
+
+    fn blob_kept() -> bool {
+        blobs::available()
+    }
+
+    fn blob_put(key: &str, bytes: Vec<u8>) {
+        blobs::put(key, bytes);
+    }
+
+    fn blob_get(key: &str) -> super::Stored {
+        blobs::get(key)
+    }
+
+    fn blob_remove(key: &str) {
+        blobs::remove(key);
+    }
+
+    fn take_blob_problem() -> Option<String> {
+        blobs::take_problem()
+    }
+
+    fn stamp() -> String {
+        let now = js_sys::Date::new_0();
+        String::from(now.to_locale_string("en-US", &js_sys::Object::new()))
+    }
+
     /// Starts webR on the browser's event loop, so the window opens at once
     /// and shows "Starting R…" meanwhile. There is no folder to start in.
     fn start_engine(_folder: Option<PathBuf>) -> Receiver<Result<Engine, String>> {
@@ -257,6 +303,221 @@ mod pictures {
             return Err("the file is too large".to_string());
         }
         Ok(bytes.to_vec())
+    }
+}
+
+/// The browser's own storage (P8.5.5): small things kept between visits, such
+/// as the preferences and the autosave. Each page address has its own; the
+/// keys start with `rcraft.` so they cannot meet another app's.
+mod storage {
+    use eframe::web_sys::Storage;
+
+    /// `localStorage`, if the browser has it and lets this page use it (a
+    /// private window or a blocked setting may not).
+    pub(super) fn local() -> Option<Storage> {
+        eframe::web_sys::window()?.local_storage().ok().flatten()
+    }
+
+    pub(super) fn name(key: &str) -> String {
+        format!("rcraft.{key}")
+    }
+}
+
+/// The browser's own database, IndexedDB (P8.5.5b): big things kept between
+/// visits, such as R's saved workspace (localStorage holds only about 5 MB).
+/// One database, `rcraft`, with one store, `blobs`, keyed by name. It is used
+/// through `js_sys::Reflect`, because its calls answer with events, which
+/// [`wait_for`] turns into promises.
+mod blobs {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+
+    use super::super::Stored;
+
+    const DATABASE: &str = "rcraft";
+    const STORE: &str = "blobs";
+
+    thread_local! {
+        static ANSWERS: RefCell<HashMap<String, Stored>> = RefCell::new(HashMap::new());
+        static PROBLEM: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    fn indexed_db() -> Option<JsValue> {
+        let db = Reflect::get(&js_sys::global(), &"indexedDB".into()).ok()?;
+        (!db.is_undefined() && !db.is_null()).then_some(db)
+    }
+
+    pub(super) fn available() -> bool {
+        indexed_db().is_some()
+    }
+
+    fn why(e: JsValue) -> String {
+        let named = |key: &str| {
+            Reflect::get(&e, &key.into())
+                .ok()
+                .and_then(|v| v.as_string())
+                .filter(|v| !v.is_empty())
+        };
+        match (named("name"), named("message")) {
+            (Some(n), Some(m)) => format!("{n}: {m}"),
+            (Some(t), None) | (None, Some(t)) => t,
+            (None, None) => e.as_string().unwrap_or_else(|| "the storage failed".into()),
+        }
+    }
+
+    /// Calls `on.name(args)`.
+    fn call(on: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, String> {
+        let f: Function = Reflect::get(on, &name.into())
+            .map_err(why)?
+            .dyn_into()
+            .map_err(|_| format!("the browser's storage has no {name}"))?;
+        let list = Array::new();
+        for a in args {
+            list.push(a);
+        }
+        f.apply(on, &list).map_err(why)
+    }
+
+    /// A promise that settles when `target` fires `done` (or its error or
+    /// abort event); it holds the target's `result`, if it has one.
+    fn wait_for(target: &JsValue, done: &str) -> Promise {
+        let target = target.clone();
+        let done = done.to_string();
+        Promise::new(&mut |resolve, reject| {
+            let source = target.clone();
+            let ok = Closure::once_into_js(move |_e: JsValue| {
+                let result = Reflect::get(&source, &"result".into()).unwrap_or(JsValue::UNDEFINED);
+                let _ = resolve.call1(&JsValue::UNDEFINED, &result);
+            });
+            let failed = Closure::once_into_js(move |_e: JsValue| {
+                let _ = reject.call1(
+                    &JsValue::UNDEFINED,
+                    &JsValue::from_str("the browser's storage refused"),
+                );
+            });
+            let _ = Reflect::set(&target, &JsValue::from_str(&done), &ok);
+            let _ = Reflect::set(&target, &"onerror".into(), &failed);
+            let _ = Reflect::set(&target, &"onabort".into(), &failed);
+        })
+    }
+
+    async fn open() -> Result<JsValue, String> {
+        let factory = indexed_db().ok_or("this browser has no IndexedDB")?;
+        let request = call(&factory, "open", &[DATABASE.into(), 1.into()])?;
+        // the first visit makes the store
+        let made = request.clone();
+        let upgrade = Closure::once_into_js(move |_e: JsValue| {
+            if let Ok(db) = Reflect::get(&made, &"result".into()) {
+                let _ = call(&db, "createObjectStore", &[STORE.into()]);
+            }
+        });
+        Reflect::set(&request, &"onupgradeneeded".into(), &upgrade).map_err(why)?;
+        JsFuture::from(wait_for(&request, "onsuccess"))
+            .await
+            .map_err(why)
+    }
+
+    /// The store, in a transaction of this `mode`, and the transaction.
+    fn store(db: &JsValue, mode: &str) -> Result<(JsValue, JsValue), String> {
+        let tx = call(db, "transaction", &[STORE.into(), mode.into()])?;
+        let store = call(&tx, "objectStore", &[STORE.into()])?;
+        Ok((store, tx))
+    }
+
+    async fn write(key: &str, bytes: Vec<u8>) -> Result<(), String> {
+        let db = open().await?;
+        let (store, tx) = store(&db, "readwrite")?;
+        let done = wait_for(&tx, "oncomplete");
+        call(
+            &store,
+            "put",
+            &[Uint8Array::from(bytes.as_slice()).into(), key.into()],
+        )?;
+        JsFuture::from(done).await.map_err(why)?;
+        let _ = call(&db, "close", &[]);
+        Ok(())
+    }
+
+    async fn delete(key: &str) -> Result<(), String> {
+        let db = open().await?;
+        let (store, tx) = store(&db, "readwrite")?;
+        let done = wait_for(&tx, "oncomplete");
+        call(&store, "delete", &[key.into()])?;
+        JsFuture::from(done).await.map_err(why)?;
+        let _ = call(&db, "close", &[]);
+        Ok(())
+    }
+
+    async fn read(key: &str) -> Result<Option<Vec<u8>>, String> {
+        let db = open().await?;
+        let (store, _tx) = store(&db, "readonly")?;
+        let request = call(&store, "get", &[key.into()])?;
+        let found = JsFuture::from(wait_for(&request, "onsuccess"))
+            .await
+            .map_err(why)?;
+        let _ = call(&db, "close", &[]);
+        if found.is_undefined() || found.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(Uint8Array::new(&found).to_vec()))
+    }
+
+    fn problem(text: String) {
+        PROBLEM.with(|p| *p.borrow_mut() = Some(text));
+        super::super::files::wake();
+    }
+
+    pub(super) fn put(key: &str, bytes: Vec<u8>) {
+        let key = key.to_string();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = write(&key, bytes).await {
+                problem(format!("the browser would not keep your data: {e}"));
+            }
+        });
+    }
+
+    pub(super) fn remove(key: &str) {
+        let key = key.to_string();
+        // an older answer for it is stale now
+        ANSWERS.with(|a| a.borrow_mut().remove(&key));
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = delete(&key).await;
+        });
+    }
+
+    pub(super) fn get(key: &str) -> Stored {
+        let asked = ANSWERS.with(|a| {
+            let mut answers = a.borrow_mut();
+            match answers.get(key) {
+                Some(Stored::Pending) => Some(Stored::Pending),
+                Some(_) => answers.remove(key),
+                None => None,
+            }
+        });
+        if let Some(answer) = asked {
+            return answer;
+        }
+        ANSWERS.with(|a| a.borrow_mut().insert(key.to_string(), Stored::Pending));
+        let key = key.to_string();
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer = match read(&key).await {
+                Ok(Some(bytes)) => Stored::Found(bytes),
+                Ok(None) => Stored::Missing,
+                Err(_) => Stored::Missing,
+            };
+            ANSWERS.with(|a| a.borrow_mut().insert(key, answer));
+            super::super::files::wake();
+        });
+        Stored::Pending
+    }
+
+    pub(super) fn take_problem() -> Option<String> {
+        PROBLEM.with(|p| p.borrow_mut().take())
     }
 }
 

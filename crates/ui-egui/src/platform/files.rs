@@ -186,6 +186,13 @@ pub(crate) fn sending() -> bool {
     current::sending()
 }
 
+/// Puts bytes in R's file system under `name` (a browser only; the desktop
+/// has no use for it and answers `None`). The path is where R finds it once
+/// [`sending`] is false again.
+pub(crate) fn give_to_r(name: &str, bytes: &[u8]) -> Option<String> {
+    current::give_to_r(name, bytes)
+}
+
 /// A file the user picked or dropped that has reached R since the last
 /// call, or why it could not (a browser only).
 pub(crate) fn take_received() -> Option<Result<PathBuf, String>> {
@@ -297,6 +304,10 @@ mod desktop {
     }
 
     pub(super) fn receive_dropped(_files: &[(&str, &[u8])]) {}
+
+    pub(super) fn give_to_r(_name: &str, _bytes: &[u8]) -> Option<String> {
+        None
+    }
 
     pub(super) fn reads_feather() -> bool {
         true
@@ -970,6 +981,10 @@ mod web {
             r.set(received);
             next
         })
+    }
+
+    pub(super) fn give_to_r(name: &str, bytes: &[u8]) -> Option<String> {
+        Some(send(name, Rc::from(bytes), false))
     }
 
     pub(super) fn receive_dropped(files: &[(&str, &[u8])]) {
