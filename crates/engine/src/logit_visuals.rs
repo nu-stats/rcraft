@@ -16,7 +16,8 @@ use rcraft_catalog::model_shelf::CURVE_POINTS;
 use rcraft_rcodegen::is_syntactic;
 
 use crate::explain::{
-    fixed, num, trimmed, unit, Elsewhere, LmFacts, ManualLink, Note, TermFacts, Tone,
+    capital, codes_note, fixed, link_lead, num, trimmed, unit, Elsewhere, LmFacts, ManualLink,
+    Note, Part, TermFacts, Tone,
 };
 use crate::logit::{likely, yes_word, MANUAL_PAGE, UCLA_ODDS_RATIOS};
 use crate::visuals::{
@@ -304,6 +305,9 @@ pub struct OddsRow {
     pub high: f64,
     /// The interval reaches 1: drawn faded.
     pub null: bool,
+    /// What the term stands for (N1): a group or an interaction is always
+    /// for a step of 1.
+    pub part: Part,
 }
 
 /// The step of each slope, in [`LmFacts::slopes`]' order, and its words, as
@@ -318,6 +322,8 @@ pub(crate) fn steps(f: &LmFacts, c: &Choices, places: usize) -> Vec<(f64, String
     f.slopes()
         .enumerate()
         .map(|(i, t)| match per {
+            // a group against the base, or an interaction: a step of 1 (N1)
+            _ if t.part != Part::Number => (1.0, String::new()),
             Per::Round => {
                 let base = if sd_ok(f) { t.sd.unwrap_or(1.0) } else { 1.0 };
                 round_step(t, base)
@@ -396,6 +402,7 @@ pub fn odds_rows(f: &LmFacts, c: &Choices, places: usize) -> Vec<OddsRow> {
                 low,
                 high,
                 null: low <= 1.0 && high >= 1.0,
+                part: t.part.clone(),
             })
         })
         .collect();
@@ -537,7 +544,9 @@ pub fn ratio_math(f: &LmFacts, c: &Choices, places: usize, noun: &str) -> Vec<[S
         .map(|r| {
             let k = trimmed(num(r.step, places.max(2)));
             let words = r.per.strip_prefix("per ").unwrap_or(&r.per);
-            let step = if words.starts_with("typical change") {
+            let step = if words.is_empty() {
+                "× 1".to_string()
+            } else if words.starts_with("typical change") {
                 format!("× {k} (typical change)")
             } else if words == k {
                 format!("× {k}")
@@ -593,7 +602,10 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
             plain_name(&r.label),
             likely(f, r.or < 1.0)
         ),
-        Some(r) => format!("More {}, {}.", plain_name(&r.label), likely(f, r.or < 1.0)),
+        Some(r) => match f.term(&r.name) {
+            Some(t) => link_lead(t, true, &likely(f, r.or < 1.0)),
+            None => format!("More {}, {}.", plain_name(&r.label), likely(f, r.or < 1.0)),
+        },
     };
     let mut said: Vec<String> = clear
         .iter()
@@ -640,9 +652,13 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
         "Odds ratios, 95% intervals: {}",
         rows.iter()
             .map(|r| format!(
-                "{} {} {} [{}, {}]",
+                "{}{} {} [{}, {}]",
                 row_name(r),
-                r.per,
+                if r.per.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", r.per)
+                },
                 or_short(r.or),
                 or_short(r.low),
                 or_short(r.high)
@@ -663,7 +679,9 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
     };
     Plain {
         lead,
-        text: said.join(" "),
+        text: format!("{}{}", said.join(" "), codes_note(f))
+            .trim()
+            .to_string(),
         how,
         raw,
         rocky,
@@ -673,6 +691,11 @@ pub fn odds_reading(f: &LmFacts, c: &Choices, places: usize) -> Plain {
 /// The start of a sentence on a row's step: "Each 0.98 more weight (a
 /// typical step)", "Each 1,000 lb more weight", "Each 10 more horsepower".
 pub(crate) fn each_more(r: &OddsRow) -> String {
+    match &r.part {
+        Part::Group { this, base } => return format!("{} compared with {base}", capital(this)),
+        Part::Other => return capital(&plain_name(&r.label)),
+        Part::Number => {}
+    }
     let words = plain_name(&r.label);
     let step = r.per.strip_prefix("per ").unwrap_or(&r.per);
     if let Some(sd) = step.strip_prefix("typical change (") {

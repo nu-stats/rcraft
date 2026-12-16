@@ -81,6 +81,22 @@
 //! that does not read gives no facts at all: the table is then shown as
 //! before. Nothing here trusts the text: lengths and counts are capped.
 
+mod names;
+pub use names::{FactorKind, FactorVar, NumberVar};
+
+/// What one coefficient stands for (N1, N6).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Part {
+    /// A slope: each 1 more of the predictor.
+    #[default]
+    Number,
+    /// One group against the base group (a category's level, or a 0/1
+    /// variable's 1 against its 0), in words: "south", "east".
+    Group { this: String, base: String },
+    /// An interaction, a square or an ordered trend: named only.
+    Other,
+}
+
 /// Most terms read.
 pub const MAX_TERMS: usize = 500;
 /// Longest name or label kept, in characters.
@@ -309,6 +325,11 @@ pub struct LmFacts {
     pub jcov: Vec<(String, Vec<f64>)>,
     /// A zero-inflated model's log likelihood and the numbers it estimated.
     pub loglik: Option<(f64, f64)>,
+    /// The predictors that are categories, and the numeric ones that are 0/1
+    /// or look like codes for groups (sweep 2026-12-15, N1): what
+    /// [`TermFacts::part`] is worked out from.
+    pub factors: Vec<names::FactorVar>,
+    pub numbers: Vec<names::NumberVar>,
 }
 
 /// One row as the checks' pictures draw it.
@@ -483,6 +504,13 @@ pub struct TermFacts {
     pub mean: Option<f64>,
     /// Its variable label, or empty.
     pub label: String,
+    /// What the coefficient stands for: a slope, one group against the base
+    /// group, or something else (an interaction, a square). The label above is
+    /// filled in plain words for the last two (N1, N6).
+    pub part: Part,
+    /// A numeric predictor whose values look like codes for groups (value
+    /// labels, or 3 to 5 whole numbers): a 1-unit step may mean nothing.
+    pub codes: bool,
 }
 
 impl TermFacts {
@@ -940,6 +968,16 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                     }
                 }
             }
+            "fvar" if facts.factors.len() < MAX_TERMS => {
+                if let Some(v) = names::FactorVar::read(&mut next) {
+                    facts.factors.push(v);
+                }
+            }
+            "nvar" if facts.numbers.len() < MAX_TERMS => {
+                if let Some(v) = names::NumberVar::read(&mut next) {
+                    facts.numbers.push(v);
+                }
+            }
             "term" | "zterm" if facts.terms.len() < MAX_TERMS => {
                 let name = words(next());
                 let mut n = || number(next());
@@ -967,6 +1005,7 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
                             sd,
                             mean,
                             label,
+                            ..TermFacts::default()
                         });
                     }
                 }
@@ -1012,6 +1051,7 @@ pub fn parse_lm(text: &str) -> Option<LmFacts> {
         facts.obs_y.clear();
         facts.obs_x.clear();
     }
+    names::name_terms(&mut facts);
     facts.kind = kind?;
     (!facts.terms.is_empty()).then_some(facts)
 }
