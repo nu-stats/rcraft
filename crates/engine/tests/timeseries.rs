@@ -1483,3 +1483,42 @@ fn time_series_plot_draws_one_picture() {
         );
     }
 }
+
+/// Old list row 9: Holt's fit let alpha reach 0 (the optimizer's lower bound), and
+/// HoltWinters stopped with "cannot fit models without level". A trend with noise
+/// around it is such a series, from Stata's start values.
+#[test]
+fn holt_on_a_noisy_trend_does_not_stop_at_alpha_zero() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    let (made, text, _) = run(
+        &mut e,
+        Source::Typed,
+        "set.seed(1); dh <- data.frame(t = 1:50, y = 5 + 0.8 * (1:50) + rnorm(50, 0, 3))",
+    );
+    assert_eq!(made, Outcome::Ok, "{text}");
+    let ctx = Context {
+        dataset: "dh".into(),
+        frames: Vec::new(),
+        columns: ["t", "y"]
+            .into_iter()
+            .map(|name| ColumnInfo {
+                name: name.into(),
+                kind: VarKind::Number,
+            })
+            .collect(),
+    };
+    for start in ["stata", "r"] {
+        let mut values = SMOOTHING.defaults(&ctx);
+        values.set_text("y", "y");
+        values.set_text("time", "t");
+        values.set_text("method", "holt");
+        values.set_text("start", start);
+        let code = SMOOTHING.generate(&ctx, &values, Style::Base);
+        assert!(code.is_ok(), "{code:?}");
+        let code = code.unwrap_or_default();
+        let (outcome, text, _) = run(&mut e, Source::Menu(SMOOTHING.menu.into()), &code);
+        assert_eq!(outcome, Outcome::Ok, "{start}: {code}\n{text}");
+        assert!(text.contains("Sum of squared errors"), "{start}: {text}");
+    }
+}

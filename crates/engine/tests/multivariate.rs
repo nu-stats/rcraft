@@ -1243,3 +1243,28 @@ fn quadratic_discriminant_matches_stata() {
         ],
     );
 }
+
+/// Old list row 7: a cluster analysis on one variable ran `df[, c("x")]`, which
+/// is a vector, and failed with "incorrect number of dimensions".
+#[test]
+fn cluster_analysis_takes_a_single_variable() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    if !versions(&mut e) {
+        return;
+    }
+    define(&mut e, MAKE);
+    let ctx = context("cl", &[("x", VarKind::Number)]);
+    for (method, save) in [("kmeans", "c1k"), ("ward", "c1w")] {
+        let (outcome, text) = dialog(
+            &mut e,
+            &ctx,
+            &CLUSTER_ANALYSIS,
+            &[("method", method), ("save", save)],
+            &[("x", &["x"])],
+            &[],
+        );
+        assert_eq!(outcome, Outcome::Ok, "{method}: {text}");
+        assert!(text.contains("Group sizes"), "{method}: {text}");
+    }
+}
