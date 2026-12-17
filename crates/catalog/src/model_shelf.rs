@@ -182,6 +182,19 @@ pub fn apa_table(fit: Fit, labels: &[(&str, &str)]) -> Option<String> {
     ))
 }
 
+/// The R every Word table starts with: stop with a plain message unless
+/// `flextable` and `officer` are installed. In a browser (the `webr` package
+/// exists only there) a missing one is fetched from webR's package site first,
+/// found without loading it, and `zip` and `xml2` are loaded before `officer`
+/// is: in the other order webR stops while writing the file. A desktop R never
+/// installs anything.
+pub const WORD_PACKAGES: &str = "  if (requireNamespace(\"webr\", quietly = TRUE)) {\n    \
+     for (pkg in c(\"flextable\", \"officer\")) if (!nzchar(system.file(package = pkg))) webr::install(pkg)\n    \
+     for (pkg in c(\"zip\", \"xml2\")) try(loadNamespace(pkg), silent = TRUE)\n  }\n  \
+     for (pkg in c(\"flextable\", \"officer\")) {\n    \
+     if (!requireNamespace(pkg, quietly = TRUE)) stop(\"Saving as Word needs the R package \", pkg,\n      \
+     \", which is not installed. Install it with install.packages(\\\"\", pkg, \"\\\"), then try again.\", call. = FALSE)\n  }\n";
+
 /// The table for a paper written to `path` as `csv` or `docx`: the card's
 /// table, so the same numbers. The CSV (base R's `write.csv`, in UTF-8) has a
 /// fifth column, the exact p of each slope as the cards write it: a plain
@@ -199,21 +212,18 @@ pub fn apa_file_parts(fit: Fit, labels: &[(&str, &str)], ext: &str) -> Option<(S
     let line = line(fit)?;
     let build = apa_build(labels)?;
     let write = match ext {
-        "csv" => {
-            "  out$p <- ifelse(is.na(cf[, 4]), \"NA\",\n    \
+        "csv" => "  out$p <- ifelse(is.na(cf[, 4]), \"NA\",\n    \
              ifelse(cf[, 4] < 0.00001, \"< .00001\", sprintf(\"%.5f\", pmin(cf[, 4], 1))))\n  \
              utils::write.csv(out, path, row.names = FALSE, fileEncoding = \"UTF-8\")\n"
-        }
-        "docx" => {
-            "  for (pkg in c(\"flextable\", \"officer\")) {\n    \
-             if (!requireNamespace(pkg, quietly = TRUE)) stop(\"Saving as Word needs the R package \", pkg,\n      \
-             \", which is not installed. Install it with install.packages(\\\"\", pkg, \"\\\"), then try again.\", call. = FALSE)\n  }\n  \
+            .to_string(),
+        "docx" => format!(
+            "{WORD_PACKAGES}  \
              ft <- flextable::flextable(out)\n  \
              ft <- flextable::add_header_lines(ft, \"Table 1\")\n  \
              ft <- flextable::add_footer_lines(ft, note)\n  \
              ft <- flextable::autofit(ft)\n  \
              flextable::save_as_docx(ft, path = path)\n"
-        }
+        ),
         _ => return None,
     };
     Some((
@@ -369,6 +379,11 @@ mod tests {
         );
         assert!(docx.contains("requireNamespace(pkg, quietly = TRUE)"));
         assert!(docx.contains("Saving as Word needs the R package"));
+        // in a browser the two packages are fetched, and zip and xml2 loaded first; a desktop R is never asked to install
+        assert!(docx.contains("if (!nzchar(system.file(package = pkg))) webr::install(pkg)"));
+        assert!(docx
+            .contains("for (pkg in c(\"zip\", \"xml2\")) try(loadNamespace(pkg), silent = TRUE)"));
+        assert!(!docx.contains("install.packages(pkg") && !csv.contains("webr"));
         assert!(docx.contains("add_footer_lines(ft, note)"));
         assert!(docx.contains("file.size(path)") && docx.ends_with("\n})"));
         assert_eq!(apa_file(FIT, &labels, "t.xlsx", "xlsx"), None);

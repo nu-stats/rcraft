@@ -363,17 +363,17 @@ pub fn odds_file_parts(fit: Fit, labels: &[(&str, &str)], ext: &str) -> Option<(
 pub fn file_parts(fit: Fit, build: &str, ext: &str) -> Option<(String, String)> {
     let line = fit.line()?;
     let write = match ext {
-        "csv" => "  utils::write.csv(out, path, row.names = FALSE, fileEncoding = \"UTF-8\")\n",
-        "docx" => {
-            "  for (pkg in c(\"flextable\", \"officer\")) {\n    \
-             if (!requireNamespace(pkg, quietly = TRUE)) stop(\"Saving as Word needs the R package \", pkg,\n      \
-             \", which is not installed. Install it with install.packages(\\\"\", pkg, \"\\\"), then try again.\", call. = FALSE)\n  }\n  \
+        "csv" => "  utils::write.csv(out, path, row.names = FALSE, fileEncoding = \"UTF-8\")\n"
+            .to_string(),
+        "docx" => format!(
+            "{}  \
              ft <- flextable::flextable(out)\n  \
              ft <- flextable::add_header_lines(ft, \"Table 1\")\n  \
              ft <- flextable::add_footer_lines(ft, note)\n  \
              ft <- flextable::autofit(ft)\n  \
-             flextable::save_as_docx(ft, path = path)\n"
-        }
+             flextable::save_as_docx(ft, path = path)\n",
+            crate::model_shelf::WORD_PACKAGES
+        ),
         _ => return None,
     };
     Some((

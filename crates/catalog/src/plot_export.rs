@@ -81,7 +81,7 @@ pub const EXPORT_PLOT: Spec = Spec {
                 },
                 Opt {
                     value: "cm",
-                    label: "Centimetres",
+                    label: "Centimeters",
                 },
                 Opt {
                     value: "px",

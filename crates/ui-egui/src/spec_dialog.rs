@@ -402,6 +402,7 @@ fn suggested_extension(spec: &dyn Dialog, values: &Values) -> &'static str {
         (_, "tab") => "tsv",
         (_, "comma" | "semicolon") => "csv",
         _ if spec.entry() == "Excel workbook" => "xlsx",
+        _ if spec.entry() == "Export table" => "docx",
         _ => "RData",
     }
 }
@@ -430,9 +431,20 @@ fn browse_save(open: &mut Open, id: &str) {
     }
     let mut chooser = crate::platform::FileDialog::new()
         .set_title("Save as")
-        .set_file_name(suggested_name(&open.ctx.dataset, ext))
-        .add_filter(format!(".{ext} file"), &[ext])
-        .add_filter("All files", &["*"]);
+        .set_file_name(suggested_name(&open.ctx.dataset, ext));
+    // the kinds of table Export table writes, chosen by the file name's ending
+    chooser = if open.spec.entry() == "Export table" {
+        chooser
+            .add_filter("Word document", &["docx"])
+            .add_filter("Web page", &["html", "htm"])
+            .add_filter("Rich text", &["rtf"])
+            .add_filter("LaTeX", &["tex"])
+            .add_filter("Excel workbook", &["xlsx"])
+            .add_filter("Markdown", &["md"])
+    } else {
+        chooser.add_filter(format!(".{ext} file"), &[ext])
+    };
+    chooser = chooser.add_filter("All files", &["*"]);
     let typed = open.values.text(id).trim().to_string();
     let typed_dir = std::path::Path::new(&typed)
         .parent()
@@ -760,6 +772,20 @@ mod tests {
         d.open(&SORT, ctx());
         let open = d.open.as_ref().expect("open");
         assert_eq!(save_path(open), None, "a dialog that saves no file");
+    }
+
+    #[test]
+    fn export_table_says_which_file_it_writes_so_a_browser_can_download_it() {
+        use rcraft_catalog::report::EXPORT_TABLE;
+        let mut d = SpecDialog::default();
+        d.open(&EXPORT_TABLE, ctx());
+        let open = d.open.as_ref().expect("open");
+        assert_eq!(suggested_extension(&*open.spec, &open.values), "docx");
+        if let Some(v) = d.values_mut() {
+            v.set_text("file", " C:\\out\\table.docx ");
+        }
+        let open = d.open.as_ref().expect("open");
+        assert_eq!(save_path(open).as_deref(), Some("C:/out/table.docx"));
     }
 
     #[test]
