@@ -619,8 +619,9 @@ fn table_file_kind(path: &str) -> Option<&'static str> {
 
 fn export_check(a: &Args) -> Vec<Problem> {
     let file = a.name_text("file");
+    // an empty box is the file box's own check (it is a save path)
     if file.is_empty() {
-        vec![Problem::new("file", "Type where to write the table.")]
+        Vec::new()
     } else if table_file_kind(file).is_none() {
         vec![Problem::new(
             "file",
@@ -734,7 +735,7 @@ pub const EXPORT_TABLE: Spec = Spec {
             id: "file",
             label: "File",
             default: TextDefault::Empty,
-            rule: TextRule::Any,
+            rule: TextRule::SavePath,
             hint: "Its ending chooses the kind: .docx, .html, .rtf, .tex, .xlsx or .md.",
         },
         Widget::Text {
