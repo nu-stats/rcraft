@@ -1626,6 +1626,11 @@ impl App {
                     .map(|e| format!("{}: {e}", path.display()));
             }
             Action::SaveSessionProjectAs => {
+                // a browser has no folder to fill: the project is one .zip download
+                if crate::platform::saves_as_download() {
+                    self.download_session_project();
+                    return;
+                }
                 let mut chooser =
                     crate::platform::FileDialog::new().set_title("Folder for the Quarto project");
                 if let Some(dir) = self.script_folder() {
@@ -1944,7 +1949,7 @@ impl App {
                 if let Some(dir) = self.plan_path.as_ref().and_then(|p| p.parent()) {
                     chooser = chooser.set_directory(dir);
                 }
-                if let Some(path) = chooser.save_file() {
+                if let Some(path) = chooser.save_file_or_name() {
                     self.perform(ctx, Action::ExportPlanTo(path));
                 }
             }
@@ -2067,10 +2072,35 @@ impl App {
             .and_then(|d| self.dialog_context(d))
             .and_then(|c| kept.plan().main.code(&c, self.prefs.style).ok());
         let text = kept.preregistration(&today, code.as_deref());
-        self.message = Some(match std::fs::write(path, text) {
+        self.message = Some(match crate::platform::write_file(path, text.as_bytes()) {
             Ok(()) => format!("The pre-registration is in {}.", path.display()),
             Err(e) => format!("{}: {e}", path.display()),
         });
+    }
+
+    /// A browser's "Save session as Quarto project": `_quarto.yml` and the
+    /// session's `.qmd` in one `.zip` the page downloads.
+    fn download_session_project(&mut self) {
+        let Some(engine) = self.engine() else {
+            self.message = Some("R is not running, so there is no session to save.".into());
+            return;
+        };
+        let title = format!("RCraft session: {}", self.session_name);
+        let stem = file_stem_of(&self.session_name);
+        let text = engine.document_text(DocKind::Quarto, &title);
+        let doc = format!("{stem}.qmd");
+        let made = rcraft_rdata::pack::zip(&[
+            ("_quarto.yml", "project:\n  type: default\n".as_bytes()),
+            (doc.as_str(), text.as_bytes()),
+        ]);
+        let zip_name = std::path::PathBuf::from(format!("{stem}-quarto.zip"));
+        self.message = match made {
+            Ok(bytes) => match crate::platform::write_file(&zip_name, &bytes) {
+                Ok(()) => Some(format!("Downloaded {}.", zip_name.display())),
+                Err(e) => Some(format!("{}: {e}", zip_name.display())),
+            },
+            Err(why) => Some(format!("Could not make the Quarto project: {why}")),
+        };
     }
 
     /// File > Open script...: an R script or a Stata do-file.
