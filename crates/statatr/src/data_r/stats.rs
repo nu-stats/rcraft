@@ -834,7 +834,7 @@ impl Session {
         // what stata_ttest_r() and stata_ttest_show() take
         let r_args;
         let show;
-        match main.split_once("==") {
+        match split_equals(&main) {
             Some((left, right)) => {
                 let (left, right) = (left.trim(), right.trim());
                 if !is_name(left) {
