@@ -1793,6 +1793,12 @@ local({
     if (requireNamespace("webr", quietly = TRUE)) {
       assign("install.packages", function(pkgs, ...) {
         webr::install(as.character(pkgs))
+        # webR stops in officer (Word files) when it is loaded before zip and
+        # xml2 are, so these two small packages are loaded first, whatever
+        # was installed and whatever loads next
+        for (p in c("zip", "xml2")) {
+          if (nzchar(system.file(package = p))) try(loadNamespace(p), silent = TRUE)
+        }
         invisible()
       }, envir = where)
     }

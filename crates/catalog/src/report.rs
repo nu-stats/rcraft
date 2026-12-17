@@ -673,7 +673,8 @@ fn export_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
                 )
             };
             format!(
-                "  ft <- flextable::flextable(tab)
+                "  if (requireNamespace(\"webr\", quietly = TRUE)) for (pkg in c(\"zip\", \"xml2\")) loadNamespace(pkg)
+  ft <- flextable::flextable(tab)
 {head}                   if (!is.null(note)) ft <- flextable::add_footer_lines(ft, note)
                    ft <- flextable::autofit(ft)
                    flextable::save_as_docx(ft, path = path)
