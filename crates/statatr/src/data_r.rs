@@ -2359,6 +2359,23 @@ fn varlist_names(c: &Command) -> Vec<String> {
     out
 }
 
+/// `lhs == rhs`, or `lhs = rhs` (Stata reads either where a command wants `=exp`):
+/// the text either side of the first `==`, else of the first lone `=` (one that is
+/// not part of `<=`, `>=`, `!=` or `~=`).
+fn split_equals(s: &str) -> Option<(&str, &str)> {
+    if let Some(parts) = s.split_once("==") {
+        return Some(parts);
+    }
+    let mut before = None;
+    for (at, ch) in s.char_indices() {
+        if ch == '=' && !matches!(before, Some('<' | '>' | '!' | '~')) {
+            return Some((s.get(..at)?, s.get(at + 1..)?));
+        }
+        before = Some(ch);
+    }
+    None
+}
+
 fn is_name(t: &str) -> bool {
     t.chars()
         .next()
@@ -7094,6 +7111,26 @@ regress");
             out[3].starts_with("NOT: regress: the model Stata holds"),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn a_single_equals_works_where_stata_reads_one_in_bitest_and_ttest() {
+        // `=` for `==`: the same R, and no "=exp required" or "not a variable name"
+        for (single, double) in [
+            ("bitest y = 0.5", "bitest y == 0.5"),
+            ("ttest x = 0", "ttest x == 0"),
+            ("ttest x = y", "ttest x == y"),
+            ("ttest x=0", "ttest x==0"),
+        ] {
+            let a = r(&format!("use s\n{single}"));
+            let b = r(&format!("use s\n{double}"));
+            assert_eq!(a, b, "{single}");
+            assert!(!a[1].starts_with("NOT: "), "{single}: {a:?}");
+            assert!(!a[1].contains("=exp required"), "{single}: {a:?}");
+        }
+        // a lone comparison is still not a test value
+        let out = r("use s\nbitest y >= 0.5");
+        assert!(out[1].contains("=exp required"), "{out:?}");
     }
 
     #[test]

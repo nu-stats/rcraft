@@ -1061,7 +1061,14 @@ impl Translator<'_> {
             "normal" | "normprob" => {
                 want(1)?;
                 let (z, zk) = self.expr(arg(0)?)?;
-                Ok((format!("stats::pnorm({})", number(&z, zk)?), Kind::Number))
+                // R 4.6 gives a denormal (2.9e-316 at -38) where R 4.4 and Stata give 0
+                Ok((
+                    format!(
+                        "(\\(p) ifelse(p < 2.2250738585072014e-308, 0, p))(stats::pnorm({}))",
+                        number(&z, zk)?
+                    ),
+                    Kind::Number,
+                ))
             }
             // invlogit(x) = e^x/(1+e^x); logit(p) = ln(p/(1-p)), missing outside 0 < p < 1
             "invlogit" => {
@@ -1797,7 +1804,10 @@ mod tests {
             code("invnormal(p)", Use::Value),
             "(\\(q) replace(q, !is.finite(q), NA_real_))(suppressWarnings(stats::qnorm(p)))"
         );
-        assert_eq!(code("normal(z / 2)", Use::Value), "stats::pnorm((z / 2))");
+        assert_eq!(
+            code("normal(z / 2)", Use::Value),
+            "(\\(p) ifelse(p < 2.2250738585072014e-308, 0, p))(stats::pnorm((z / 2)))"
+        );
         assert_eq!(code("c(maxlong) + 1", Use::Value), "(2147483620 + 1)");
         assert!(translate("c(pwd)", &none, Use::Value).is_err());
         // the draw inside is taken once a row

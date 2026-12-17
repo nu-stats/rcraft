@@ -780,7 +780,7 @@ impl Session {
                 return Ok(());
             }
         }
-        let Some((lhs, rhs)) = c.parts.main.split_once("==") else {
+        let Some((lhs, rhs)) = split_equals(&c.parts.main) else {
             stop(out, "=exp required (Stata: r(100))");
             return Ok(());
         };
