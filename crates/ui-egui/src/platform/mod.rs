@@ -89,10 +89,12 @@ pub(crate) trait Platform {
     /// desktop carries them all, and answers at once with none.
     fn manual_pictures(names: &[&str]) -> Option<std::collections::HashMap<String, Vec<u8>>>;
 
-    /// Whether the PDF writer has its fonts. The desktop carries them; the
-    /// browser edition (`lazy-fonts`) fetches them on the first ask, and
-    /// answers with what to tell the user until they have come.
-    fn pdf_fonts() -> Result<(), String>;
+    /// Whether the PDF writer has its fonts: `Ok(true)` when it has, `Ok(false)`
+    /// while they are on their way (the window is drawn again when they
+    /// arrive, so the caller asks again then), `Err` with what to tell the
+    /// user when they could not be had. The desktop carries them; the browser
+    /// edition (`lazy-fonts`) fetches them on the first ask.
+    fn pdf_fonts() -> Result<bool, String>;
 
     /// Whether this edition keeps small things (preferences, the autosave)
     /// in the browser's own storage between visits. The desktop keeps files.
@@ -164,7 +166,7 @@ pub(crate) fn manual_pictures(
 }
 
 /// See [`Platform::pdf_fonts`].
-pub(crate) fn pdf_fonts() -> Result<(), String> {
+pub(crate) fn pdf_fonts() -> Result<bool, String> {
     Current::pdf_fonts()
 }
 

@@ -40,7 +40,7 @@ impl Platform for Browser {
         pictures::all(names)
     }
 
-    fn pdf_fonts() -> Result<(), String> {
+    fn pdf_fonts() -> Result<bool, String> {
         fonts::ready()
     }
 
@@ -608,12 +608,11 @@ mod fonts {
     }
 
     /// Whether the fonts are here. The first call starts fetching them; the
-    /// window is drawn again when they arrive, and a failed fetch is told
-    /// once (the next ask tries again).
-    pub(super) fn ready() -> Result<(), String> {
+    /// window is drawn again when they arrive
+    pub(super) fn ready() -> Result<bool, String> {
         match STATE.with(Cell::get) {
-            State::Ready => Ok(()),
-            State::Loading => Err("The PDF's fonts are loading; save again in a moment.".into()),
+            State::Ready => Ok(true),
+            State::Loading => Ok(false),
             State::Idle => {
                 if let Some(why) = FAILED.with(|f| f.borrow_mut().take()) {
                     return Err(format!(
@@ -650,7 +649,7 @@ mod fonts {
                     }
                     super::super::files::wake();
                 });
-                Err("The PDF's fonts are loading; save again in a moment.".into())
+                Ok(false)
             }
         }
     }

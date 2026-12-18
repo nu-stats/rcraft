@@ -113,6 +113,9 @@ pub struct HelpWindow {
     /// A volume or the whole manual waiting for its pictures to come (the
     /// browser edition fetches them).
     pdf_pictures: Option<(SavePdf, PathBuf)>,
+    /// A manual waiting for the PDF's fonts (the browser edition fetches them),
+    /// saved by itself when they arrive.
+    pdf_fonts_wait: Option<(SavePdf, PathBuf)>,
     /// What became of the last PDF saved.
     pdf_note: Option<String>,
 }
@@ -263,10 +266,20 @@ impl HelpWindow {
     /// Saves a manual as a PDF at `path`: the RCraft manual at once, a
     /// package's once R has given its help text.
     pub fn save_pdf_to(&mut self, what: SavePdf, path: PathBuf) {
-        // the browser edition fetches the fonts the first time
-        if let Err(why) = crate::platform::pdf_fonts() {
-            self.pdf_note = Some(why);
-            return;
+        // the browser edition fetches the fonts the first time, and saves by itself
+        // once they have come
+        match crate::platform::pdf_fonts() {
+            Ok(true) => self.pdf_fonts_wait = None,
+            Ok(false) => {
+                self.pdf_note = Some("Preparing the PDF…".to_string());
+                self.pdf_fonts_wait = Some((what, path));
+                return;
+            }
+            Err(why) => {
+                self.pdf_fonts_wait = None;
+                self.pdf_note = Some(why);
+                return;
+            }
         }
         match what {
             SavePdf::Manual | SavePdf::Volume(_) => {
@@ -289,7 +302,10 @@ impl HelpWindow {
 
     /// True while a package's manual waits for R.
     pub fn pdf_busy(&self) -> bool {
-        self.pdf_queued.is_some() || self.pdf_pending.is_some() || self.pdf_pictures.is_some()
+        self.pdf_queued.is_some()
+            || self.pdf_pending.is_some()
+            || self.pdf_pictures.is_some()
+            || self.pdf_fonts_wait.is_some()
     }
 
     /// Takes R's answer for a package's manual and saves the PDF.
@@ -333,6 +349,9 @@ impl HelpWindow {
 
     /// Sends a waiting manual to R, and saves one whose answer has come.
     fn service_pdf(&mut self, engine: Option<&mut Engine>) {
+        if let Some((what, path)) = self.pdf_fonts_wait.take() {
+            self.save_pdf_to(what, path);
+        }
         self.service_pictures();
         let Some(engine) = engine else {
             if let Some((package, _)) = self.pdf_queued.take() {

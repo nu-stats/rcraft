@@ -62,8 +62,8 @@ impl Platform for Desktop {
         Some(std::collections::HashMap::new())
     }
 
-    fn pdf_fonts() -> Result<(), String> {
-        Ok(())
+    fn pdf_fonts() -> Result<bool, String> {
+        Ok(true)
     }
 
     fn store_kept() -> bool {
