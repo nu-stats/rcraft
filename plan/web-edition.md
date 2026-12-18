@@ -169,9 +169,10 @@ and comes back to the owner** rather than rolling on.
 | **4. Graphs and exports** | graphs, Plot builder, Visualizations shelf, PNG/SVG/PDF, picture copy, Word and APA tables, PDF manuals | 3 to 4 | 2 to 3 | low |
 | **5. Packages and Help** | Packages window on webR's repository and r-universe, install on a yes; R help; "desktop only" marks | 3 to 4 | 2 to 3 | low once Gate 1 has the package list |
 | **5a. R helpers** | one helper for background questions (a typed command is never refused); the pool for bootstraps, cross-validation, permutation tests and simulations, started on first use, one fewer than the cores, at most 8; results the same for any number of helpers; the bootstrap within 2× desktop R (measured 0.9 s with 4 helpers) | 2 to 3 | 1 to 2 | low: measured on a trial page (section 3) |
+| **5b. asdoc and the Feedback menu** (owner yes 2026-12-18) | built only after the desktop versions land, since both are shared code. Stata mode's asdoc tables (clean-room, from asdocx's public pages only) save as browser downloads. The Feedback menu (after Help) collects every feedback note into one list to review, edit or delete; Submit downloads the list for the Craft comments review and opens a pre-filled email (email can be turned off; the address is a setting, never in the code). The GitHub-issue Submit is on hold | 1 to 2 | 1 | low: the browser adds only its downloads and a check |
 | **6. Parity, speed and reliability pass** | every menu, dialog and window walked in the browser; `xtask parity` and `docs/web-parity.md`; every section 2 target met | 6 to 8 | 4 to 5 | medium: slow fits or a package gap found late |
 | **7. Site and release** | the site live with the two headers; deploy from the release tag; `docs/network.md`; the owner opens it and runs a command (P8.5's "done") | 2 to 3 | 1 to 2 | the host needs the owner's account |
-| **Total** | | **26 to 37** | **17 to 25, about 3½ to 5 weeks** | |
+| **Total** | | **27 to 39** | **18 to 26, about 3½ to 5 weeks** | |
 
 ## 7. Decisions for the owner
 
