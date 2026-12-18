@@ -386,9 +386,11 @@ mod list {
     /// webR 0.6.1 carries R 4.6.
     pub(super) const URL: &str = "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/PACKAGES.gz";
 
+    /// `None` while the file is on its way.
+    type Slot = Option<Result<Vec<u8>, String>>;
+
     thread_local! {
-        /// `None` while the file is on its way.
-        static FILES: RefCell<HashMap<String, Option<Result<Vec<u8>, String>>>> =
+        static FILES: RefCell<HashMap<String, Slot>> =
             RefCell::new(HashMap::new());
     }
 

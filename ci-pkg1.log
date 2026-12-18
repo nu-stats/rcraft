@@ -1,0 +1,44 @@
+status-fold: 139 fragment(s) are well formed
+sync-statcraft-lang: 8 vendored files match the manifest (StatCraft b7d392e87dcc)
+> cargo fmt --all --check
+> cargo clippy --workspace --all-targets -- -D warnings
+    Checking rcraft-core v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\core)
+   Compiling rcraft-statatr v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\statatr)
+   Compiling ring v0.17.14
+    Checking rcraft-rproto v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rproto)
+    Checking rcraft-report v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\report)
+    Checking rcraft-rdata v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rdata)
+    Checking rcraft-rgraph v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rgraph)
+   Compiling rustls v0.23.46
+    Checking rustls-webpki v0.103.16
+    Checking ureq v3.5.0
+    Checking rcraft-rpkg v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rpkg)
+    Checking rcraft-rhost v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rhost)
+    Checking rcraft-rweb v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rweb)
+    Checking rcraft-rcodegen v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rcodegen)
+    Checking rcraft-catalog v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\catalog)
+    Checking rcraft-engine v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\engine)
+    Checking xtask v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\xtask)
+    Checking rcraft-ui-egui v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\ui-egui)
+    Checking rcraft-cli v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\apps\rcraft-cli)
+    Checking rcraft-desktop v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\apps\rcraft-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.51s
+> cargo clippy -p rcraft-web --target wasm32-unknown-unknown -- -D warnings
+    Checking rcraft-rpkg v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rpkg)
+    Checking rcraft-rcodegen v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\rcodegen)
+    Checking rcraft-catalog v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\catalog)
+    Checking rcraft-engine v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\engine)
+    Checking rcraft-ui-egui v0.0.1 (C:\pinokio\api\rcraft\.claude\worktrees\p8-7o-poisson-checks-d6feca\crates\ui-egui)
+error: very complex type used. Consider factoring parts into `type` definitions
+   --> crates\ui-egui\src\platform\web.rs:328:23
+    |
+328 |         static FILES: RefCell<HashMap<String, Option<Result<Vec<u8>, String>>>> =
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#type_complexity
+    = note: `-D clippy::type-complexity` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::type_complexity)]`
+
+error: could not compile `rcraft-ui-egui` (lib) due to 1 previous error
+error: cargo clippy -p rcraft-web --target wasm32-unknown-unknown -- -D warnings failed
+exit 1
