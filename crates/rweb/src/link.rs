@@ -13,10 +13,12 @@ use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use rcraft_rhost::{FileTake, Link, Raw, Session, SessionConfig, SessionError, Stream};
-use rcraft_rproto::{console_run_lines, console_start_lines, new_token, Frame, RunId};
+use rcraft_rproto::{
+    console_run_lines, console_start_lines, new_token, parse_pool_request, Frame, RunId,
+};
 
-use crate::webr::{cross_origin_isolated, delete_file, read_file, take_file, Handle};
-use crate::{forward, keep_tail, Message};
+use crate::webr::{cross_origin_isolated, Handle};
+use crate::{forward, keep_tail, pool_rt, Message};
 
 /// Files R wrote that are being read: what each read gave, once it has.
 type Reads = BTreeMap<PathBuf, Option<Result<Vec<u8>, String>>>;
@@ -42,15 +44,18 @@ pub(crate) struct WebLink {
     /// Files R wrote that are being read, and what each read gave once it
     /// has (webR's files are reached only by asking, P8.5.3).
     reads: Rc<Cell<Reads>>,
+    /// The user's R (false for the helper that answers RCraft's background
+    /// questions, P8.5 phase 5a, whose files and jobs are its own).
+    main: bool,
 }
 
 /// Starts webR and `bootstrap.R`, and waits until R reports ready.
-pub(crate) async fn start(config: SessionConfig) -> Result<Session, SessionError> {
+pub(crate) async fn start(config: SessionConfig, main: bool) -> Result<Session, SessionError> {
     let token = new_token();
-    let (handle, r_version, pid) = boot(&token).await?;
+    let (handle, r_version, pid) = boot(&token, main).await?;
     let (tx, raw) = channel();
     pump(handle.clone(), token, tx);
-    let link = WebLink::with(State::Running(handle));
+    let link = WebLink::with(State::Running(handle), main);
     let mut session = Session::with_link(config, Box::new(link), raw);
     session.set_ready(r_version, pid);
     Ok(session)
@@ -58,8 +63,19 @@ pub(crate) async fn start(config: SessionConfig) -> Result<Session, SessionError
 
 /// Starts webR, types `bootstrap.R` in console mode, and reads R's messages
 /// until it is ready: the handle, R's version string and process id.
-async fn boot(token: &str) -> Result<(Handle, String, u32), SessionError> {
-    let handle = Handle::start().await.map_err(SessionError::Spawn)?;
+async fn boot(token: &str, main: bool) -> Result<(Handle, String, u32), SessionError> {
+    let handle = if main {
+        Handle::start().await
+    } else {
+        Handle::start_helper().await
+    }
+    .map_err(SessionError::Spawn)?;
+    // the user's R hands jobs that split cleanly to the R helpers (pool.R)
+    if main && pool_rt::enabled() {
+        handle
+            .type_line("options(rcraft.pool = TRUE)")
+            .map_err(SessionError::Io)?;
+    }
     for line in console_start_lines(token) {
         handle.type_line(&line).map_err(SessionError::Io)?;
     }
@@ -86,6 +102,14 @@ fn pump(handle: Handle, token: String, tx: Sender<Raw>) {
     wasm_bindgen_futures::spawn_local(async move {
         loop {
             let message = handle.next().await;
+            // a job the user's R hands to the helpers (pool.R): served on
+            // the side, while R waits at its console for the answer
+            if let Message::Stdout(line) = &message {
+                if let Some(request) = parse_pool_request(&token, line) {
+                    wasm_bindgen_futures::spawn_local(pool_rt::serve(handle.clone(), request));
+                    continue;
+                }
+            }
             let last = message == Message::Closed;
             for item in forward(&token, message) {
                 if tx.send(item).is_err() {
@@ -100,13 +124,13 @@ fn pump(handle: Handle, token: String, tx: Sender<Raw>) {
 }
 
 /// A fresh webR started in the background (a restart), and its channel.
-fn launch(token: &str) -> (WebLink, Receiver<Raw>) {
-    let link = WebLink::with(State::Starting(Vec::new()));
+fn launch(token: &str, main: bool) -> (WebLink, Receiver<Raw>) {
+    let link = WebLink::with(State::Starting(Vec::new()), main);
     let state = Rc::clone(&link.state);
     let (tx, raw) = channel();
     let token = token.to_string();
     wasm_bindgen_futures::spawn_local(async move {
-        match boot(&token).await {
+        match boot(&token, main).await {
             Ok((handle, r_version, pid)) => match state.take() {
                 State::Starting(waiting) => {
                     let _ = tx.send(Raw::Frame(Frame::Ready { r_version, pid }));
@@ -136,17 +160,21 @@ fn launch(token: &str) -> (WebLink, Receiver<Raw>) {
 }
 
 impl WebLink {
-    fn with(state: State) -> WebLink {
+    fn with(state: State, main: bool) -> WebLink {
         WebLink {
             state: Rc::new(Cell::new(state)),
             plot_dir: PathBuf::from(rcraft_rproto::CONSOLE_FILE_DIR),
             reads: Rc::default(),
+            main,
         }
     }
 
     /// Starts reading the file at `path` in webR's file system (deleting it
     /// unless `keep`); the bytes are there on a later poll.
     fn fetch(&mut self, path: &Path, max: u64, keep: bool) -> FileTake {
+        let Some(handle) = self.handle() else {
+            return FileTake::Failed("R is not running".into());
+        };
         let mut reads = self.reads.take();
         let take = match reads.remove(path) {
             Some(Some(Ok(bytes))) if bytes.len() as u64 > max => FileTake::TooLarge,
@@ -162,11 +190,10 @@ impl WebLink {
                 let key = path.to_path_buf();
                 let name = path.to_string_lossy().replace('\\', "/");
                 wasm_bindgen_futures::spawn_local(async move {
-                    let got = if keep {
-                        read_file(&name).await
-                    } else {
-                        take_file(&name).await
-                    };
+                    let got = handle.read_bytes(&name).await;
+                    if !keep {
+                        handle.remove(&name);
+                    }
                     let mut reads = shared.take();
                     // a read the session has given up on is not kept
                     if let Some(slot) = reads.get_mut(&key) {
@@ -211,6 +238,9 @@ impl WebLink {
 
     /// Ends R's worker (one still starting is ended once it is up).
     fn close(&self) {
+        if self.main {
+            pool_rt::cancel();
+        }
         if let State::Running(handle) = self.state.replace(State::Closed) {
             handle.close();
         }
@@ -234,6 +264,10 @@ impl Link for WebLink {
     }
 
     fn interrupt(&self, _pid: u32) -> bool {
+        // R waiting for the helpers: they are stopped, and it is told to stop
+        if self.main && pool_rt::cancel() {
+            return true;
+        }
         cross_origin_isolated() && self.handle().is_some_and(|h| h.interrupt())
     }
 
@@ -265,7 +299,9 @@ impl Link for WebLink {
     }
 
     fn delete_file(&mut self, path: &Path) {
-        delete_file(&path.to_string_lossy().replace('\\', "/"));
+        if let Some(handle) = self.handle() {
+            handle.remove(&path.to_string_lossy().replace('\\', "/"));
+        }
     }
 
     fn fresh(
@@ -274,7 +310,7 @@ impl Link for WebLink {
         token: &str,
     ) -> Result<(Box<dyn Link>, Receiver<Raw>), SessionError> {
         self.close();
-        let (link, raw) = launch(token);
+        let (link, raw) = launch(token, self.main);
         Ok((Box::new(link), raw))
     }
 }

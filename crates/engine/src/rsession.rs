@@ -36,6 +36,70 @@ pub trait RSession: MaybeSend {
     fn read_file(&mut self, path: &Path, max: u64) -> FileTake;
     /// Deletes a file R wrote.
     fn delete_file(&mut self, path: &Path);
+    /// A second R for RCraft's own questions that need nothing from this
+    /// one's objects (P8.5 phase 5a, the browser edition's helper): it is
+    /// free while this R runs the user's command. `None` where there is no
+    /// such R (desktop) or it is not up yet; asking starts it.
+    fn background(&mut self) -> Option<&mut dyn RSession> {
+        None
+    }
+}
+
+/// The browser edition's R: the user's webR, and the helper webR that
+/// answers RCraft's background questions (P8.5 phase 5a).
+pub struct WebSession {
+    main: Session,
+    helper: rcraft_rweb::Helper,
+}
+
+impl WebSession {
+    pub fn new(main: Session, helper: rcraft_rweb::Helper) -> WebSession {
+        WebSession { main, helper }
+    }
+}
+
+impl RSession for WebSession {
+    fn r_version(&self) -> &str {
+        RSession::r_version(&self.main)
+    }
+    fn library(&self) -> Option<&Path> {
+        RSession::library(&self.main)
+    }
+    fn is_running(&self) -> bool {
+        RSession::is_running(&self.main)
+    }
+    fn can_wait(&self) -> bool {
+        RSession::can_wait(&self.main)
+    }
+    fn run(&mut self, code: &str) -> Result<RunId, SessionError> {
+        RSession::run(&mut self.main, code)
+    }
+    fn next_event(&mut self, wait: Duration) -> Option<Event> {
+        RSession::next_event(&mut self.main, wait)
+    }
+    fn set_working_dir(&mut self, dir: Option<PathBuf>) {
+        RSession::set_working_dir(&mut self.main, dir);
+    }
+    fn interrupt(&mut self) -> InterruptOutcome {
+        RSession::interrupt(&mut self.main)
+    }
+    fn restart(&mut self) -> Result<(), SessionError> {
+        RSession::restart(&mut self.main)
+    }
+    fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
+        RSession::take_file(&mut self.main, path, max)
+    }
+    fn read_file(&mut self, path: &Path, max: u64) -> FileTake {
+        RSession::read_file(&mut self.main, path, max)
+    }
+    fn delete_file(&mut self, path: &Path) {
+        RSession::delete_file(&mut self.main, path);
+    }
+    fn background(&mut self) -> Option<&mut dyn RSession> {
+        self.helper
+            .session()
+            .map(|session| session as &mut dyn RSession)
+    }
 }
 
 impl RSession for Session {

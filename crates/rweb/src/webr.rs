@@ -220,37 +220,6 @@ pub(crate) fn has_folder(folder: &str) -> bool {
         })
 }
 
-/// Reads a file R wrote, then deletes it there.
-pub(crate) async fn take_file(path: &str) -> Result<Vec<u8>, String> {
-    let bytes = read_file(path).await?;
-    if let Some(webr) = current() {
-        if let Ok(gone) = webr.fs().unlink(path) {
-            let _ = JsFuture::from(gone).await;
-        }
-    }
-    Ok(bytes)
-}
-
-/// Reads a file R wrote and leaves it there.
-pub(crate) async fn read_file(path: &str) -> Result<Vec<u8>, String> {
-    let webr = current().ok_or("R is not running")?;
-    let reading = webr.fs().read_file(path).map_err(|e| js_text(&e))?;
-    let data = JsFuture::from(reading).await.map_err(|e| js_text(&e))?;
-    Ok(Uint8Array::new(&data).to_vec())
-}
-
-/// Deletes a file R wrote (one that is not there is fine).
-pub(crate) fn delete_file(path: &str) {
-    let Some(webr) = current() else {
-        return;
-    };
-    if let Ok(gone) = webr.fs().unlink(path) {
-        wasm_bindgen_futures::spawn_local(async move {
-            let _ = JsFuture::from(gone).await;
-        });
-    }
-}
-
 /// Gives a new webR the files the user gave the one before.
 async fn upload_again(webr: &WebR) {
     let files: Vec<(String, Rc<[u8]>)> = UPLOADS.with(|u| {
@@ -315,25 +284,80 @@ pub(crate) fn cross_origin_isolated() -> bool {
         .unwrap_or(false)
 }
 
+/// A new webR, and the promise that it has started.
+fn create() -> Result<(WebR, Promise), String> {
+    let options = Object::new();
+    Reflect::set(
+        &options,
+        &JsValue::from_str("baseUrl"),
+        &JsValue::from_str(&base_url()),
+    )
+    .map_err(|e| js_text(&e))?;
+    let webr = WebR::new(&options).map_err(|e| format!("webR did not load: {}", js_text(&e)))?;
+    let started = webr.init().map_err(|e| js_text(&e))?;
+    Ok((webr, started))
+}
+
+async fn started(promise: Promise) -> Result<(), String> {
+    JsFuture::from(promise)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("R did not start in the browser: {}", js_text(&e)))
+}
+
 impl Handle {
-    /// Starts webR and waits until R is up.
+    /// Starts webR and waits until R is up. This is the user's R: the files
+    /// the user gave are put in it, and file calls of the page go to it.
     pub(crate) async fn start() -> Result<Handle, String> {
-        let options = Object::new();
-        Reflect::set(
-            &options,
-            &JsValue::from_str("baseUrl"),
-            &JsValue::from_str(&base_url()),
-        )
-        .map_err(|e| js_text(&e))?;
-        let webr =
-            WebR::new(&options).map_err(|e| format!("webR did not load: {}", js_text(&e)))?;
-        let started = webr.init().map_err(|e| js_text(&e))?;
-        JsFuture::from(started)
-            .await
-            .map_err(|e| format!("R did not start in the browser: {}", js_text(&e)))?;
+        let (webr, promise) = create()?;
+        started(promise).await?;
         upload_again(&webr).await;
         CURRENT.with(|c| c.set(Some(webr.clone())));
         Ok(Handle { webr })
+    }
+
+    /// Starts another webR for RCraft's own use (P8.5 phase 5a): it is not
+    /// the user's R and gets none of the user's files.
+    pub(crate) async fn start_helper() -> Result<Handle, String> {
+        let (webr, promise) = create()?;
+        started(promise).await?;
+        Ok(Handle { webr })
+    }
+
+    /// Starts `count` helper webRs at once (each is a Web Worker of its own,
+    /// so they start side by side); the ones that did not start are errors.
+    pub(crate) async fn start_helpers(count: usize) -> Vec<Result<Handle, String>> {
+        let pending: Vec<Result<(WebR, Promise), String>> = (0..count).map(|_| create()).collect();
+        let mut out = Vec::with_capacity(pending.len());
+        for one in pending {
+            out.push(match one {
+                Ok((webr, promise)) => started(promise).await.map(|()| Handle { webr }),
+                Err(why) => Err(why),
+            });
+        }
+        out
+    }
+
+    /// Reads a file in this webR's file system and leaves it there.
+    pub(crate) async fn read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        let reading = self.webr.fs().read_file(path).map_err(|e| js_text(&e))?;
+        let data = JsFuture::from(reading).await.map_err(|e| js_text(&e))?;
+        Ok(Uint8Array::new(&data).to_vec())
+    }
+
+    /// Writes a file in this webR's file system (making its folders).
+    pub(crate) async fn write_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        write_into(&self.webr, path, bytes).await
+    }
+
+    /// Deletes a file in this webR's file system (one that is not there is
+    /// fine), without waiting for it.
+    pub(crate) fn remove(&self, path: &str) {
+        if let Ok(gone) = self.webr.fs().unlink(path) {
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = JsFuture::from(gone).await;
+            });
+        }
     }
 
     /// Types `line` at R's console (webR adds the line break).
