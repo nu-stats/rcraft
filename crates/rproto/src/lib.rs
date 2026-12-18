@@ -40,6 +40,18 @@ use std::hash::{BuildHasher, Hasher};
 /// `Rscript --vanilla <file> <token>`.
 pub const BOOTSTRAP_R: &str = include_str!("bootstrap.R");
 
+/// P8.5 phase 5a: the user's R side of the browser edition's R helpers (typed
+/// at R's console after the bootstrap, see [`console_start_lines`]).
+pub const POOL_R: &str = include_str!("pool.R");
+
+/// P8.5 phase 5a: what each helper R is given at its console when the pool
+/// starts (after `.rcraft_pool_token` is set to the pool's token).
+pub const POOL_HELPER_R: &str = include_str!("pool_helper.R");
+
+/// Where the user's R and the helpers keep a job's files in their own file
+/// systems (the browser edition).
+pub const POOL_DIR: &str = "/tmp/rcraft-pool";
+
 /// Largest request (code) RCraft will send in one run.
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 
@@ -193,12 +205,59 @@ pub fn console_start_lines(token: &str) -> Vec<String> {
     lines.extend(
         pieces(BOOTSTRAP_R).map(|p| format!(".rcraft_src <- c(.rcraft_src, {})", r_string(p))),
     );
-    lines.push(
-        "local({ src <- paste(.rcraft_src, collapse = \"\"); rm(.rcraft_src, envir = globalenv()); \
-         eval(parse(text = src, keep.source = FALSE), envir = globalenv()) })"
-            .to_string(),
-    );
+    lines.push(EVAL_SRC.to_string());
+    // the helpers' R code (P8.5 phase 5a), once the bootstrap's functions exist
+    lines.extend(console_eval_lines(POOL_R));
     lines
+}
+
+/// Evaluates the pieces gathered in `.rcraft_src`.
+const EVAL_SRC: &str = "local({ src <- paste(.rcraft_src, collapse = \"\"); \
+     rm(.rcraft_src, envir = globalenv()); \
+     eval(parse(text = src, keep.source = FALSE), envir = globalenv()) })";
+
+/// The console lines that evaluate `source` (R code of any length) in R's
+/// workspace and leave nothing behind: its pieces, then one `eval`.
+pub fn console_eval_lines(source: &str) -> Vec<String> {
+    let mut lines = vec![".rcraft_src <- character()".to_string()];
+    lines.extend(pieces(source).map(|p| format!(".rcraft_src <- c(.rcraft_src, {})", r_string(p))));
+    lines.push(EVAL_SRC.to_string());
+    lines
+}
+
+/// A job a user's R has handed to the R helpers (the `POOL` frame of
+/// `pool.R`): its number, and how many chunks it holds. Its files are
+/// [`pool_job_file`] in the user's R and [`pool_out_file`] for each helper's
+/// answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolRequest {
+    pub job: u32,
+    pub chunks: usize,
+}
+
+/// Reads a `POOL` frame line, or `None` when `line` is anything else.
+pub fn parse_pool_request(token: &str, line: &str) -> Option<PoolRequest> {
+    let rest = line
+        .trim_end_matches(['\n', '\r'])
+        .strip_prefix(frame_marker(token).as_str())?;
+    let mut fields = rest.split('\t');
+    if fields.next()? != "POOL" {
+        return None;
+    }
+    let job = fields.next()?.trim().parse().ok()?;
+    let chunks = fields.next()?.trim().parse().ok()?;
+    Some(PoolRequest { job, chunks })
+}
+
+/// The file the user's R wrote for job `job`.
+pub fn pool_job_file(job: u32) -> String {
+    format!("{POOL_DIR}/job-{job}.rds")
+}
+
+/// The file the answers of helper `helper` to job `job` are copied to, in
+/// the user's R.
+pub fn pool_out_file(job: u32, helper: usize) -> String {
+    format!("{POOL_DIR}/out-{job}-{helper}.rds")
 }
 
 /// `text` cut into pieces of at most [`CONSOLE_PIECE_BYTES`], never inside a
@@ -555,6 +614,56 @@ mod tests {
             .iter()
             .filter(|l| l.starts_with(".rcraft_src <- c("))
             .count();
-        assert_eq!(pieces_sent, pieces(BOOTSTRAP_R).count());
+        assert_eq!(
+            pieces_sent,
+            pieces(BOOTSTRAP_R).count() + pieces(POOL_R).count()
+        );
+    }
+
+    #[test]
+    fn a_pool_frame_is_read_and_nothing_else_is() {
+        let line = format!("{}POOL\t3\t48", frame_marker(T));
+        assert_eq!(
+            parse_pool_request(T, &line),
+            Some(PoolRequest { job: 3, chunks: 48 })
+        );
+        assert_eq!(
+            parse_pool_request(T, &format!("{line}\r\n")),
+            Some(PoolRequest { job: 3, chunks: 48 })
+        );
+        // another token, another frame, printed text, a broken frame
+        assert_eq!(parse_pool_request("other", &line), None);
+        assert_eq!(
+            parse_pool_request(T, &format!("{}BEGIN\t3", frame_marker(T))),
+            None
+        );
+        assert_eq!(parse_pool_request(T, "POOL\t3\t48"), None);
+        assert_eq!(
+            parse_pool_request(T, &format!("{}POOL\tx\t48", frame_marker(T))),
+            None
+        );
+        assert_eq!(
+            parse_pool_request(T, &format!("{}POOL\t3", frame_marker(T))),
+            None
+        );
+        assert_eq!(pool_job_file(3), "/tmp/rcraft-pool/job-3.rds");
+        assert_eq!(pool_out_file(3, 2), "/tmp/rcraft-pool/out-3-2.rds");
+    }
+
+    #[test]
+    fn the_pool_scripts_fit_the_console() {
+        for lines in [
+            console_eval_lines(POOL_R),
+            console_eval_lines(POOL_HELPER_R),
+        ] {
+            assert!(lines.iter().all(|l| l.len() < 4096));
+            assert_eq!(
+                lines.first().map(String::as_str),
+                Some(".rcraft_src <- character()")
+            );
+        }
+        // the pool's frame goes out through the bootstrap's own emit()
+        assert!(POOL_R.contains("emit(\"POOL\""));
+        assert!(BOOTSTRAP_R.contains("assign(\".rcraft_emit\", emit"));
     }
 }

@@ -16,7 +16,7 @@ use rcraft_rhost::{
 };
 use rcraft_rproto::RunId;
 
-use crate::rsession::RSession;
+use crate::rsession::{RSession, WebSession};
 
 use crate::history::{CommandId, History, Outcome, Source};
 use crate::results::{Item, Results};
@@ -111,6 +111,11 @@ pub struct Engine {
     decoding: Vec<(String, Decoder)>,
     /// Questions the interface asked R, waiting their turn.
     query_queue: VecDeque<(QueryId, String)>,
+    /// Questions that need nothing from the user's R ([`Engine::query_background`]),
+    /// not yet sent anywhere.
+    background_queue: VecDeque<(QueryId, String)>,
+    /// The background question the helper R is answering (browser edition).
+    background: Option<BackgroundRun>,
     query_results: BTreeMap<QueryId, QueryResult>,
     next_query: QueryId,
     /// When the workspace was last marked for listing after a command.
@@ -131,6 +136,16 @@ pub struct QueryResult {
 
 /// Most answers kept.
 const MAX_QUERY_RESULTS: usize = 32;
+
+/// A background question the helper R is answering.
+struct BackgroundRun {
+    id: QueryId,
+    /// What was asked, to ask the user's R if the helper cannot answer.
+    code: String,
+    run: RunId,
+    out: String,
+    failed: bool,
+}
 
 /// A query the engine runs for itself. Its output never reaches the history,
 /// the log or the Results window.
@@ -156,9 +171,11 @@ impl Engine {
     /// The browser edition: starts R (webR) without blocking the page
     /// (P8.5.1). On desktop it says that webR is for browsers.
     pub async fn start_web(config: SessionConfig) -> Result<Engine, SessionError> {
-        Ok(Engine::with_session(Box::new(
+        let helper = rcraft_rweb::Helper::new(config.clone());
+        Ok(Engine::with_session(Box::new(WebSession::new(
             rcraft_rweb::start(config).await?,
-        )))
+            helper,
+        ))))
     }
 
     /// An engine over any R session (the `RSession` seam, P8.5.2).
@@ -182,6 +199,8 @@ impl Engine {
             reading: Vec::new(),
             decoding: Vec::new(),
             query_queue: VecDeque::new(),
+            background_queue: VecDeque::new(),
+            background: None,
             query_results: BTreeMap::new(),
             next_query: 1,
             refreshed: None,
@@ -338,6 +357,9 @@ impl Engine {
     /// Handles the events that are ready, waiting up to `wait` for the first.
     fn drain(&mut self, wait: Duration) -> Polled {
         let mut polled = Polled::default();
+        if self.drain_background() {
+            polled.changed = true;
+        }
         let mut wait = wait;
         for _ in 0..MAX_EVENTS_PER_POLL {
             let Some(event) = self.session.next_event(wait) else {
@@ -440,6 +462,20 @@ impl Engine {
         id
     }
 
+    /// As [`Engine::query`], for a question that needs nothing from the
+    /// user's objects or packages installed since R started (help text, a
+    /// package's manual). While the user's R is free it is asked there, as
+    /// any query; while it runs a command, the browser edition's helper R
+    /// answers it, so the question neither waits for the command nor makes
+    /// the next one wait. Where there is no helper (desktop) it waits.
+    pub fn query_background(&mut self, code: &str) -> QueryId {
+        let id = self.next_query;
+        self.next_query += 1;
+        self.background_queue.push_back((id, code.to_string()));
+        self.start_internal();
+        id
+    }
+
     /// The answer to a question, once R has given it.
     pub fn query_result(&self, id: QueryId) -> Option<&QueryResult> {
         self.query_results.get(&id)
@@ -474,6 +510,8 @@ impl Engine {
             || self.stale
             || !self.fetch_queue.is_empty()
             || !self.query_queue.is_empty()
+            || !self.background_queue.is_empty()
+            || self.background.is_some()
             || !self.reading.is_empty()
             || !self.decoding.is_empty()
     }
@@ -499,6 +537,7 @@ impl Engine {
     /// Starts the command waiting its turn, or else the next hidden query,
     /// if R is free.
     fn start_internal(&mut self) {
+        self.start_background();
         if self.deferred && self.refreshed.is_none_or(|t| t.elapsed() >= SCRIPT_REFRESH) {
             self.after_command();
         }
@@ -554,21 +593,126 @@ impl Engine {
         }
     }
 
+    /// Sends the background questions where they are answered soonest: to the
+    /// user's R while it is free (so an answer sees what that R sees), to the
+    /// helper R while it is busy with a command.
+    fn start_background(&mut self) {
+        if self.background_queue.is_empty() {
+            return;
+        }
+        let free = self.current.is_none() && self.waiting.is_none() && self.internal.is_none();
+        if free || !self.session.is_running() {
+            while let Some(question) = self.background_queue.pop_front() {
+                self.query_queue.push_back(question);
+            }
+            return;
+        }
+        if self.background.is_some() {
+            return;
+        }
+        let Some((id, code)) = self.background_queue.pop_front() else {
+            return;
+        };
+        let started = self
+            .session
+            .background()
+            .and_then(|helper| helper.run(&code).ok());
+        match started {
+            Some(run) => {
+                self.background = Some(BackgroundRun {
+                    id,
+                    code,
+                    run,
+                    out: String::new(),
+                    failed: false,
+                });
+            }
+            // no helper yet (it starts when asked for), or it is busy: the
+            // question waits, and goes to the user's R if that frees first
+            None => self.background_queue.push_front((id, code)),
+        }
+    }
+
+    /// Takes in what the helper R has answered. True when something changed.
+    fn drain_background(&mut self) -> bool {
+        let Some(mut run) = self.background.take() else {
+            return false;
+        };
+        let mut finished = false;
+        match self.session.background() {
+            Some(helper) => {
+                for _ in 0..MAX_EVENTS_PER_POLL {
+                    let Some(event) = helper.next_event(Duration::ZERO) else {
+                        break;
+                    };
+                    match event {
+                        Event::Output {
+                            run: r,
+                            stream: Stream::Stdout,
+                            text,
+                        } if r == run.run && run.out.len() < MAX_INTERNAL_BYTES => {
+                            run.out.push_str(&text);
+                        }
+                        Event::Table { run: r, text, .. }
+                            if r == run.run && run.out.len() < MAX_INTERNAL_BYTES =>
+                        {
+                            run.out.push_str(&text);
+                        }
+                        Event::Error {
+                            run: r, message, ..
+                        } if r == run.run => {
+                            run.failed = true;
+                            run.out = message;
+                        }
+                        Event::Truncated { run: r } | Event::LimitReached { run: r, .. }
+                            if r == run.run =>
+                        {
+                            run.failed = true;
+                        }
+                        Event::Finished { run: r, status } if r == run.run => {
+                            run.failed |= status != RunStatus::Ok;
+                            finished = true;
+                            break;
+                        }
+                        Event::Exited { .. } => {
+                            run.failed = true;
+                            finished = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // the helper is gone: the question fails
+            None => {
+                run.failed = true;
+                finished = true;
+            }
+        }
+        if !finished {
+            self.background = Some(run);
+        } else if run.failed {
+            // the helper does not see what the user's R sees (a package
+            // installed since it started, say): the user's R is asked, so
+            // the helper only ever makes an answer come sooner
+            self.query_queue.push_back((run.id, run.code));
+        } else {
+            self.keep_answer(run.id, true, run.out);
+        }
+        finished
+    }
+
+    fn keep_answer(&mut self, id: QueryId, ok: bool, text: String) {
+        self.query_results.insert(id, QueryResult { ok, text });
+        while self.query_results.len() > MAX_QUERY_RESULTS {
+            self.query_results.pop_first();
+        }
+    }
+
     /// A hidden query ended: use what it found.
     fn finish_internal(&mut self, done: InternalRun) {
         match done.kind {
-            InternalKind::Query(id) => {
-                self.query_results.insert(
-                    id,
-                    QueryResult {
-                        ok: !done.failed,
-                        text: done.out,
-                    },
-                );
-                while self.query_results.len() > MAX_QUERY_RESULTS {
-                    self.query_results.pop_first();
-                }
-            }
+            InternalKind::Query(id) => self.keep_answer(id, !done.failed, done.out),
             InternalKind::Listing => {
                 if !done.failed {
                     self.workspace = parse_listing(&done.out);
@@ -641,6 +785,8 @@ impl Engine {
         let names: Vec<String> = self.watched.iter().cloned().collect();
         self.fetch_queue.clear();
         self.query_queue.clear();
+        self.background_queue.clear();
+        self.background = None;
         self.query_results.clear();
         for name in names {
             self.queue_fetch(&name);
@@ -1081,6 +1227,195 @@ mod tests {
             Some(Outcome::Ok)
         );
         assert!(!engine.is_busy());
+    }
+
+    /// The browser's R with a helper R beside it (P8.5 phase 5a): the helper
+    /// is up only when `ready` says so.
+    struct WithHelper {
+        main: BrowserR,
+        helper: BrowserR,
+        ready: Arc<Mutex<bool>>,
+    }
+
+    impl RSession for WithHelper {
+        fn r_version(&self) -> &str {
+            self.main.r_version()
+        }
+        fn library(&self) -> Option<&Path> {
+            None
+        }
+        fn is_running(&self) -> bool {
+            true
+        }
+        fn can_wait(&self) -> bool {
+            false
+        }
+        fn run(&mut self, code: &str) -> Result<RunId, SessionError> {
+            self.main.run(code)
+        }
+        fn next_event(&mut self, wait: Duration) -> Option<Event> {
+            self.main.next_event(wait)
+        }
+        fn set_working_dir(&mut self, _dir: Option<PathBuf>) {}
+        fn interrupt(&mut self) -> InterruptOutcome {
+            InterruptOutcome::Idle
+        }
+        fn restart(&mut self) -> Result<(), SessionError> {
+            Ok(())
+        }
+        fn take_file(&mut self, path: &Path, max: u64) -> FileTake {
+            self.main.take_file(path, max)
+        }
+        fn read_file(&mut self, path: &Path, max: u64) -> FileTake {
+            self.main.read_file(path, max)
+        }
+        fn delete_file(&mut self, _path: &Path) {}
+        fn background(&mut self) -> Option<&mut dyn RSession> {
+            if *self.ready.lock().unwrap_or_else(PoisonError::into_inner) {
+                Some(&mut self.helper)
+            } else {
+                None
+            }
+        }
+    }
+
+    type Shared<T> = Arc<Mutex<T>>;
+
+    fn with_helper() -> (Engine, Shared<Fake>, Shared<Fake>, Shared<bool>) {
+        let main = Arc::new(Mutex::new(Fake::default()));
+        let helper = Arc::new(Mutex::new(Fake::default()));
+        let ready = Arc::new(Mutex::new(true));
+        let engine = Engine::with_session(Box::new(WithHelper {
+            main: BrowserR(Arc::clone(&main)),
+            helper: BrowserR(Arc::clone(&helper)),
+            ready: Arc::clone(&ready),
+        }));
+        (engine, main, helper, ready)
+    }
+
+    fn answer(fake: &Mutex<Fake>, run: RunId, text: &str) {
+        let mut f = lock(fake);
+        f.busy = false;
+        f.events.push_back(Event::Output {
+            run,
+            stream: Stream::Stdout,
+            text: text.to_string(),
+        });
+        f.events.push_back(Event::Finished {
+            run,
+            status: RunStatus::Ok,
+        });
+    }
+
+    #[test]
+    fn a_background_question_goes_to_the_helper_while_a_command_runs() {
+        let (mut engine, main, helper, _) = with_helper();
+        engine.poll(Duration::ZERO); // the listing starts on the user's R
+        end_run(&main, 1);
+        engine.poll(Duration::ZERO);
+        let command = engine.submit(Source::Typed, "Sys.sleep(5)");
+        assert!(command.is_ok(), "{command:?}");
+        assert_eq!(lock(&main).ran.len(), 2);
+
+        // help is asked for while that runs: the helper answers, the user's
+        // R is not asked
+        let q = engine.query_background("help text");
+        assert_eq!(lock(&helper).ran, vec!["help text".to_string()]);
+        assert_eq!(lock(&main).ran.len(), 2);
+        assert!(engine.is_working());
+        assert!(engine.query_result(q).is_none());
+        answer(&helper, 1, "the help page");
+        engine.poll(Duration::ZERO);
+        let got = engine.query_result(q);
+        assert_eq!(
+            got.map(|r| (r.ok, r.text.as_str())),
+            Some((true, "the help page"))
+        );
+        // the command is still running, unharmed
+        assert!(engine.is_busy());
+    }
+
+    #[test]
+    fn a_background_question_uses_the_users_r_when_that_is_free() {
+        let (mut engine, main, helper, _) = with_helper();
+        engine.poll(Duration::ZERO);
+        end_run(&main, 1);
+        engine.poll(Duration::ZERO);
+        assert!(!engine.is_working());
+
+        let q = engine.query_background("help text");
+        assert_eq!(
+            lock(&main).ran.get(1).map(String::as_str),
+            Some("help text")
+        );
+        assert!(lock(&helper).ran.is_empty());
+        answer(&main, 2, "from the user's R");
+        engine.poll(Duration::ZERO);
+        let got = engine.query_result(q);
+        assert_eq!(got.map(|r| r.text.as_str()), Some("from the user's R"));
+    }
+
+    #[test]
+    fn a_background_question_waits_for_a_helper_that_is_not_up_yet() {
+        let (mut engine, main, helper, ready) = with_helper();
+        *ready.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        engine.poll(Duration::ZERO);
+        end_run(&main, 1);
+        engine.poll(Duration::ZERO);
+        let command = engine.submit(Source::Typed, "Sys.sleep(5)");
+        assert!(command.is_ok(), "{command:?}");
+
+        let q = engine.query_background("help text");
+        assert!(lock(&helper).ran.is_empty());
+        assert!(engine.is_working());
+        // the helper comes up: the next poll sends it
+        *ready.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        engine.poll(Duration::ZERO);
+        assert_eq!(lock(&helper).ran, vec!["help text".to_string()]);
+        answer(&helper, 1, "ok");
+        engine.poll(Duration::ZERO);
+        assert!(engine.query_result(q).is_some_and(|r| r.ok));
+    }
+
+    #[test]
+    fn a_background_question_the_helper_cannot_answer_goes_to_the_users_r() {
+        let (mut engine, main, helper, _) = with_helper();
+        engine.poll(Duration::ZERO);
+        end_run(&main, 1);
+        engine.poll(Duration::ZERO);
+        let command = engine.submit(Source::Typed, "Sys.sleep(5)");
+        assert!(command.is_ok(), "{command:?}");
+        let q = engine.query_background("help(nothing)");
+        {
+            let mut f = lock(&helper);
+            f.busy = false;
+            f.events.push_back(Event::Error {
+                run: 1,
+                message: "no help".into(),
+                call: String::new(),
+            });
+            f.events.push_back(Event::Finished {
+                run: 1,
+                status: RunStatus::Error,
+            });
+        }
+        engine.poll(Duration::ZERO);
+        // not an answer yet: it waits for the user's R, which may know better
+        assert!(engine.query_result(q).is_none());
+        assert!(engine.is_working());
+        end_run(&main, 2);
+        engine.poll(Duration::ZERO);
+        assert_eq!(
+            lock(&main).ran.get(2).map(String::as_str),
+            Some("help(nothing)")
+        );
+        answer(&main, 3, "found it");
+        engine.poll(Duration::ZERO);
+        let got = engine.query_result(q);
+        assert_eq!(
+            got.map(|r| (r.ok, r.text.as_str())),
+            Some((true, "found it"))
+        );
     }
 
     /// An empty table in R's columnar layout (see `rcraft_rdata::decode`).

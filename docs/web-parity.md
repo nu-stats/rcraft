@@ -78,6 +78,22 @@ installs them) and stay until the page is closed or reloaded.
 | A dialog that needs a package webR lacks (Feather needs `arrow`; Bayesian models need `rstanarm`) | the dialog offers to install it | the dialog shows "Desktop only" and the reason; Run stays off | Desktop only | The list is `NO_BROWSER_BUILD` in `spec_dialog.rs`; a test keeps it in step with the dialogs |
 | Help > Search R help, `?name` | R's own help pages for the installed packages | the same pages, from webR's R; See also links and Run examples work | Works | Checked with `lm`: 117 pages found, the page opens |
 
+## R helpers (Phase 5a)
+
+The browser runs one R in one Web Worker. RCraft starts more copies of webR, each in a Worker of its
+own, so that work which splits cleanly does not wait for the one R. They are started from Rust, never
+linked, and hold no files of the user's except the data of the job.
+
+| What | Desktop | Browser | Status | Notes |
+|---|---|---|---|---|
+| Bootstrap (`boot::boot`, the Bootstrap dialog, a typed `boot::boot(...)`) | one R runs every replicate | the replicates are shared among helpers: one fewer than the computer's cores, at most 8, started the first time a bootstrap is big enough (about 1.5 seconds of work or more) and closed a minute after the last one | Same results, faster | The numbers are those of desktop R for the same seed and the same for any number of helpers: `boot` makes the resampling rows itself and the helpers only run your statistic on them, so estimates, `boot.ci` (percentile, BCa) and the seed are identical. 2,000 `lm` refits, measured in a Chrome-based preview while the computer was busy: desktop R 1.0 s; the browser with one R 3.65 s; 1 helper 3.67 s; 4 helpers 1.38 s (2.2 s the first time, which starts them); 8 helpers 1.75 s. Four or eight helpers are within 2× of desktop here; more helpers did not help on this computer. Each helper takes about 70 MB |
+| Bootstrap that cannot be shared (a statistic that uses an object in your workspace, a function or a package the helpers lack, `sim = "parametric"`, weights, `simple = TRUE`, `parallel`) | one R | runs in the one R, exactly as before | Same | Never wrong, only slower. The helper's reason is written to the browser console |
+| Warnings raised inside a shared bootstrap's statistic | shown | not shown | Limited | Each helper's R drops them |
+| Stop during a shared bootstrap | interrupts R | closes the helpers and ends the command as stopped; the next bootstrap starts them again | Same | Checked: a 30,000-replicate bootstrap stopped, R answered the next command |
+| Help > Search R help, package manuals, while a command is running | the question waits for the command | a second R (started the first time a question comes while R is busy) answers, and the question never waits | Browser only | When R is free the user's own R answers, as on desktop. A question the helper cannot answer (a package installed since the page opened) is asked again of the user's R. The workspace list and Data view always come from the user's R |
+| Permutation tests, simulations, cross-validation (tidymodels) | one R | one R | On hold | They draw from one random stream, so sharing them gives other draws than desktop's, or needs a change to the code the dialogs write; for the owner to decide |
+| Cross-origin isolation | not needed | needed (the page waits for R at its console while the helpers work); without it everything runs in the one R | Same | The page address `?helpers=N` sets the number of helpers (0 to 8), for trying the pool out |
+
 ## Big files, measured
 
 Measured with webR 0.6.1 in Chrome on Windows (see `plan/web-data-formats.md`, sections 10

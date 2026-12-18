@@ -370,7 +370,8 @@ impl HelpWindow {
         }
         if self.pdf_pending.is_none() {
             if let Some((package, path)) = self.pdf_queued.take() {
-                let id = engine.query(&package_manual::code(&package));
+                // needs nothing of the user's objects: the helper R may answer
+                let id = engine.query_background(&package_manual::code(&package));
                 self.pdf_pending = Some((id, package, path));
             }
         }
@@ -477,7 +478,13 @@ impl HelpWindow {
                     HelpCommand::News { package } => news_code(package),
                     HelpCommand::File { path } => file_text_code(path),
                 };
-                self.pending = Some((engine.query(&code), request));
+                // only a file the user gave is the user's R's own; the rest
+                // needs nothing of its objects, so the helper R may answer
+                let id = match &request {
+                    HelpCommand::File { .. } => engine.query(&code),
+                    _ => engine.query_background(&code),
+                };
+                self.pending = Some((id, request));
             }
         }
     }

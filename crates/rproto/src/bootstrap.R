@@ -1786,6 +1786,8 @@ local({
     assign(".rcraft_put", put, envir = where)
     debug_stubs(where)
     assign(".rcraft_run", run, envir = where)
+    # the pool's R code (pool.R) sends its request frames through this
+    assign(".rcraft_emit", emit, envir = where)
     # In a browser (webR) packages come from webR's own package site, not
     # from CRAN: install.packages() hands the names to webR's installer. Only
     # this one function: webR's shim_install() also replaces library() and

@@ -15,16 +15,41 @@
 use rcraft_rhost::{items_of_line, Raw, Session, SessionConfig, SessionError, Stream};
 
 #[cfg(target_arch = "wasm32")]
+mod helper;
+#[cfg(target_arch = "wasm32")]
 mod link;
+mod pool;
+#[cfg(target_arch = "wasm32")]
+mod pool_rt;
 #[cfg(target_arch = "wasm32")]
 mod webr;
+
+#[cfg(target_arch = "wasm32")]
+pub use helper::Helper;
+
+/// P8.5 phase 5a: the helper R for RCraft's own background questions. On
+/// desktop there is none (R is a child process the engine can ask while it
+/// is busy only by waiting), so it never has a session.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Helper;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Helper {
+    pub fn new(_config: SessionConfig) -> Helper {
+        Helper
+    }
+
+    pub fn session(&mut self) -> Option<&mut Session> {
+        None
+    }
+}
 
 /// Starts webR and `bootstrap.R`, and waits (without blocking the page)
 /// until R reports ready. Restarting it later is the session's own
 /// [`Session::restart`], which does not wait.
 #[cfg(target_arch = "wasm32")]
 pub async fn start(config: SessionConfig) -> Result<Session, SessionError> {
-    link::start(config).await
+    link::start(config, true).await
 }
 
 /// P8.5.3: where the files the user gives R (picked or dropped on the
