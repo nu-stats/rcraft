@@ -110,6 +110,9 @@ pub struct HelpWindow {
     pdf_queued: Option<(String, PathBuf)>,
     /// The package's help R is reading for a PDF.
     pdf_pending: Option<(QueryId, String, PathBuf)>,
+    /// A volume or the whole manual waiting for its pictures to come (the
+    /// browser edition fetches them).
+    pdf_pictures: Option<(SavePdf, PathBuf)>,
     /// What became of the last PDF saved.
     pdf_note: Option<String>,
 }
@@ -266,11 +269,10 @@ impl HelpWindow {
             return;
         }
         match what {
-            SavePdf::Manual => {
-                self.pdf_note = Some(write_pdf(&path, manual_pdf::rcraft_manual()));
-            }
-            SavePdf::Volume(code) => {
-                self.pdf_note = Some(write_pdf(&path, manual_pdf::volume_manual(code)));
+            SavePdf::Manual | SavePdf::Volume(_) => {
+                self.pdf_note = Some("Fetching the manual's pictures…".to_string());
+                self.pdf_pictures = Some((what, path));
+                self.service_pictures();
             }
             SavePdf::Package(package) => {
                 self.pdf_note = Some(format!("Reading every help page of {package} from R…"));
@@ -287,7 +289,7 @@ impl HelpWindow {
 
     /// True while a package's manual waits for R.
     pub fn pdf_busy(&self) -> bool {
-        self.pdf_queued.is_some() || self.pdf_pending.is_some()
+        self.pdf_queued.is_some() || self.pdf_pending.is_some() || self.pdf_pictures.is_some()
     }
 
     /// Takes R's answer for a package's manual and saves the PDF.
@@ -307,8 +309,31 @@ impl HelpWindow {
         });
     }
 
+    /// Writes the RCraft manual (or a volume) once its pictures are here.
+    fn service_pictures(&mut self) {
+        let Some((what, path)) = self.pdf_pictures.clone() else {
+            return;
+        };
+        let names: Vec<&str> = manual::PICTURES
+            .iter()
+            .filter(|p| p.png.is_empty())
+            .map(|p| p.name)
+            .collect();
+        let Some(brought) = crate::platform::manual_pictures(&names) else {
+            return;
+        };
+        self.pdf_pictures = None;
+        let from = |name: &str| brought.get(name).cloned();
+        let made = match what {
+            SavePdf::Volume(code) => manual_pdf::volume_manual_with(code, &from),
+            _ => manual_pdf::rcraft_manual_with(&from),
+        };
+        self.pdf_note = Some(write_pdf(&path, made));
+    }
+
     /// Sends a waiting manual to R, and saves one whose answer has come.
     fn service_pdf(&mut self, engine: Option<&mut Engine>) {
+        self.service_pictures();
         let Some(engine) = engine else {
             if let Some((package, _)) = self.pdf_queued.take() {
                 self.pdf_note = Some(format!(

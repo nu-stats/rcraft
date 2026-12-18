@@ -36,6 +36,10 @@ impl Platform for Browser {
         pictures::get(name)
     }
 
+    fn manual_pictures(names: &[&str]) -> Option<std::collections::HashMap<String, Vec<u8>>> {
+        pictures::all(names)
+    }
+
     fn pdf_fonts() -> Result<(), String> {
         fonts::ready()
     }
@@ -231,6 +235,65 @@ mod pictures {
 
     thread_local! {
         static SLOTS: RefCell<HashMap<String, Slot>> = RefCell::new(HashMap::new());
+    }
+
+    enum Kept {
+        Loading,
+        Got(Vec<u8>),
+        Failed,
+    }
+
+    thread_local! {
+        static KEPT: RefCell<HashMap<String, Kept>> = RefCell::new(HashMap::new());
+    }
+
+    /// All of `names` as PNG bytes for the manual's PDF, once every one has
+    /// come or failed (a failed one is left out, and the PDF shows its
+    /// caption alone); `None` until then. The first call starts the downloads.
+    pub(super) fn all(names: &[&str]) -> Option<HashMap<String, Vec<u8>>> {
+        let mut waiting = false;
+        for name in names {
+            let start = KEPT.with(|k| {
+                let mut k = k.borrow_mut();
+                if k.contains_key(*name) {
+                    return false;
+                }
+                k.insert((*name).to_string(), Kept::Loading);
+                true
+            });
+            if start {
+                let name = (*name).to_string();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let kept = match fetch(&format!("manual/{name}")).await {
+                        Ok(bytes) => Kept::Got(bytes),
+                        Err(why) => {
+                            web_sys::console::warn_1(
+                                &format!("manual picture {name}: {why}").into(),
+                            );
+                            Kept::Failed
+                        }
+                    };
+                    KEPT.with(|k| k.borrow_mut().insert(name, kept));
+                    // draw the window again, so the PDF is written
+                    super::super::files::wake();
+                });
+            }
+            KEPT.with(|k| {
+                waiting |= matches!(k.borrow().get(*name), Some(Kept::Loading) | None);
+            });
+        }
+        if waiting {
+            return None;
+        }
+        Some(KEPT.with(|k| {
+            k.borrow()
+                .iter()
+                .filter_map(|(n, v)| match v {
+                    Kept::Got(b) => Some((n.clone(), b.clone())),
+                    _ => None,
+                })
+                .collect()
+        }))
     }
 
     /// The picture's PNG, once it has come, and only once; the first call

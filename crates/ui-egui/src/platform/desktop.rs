@@ -58,6 +58,10 @@ impl Platform for Desktop {
         None
     }
 
+    fn manual_pictures(_names: &[&str]) -> Option<std::collections::HashMap<String, Vec<u8>>> {
+        Some(std::collections::HashMap::new())
+    }
+
     fn pdf_fonts() -> Result<(), String> {
         Ok(())
     }

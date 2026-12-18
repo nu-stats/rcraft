@@ -88,11 +88,14 @@ fn page_link(spans: &[Span]) -> Option<String> {
     }
 }
 
+/// Where a picture comes from when the program does not hold it: its PNG by name.
+pub type Brought<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
+
 /// One page of the manual as items: its title a level 2 heading under its
 /// volume, from a new page, that links can go to; its sections level 3.
 /// A guide's page gives the index its headings and the words in bold; an
 /// entry gives only its title, so the index is not a list of "Options".
-fn page_items(page: &Page, guide: bool, body: &mut Vec<Item>) {
+fn page_items(page: &Page, guide: bool, brought: Brought, body: &mut Vec<Item>) {
     let contents_page = page.slug == manual::CONTENTS;
     let blocks = manual::parse(page.text);
     for (k, block) in blocks.iter().cloned().enumerate() {
@@ -154,6 +157,8 @@ fn page_items(page: &Page, guide: bool, body: &mut Vec<Item>) {
             Block::Picture { alt, name } => body.push(Item::Picture(Picture {
                 png: manual::picture(&name)
                     .map(|p| p.png.to_vec())
+                    .filter(|png| !png.is_empty())
+                    .or_else(|| brought(name.strip_prefix("images/").unwrap_or(&name)))
                     .unwrap_or_default(),
                 caption: alt,
             })),
@@ -170,7 +175,7 @@ fn page_items(page: &Page, guide: bool, body: &mut Vec<Item>) {
 /// A volume as items: its title page (what it holds, and a link to each
 /// chapter or entry), then each chapter or entry from a new page, under a
 /// running head of the volume and the entry.
-fn volume_items(v: &Volume, body: &mut Vec<Item>) {
+fn volume_items(v: &Volume, brought: Brought, body: &mut Vec<Item>) {
     let pages: Vec<&'static Page> = match v.holds {
         Holds::Guide(slugs) => slugs.iter().filter_map(|s| manual::page(s)).collect(),
         _ => manual_ref::volume_pages(v.code).map_or(Vec::new(), |(_, entries)| entries),
@@ -218,7 +223,7 @@ fn volume_items(v: &Volume, body: &mut Vec<Item>) {
             p.title
         };
         body.push(Item::RunningHead(v.label(), title.to_string()));
-        page_items(p, guide, body);
+        page_items(p, guide, brought, body);
     }
 }
 
@@ -273,10 +278,16 @@ fn front_matter(title: &str, volumes: &[&Volume]) -> Vec<Item> {
 /// The whole RCraft manual as a document: a title page, the contents, every
 /// volume, and one index of them all.
 pub fn rcraft_manual_document() -> Document {
+    rcraft_manual_document_with(&|_| None)
+}
+
+/// The whole manual as a document, its pictures taken from `brought` when the
+/// program does not hold them (the browser edition fetches them).
+pub fn rcraft_manual_document_with(brought: Brought) -> Document {
     let volumes: Vec<&Volume> = VOLUMES.iter().collect();
     let mut body = Vec::new();
     for v in &volumes {
-        volume_items(v, &mut body);
+        volume_items(v, brought, &mut body);
     }
     Document {
         title: "RCraft manual".into(),
@@ -291,9 +302,15 @@ pub fn rcraft_manual_document() -> Document {
 /// `None` for a code that names no volume. Links to other volumes are left
 /// as plain text.
 pub fn volume_document(code: &str) -> Option<Document> {
+    volume_document_with(code, &|_| None)
+}
+
+/// One volume as a document, with pictures from `brought` (see
+/// [`rcraft_manual_document_with`]).
+pub fn volume_document_with(code: &str, brought: Brought) -> Option<Document> {
     let v = manual_ref::volume(code)?;
     let mut body = Vec::new();
-    volume_items(v, &mut body);
+    volume_items(v, brought, &mut body);
     let title = format!("RCraft manual {}", v.label());
     Some(Document {
         front: front_matter(&title, &[v]),
@@ -309,9 +326,20 @@ pub fn rcraft_manual() -> Result<Written, String> {
     pdf::write(&rcraft_manual_document())
 }
 
+/// The whole RCraft manual as a PDF, with pictures from `brought`.
+pub fn rcraft_manual_with(brought: Brought) -> Result<Written, String> {
+    pdf::write(&rcraft_manual_document_with(brought))
+}
+
 /// One volume of the manual as a PDF.
 pub fn volume_manual(code: &str) -> Result<Written, String> {
-    let doc = volume_document(code).ok_or_else(|| format!("The manual has no volume [{code}]."))?;
+    volume_manual_with(code, &|_| None)
+}
+
+/// One volume as a PDF, with pictures from `brought`.
+pub fn volume_manual_with(code: &str, brought: Brought) -> Result<Written, String> {
+    let doc = volume_document_with(code, brought)
+        .ok_or_else(|| format!("The manual has no volume [{code}]."))?;
     pdf::write(&doc)
 }
 
