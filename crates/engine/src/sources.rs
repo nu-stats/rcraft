@@ -6,10 +6,13 @@
 //! not here.
 
 use rcraft_core::platform;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
+use crate::package_index::PageFetch;
 use rcraft_rpkg::archive::{archive_folder_url, archived_versions, Archived};
 use rcraft_rpkg::dcf;
 use rcraft_rpkg::http::UreqFetcher;
@@ -20,6 +23,21 @@ use rcraft_rpkg::provider::{
 };
 use rcraft_rpkg::refresh::{url, Control, Fetcher, PACKAGES_PATH};
 use rcraft_rpkg::search::Searcher;
+
+/// Where an r-universe lists the packages it has built for webR's R 4.6 (the
+/// browser edition installs these, not the source packages).
+const UNIVERSE_WASM_PATH: &str = "bin/emscripten/contrib/4.6/PACKAGES.gz";
+
+/// The address of a universe's package list: its source packages on desktop,
+/// its browser builds in a browser.
+fn universe_list_url(universe: &str) -> String {
+    let path = if platform::IN_BROWSER {
+        UNIVERSE_WASM_PATH
+    } else {
+        PACKAGES_PATH
+    };
+    url(&universe_url(universe), path)
+}
 
 /// Most bytes accepted for a DESCRIPTION.
 const MAX_DESCRIPTION: u64 = 256 * 1024;
@@ -89,7 +107,7 @@ impl Lookup {
                 repo,
                 reference,
             } => vec![github_description_url(owner, repo, reference)],
-            Lookup::Universe(u) => vec![url(&universe_url(u), PACKAGES_PATH)],
+            Lookup::Universe(u) => vec![universe_list_url(u)],
             Lookup::Bioconductor { .. } => vec![
                 BIOC_CONFIG_URL.to_string(),
                 "https://bioconductor.org/packages/<release>/bioc/VIEWS".to_string(),
@@ -135,10 +153,38 @@ pub enum LookupState {
 /// A lookup in flight: where its answer comes, and the flag that cancels it.
 type Job = (Receiver<Result<Found, String>>, Arc<AtomicBool>);
 
+/// A lookup whose files the page is fetching (the browser edition).
+struct Waiting {
+    lookup: Lookup,
+    addresses: Vec<String>,
+    got: HashMap<String, Result<Vec<u8>, String>>,
+}
+
+/// Answers a lookup from files the page has already fetched.
+struct Prefetched(HashMap<String, Result<Vec<u8>, String>>);
+
+impl Fetcher for Prefetched {
+    fn get(
+        &self,
+        url: &str,
+        _max_bytes: u64,
+        _progress: &mut dyn FnMut(u64, Option<u64>) -> Control,
+    ) -> rcraft_rpkg::Result<Vec<u8>> {
+        match self.0.get(url) {
+            Some(Ok(bytes)) => Ok(bytes.clone()),
+            Some(Err(why)) => Err(rcraft_rpkg::Error::Fetch(format!("{url}: {why}"))),
+            None => Err(rcraft_rpkg::Error::Fetch(format!("{url}: not fetched"))),
+        }
+    }
+}
+
 pub struct SourceLookups {
     fetcher: Arc<dyn Fetcher + Send + Sync>,
     job: Option<Job>,
     state: LookupState,
+    /// The browser edition downloads through the page, not on a thread.
+    page: Option<Rc<dyn PageFetch>>,
+    waiting: Option<Waiting>,
 }
 
 fn get(
@@ -201,12 +247,7 @@ fn work(fetcher: &dyn Fetcher, lookup: &Lookup, cancel: &AtomicBool) -> Result<F
             })
         }
         Lookup::Universe(u) => {
-            let bytes = get(
-                fetcher,
-                &url(&universe_url(u), PACKAGES_PATH),
-                MAX_LIST,
-                cancel,
-            )?;
+            let bytes = get(fetcher, &universe_list_url(u), MAX_LIST, cancel)?;
             let (index, searcher) = list_from(&bytes)?;
             Ok(Found::List {
                 provider: Provider::Universe(u.clone()),
@@ -273,6 +314,8 @@ impl SourceLookups {
             fetcher,
             job: None,
             state: LookupState::Idle,
+            page: None,
+            waiting: None,
         }
     }
 
@@ -282,7 +325,9 @@ impl SourceLookups {
 
     /// Another service that fetches the same way (its own job and state).
     pub fn sibling(&self) -> SourceLookups {
-        SourceLookups::new(self.fetcher.clone())
+        let mut s = SourceLookups::new(self.fetcher.clone());
+        s.page = self.page.clone();
+        s
     }
 
     pub fn state(&self) -> &LookupState {
@@ -290,13 +335,38 @@ impl SourceLookups {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.waiting.is_some()
+    }
+
+    /// Has the page fetch the files (the browser edition: no threads).
+    pub fn use_page_fetch(&mut self, page: Rc<dyn PageFetch>) {
+        self.page = Some(page);
     }
 
     /// Starts a lookup, dropping what an earlier one found. Does nothing while
     /// one is running.
     pub fn start(&mut self, lookup: Lookup) {
-        if self.job.is_some() {
+        if self.job.is_some() || self.waiting.is_some() {
+            return;
+        }
+        if let Some(page) = &self.page {
+            // Bioconductor needs a second file whose address the first one gives
+            if matches!(lookup, Lookup::Bioconductor { .. }) {
+                self.state = LookupState::Failed(
+                    "Bioconductor has no browser builds, so it is not offered here.".into(),
+                );
+                return;
+            }
+            let addresses = lookup.addresses();
+            for a in &addresses {
+                page.start(a);
+            }
+            self.state = LookupState::Running(lookup.clone());
+            self.waiting = Some(Waiting {
+                lookup,
+                addresses,
+                got: HashMap::new(),
+            });
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -317,6 +387,9 @@ impl SourceLookups {
         if let Some((_, c)) = &self.job {
             c.store(true, Ordering::Relaxed);
         }
+        if self.waiting.take().is_some() {
+            self.state = LookupState::Idle;
+        }
     }
 
     /// Forgets what was found.
@@ -328,6 +401,26 @@ impl SourceLookups {
 
     /// Takes in the worker's answer. Returns whether anything changed.
     pub fn poll(&mut self) -> bool {
+        if let (Some(w), Some(page)) = (&mut self.waiting, &self.page) {
+            for a in &w.addresses {
+                if !w.got.contains_key(a) {
+                    if let Some(r) = page.take(a) {
+                        w.got.insert(a.clone(), r);
+                    }
+                }
+            }
+            if w.got.len() < w.addresses.len() {
+                return false;
+            }
+            if let Some(w) = self.waiting.take() {
+                let files = Prefetched(w.got);
+                self.state = match work(&files, &w.lookup, &AtomicBool::new(false)) {
+                    Ok(found) => LookupState::Done(Box::new(found)),
+                    Err(e) => LookupState::Failed(e),
+                };
+            }
+            return true;
+        }
         let Some((rx, _)) = &self.job else {
             return false;
         };
@@ -597,5 +690,45 @@ mod tests {
             a,
             vec!["https://ropensci.r-universe.dev/src/contrib/PACKAGES.gz"]
         );
+    }
+
+    /// The browser edition: the page fetches the file, a frame later the lookup
+    /// is answered from it, with no thread.
+    #[test]
+    fn a_page_fetched_universe_list_is_found_without_a_thread() {
+        use std::cell::RefCell;
+
+        type Files = Rc<RefCell<HashMap<String, std::result::Result<Vec<u8>, String>>>>;
+        struct Page(Files);
+        impl PageFetch for Page {
+            fn start(&self, _url: &str) {}
+            fn take(&self, url: &str) -> Option<std::result::Result<Vec<u8>, String>> {
+                self.0.borrow_mut().remove(url)
+            }
+        }
+        let files = Rc::new(RefCell::new(HashMap::new()));
+        let mut s = SourceLookups::new(Arc::new(rcraft_rpkg::refresh::Offline));
+        s.use_page_fetch(Rc::new(Page(files.clone())));
+        s.start(Lookup::Universe("someone".into()));
+        assert!(s.is_busy());
+        assert!(!s.poll());
+        let address = Lookup::Universe("someone".into()).addresses().remove(0);
+        files.borrow_mut().insert(address, Ok(PACKAGES_GZ.to_vec()));
+        assert!(s.poll());
+        assert!(!s.is_busy());
+        assert!(matches!(s.state(), LookupState::Done(f) if matches!(**f, Found::List { .. })));
+        // a failed file is a message
+        s.clear();
+        s.start(Lookup::Universe("someone".into()));
+        let address = Lookup::Universe("someone".into()).addresses().remove(0);
+        files.borrow_mut().insert(address, Err("blocked".into()));
+        assert!(s.poll());
+        assert!(matches!(s.state(), LookupState::Failed(m) if m.contains("blocked")));
+        // Bioconductor is not offered
+        s.clear();
+        s.start(Lookup::Bioconductor {
+            r_version: "4.6.0".into(),
+        });
+        assert!(matches!(s.state(), LookupState::Failed(_)));
     }
 }

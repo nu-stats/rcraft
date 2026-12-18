@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rcraft_catalog::save::{
-    SAVE_ARROW, SAVE_EXCEL, SAVE_R, SAVE_STATISTICS, SAVE_TEXT, SAVE_WORKSPACE,
+    SAVE_EXCEL, SAVE_FEATHER, SAVE_PARQUET, SAVE_R, SAVE_STATISTICS, SAVE_TEXT, SAVE_WORKSPACE,
 };
 use rcraft_engine::{Engine, Outcome, Source};
 use rcraft_rcodegen::dialog::{ColumnInfo, Context, Spec, Style, VarKind};
@@ -315,33 +315,42 @@ fn excel_workbooks_read_back() {
 }
 
 #[test]
-fn parquet_and_feather_files_read_back() {
+fn a_parquet_file_reads_back_with_the_reader_the_open_dialog_uses() {
+    let Some(mut e) = engine() else { return };
+    if !have(&mut e, "nanoparquet") {
+        return;
+    }
+    let dir = Folder::new("parquet");
+    let file = dir.file("d.parquet");
+    let out = save(&mut e, &SAVE_PARQUET, &[("file", &file)], &[]);
+    assert_eq!(out, Some(Outcome::Ok));
+    check(
+        &mut e,
+        &format!(
+            "back <- as.data.frame(nanoparquet::read_parquet('{file}')); \
+             stopifnot(all.equal(back, d, check.attributes = FALSE))"
+        ),
+    );
+}
+
+#[test]
+fn a_feather_file_reads_back() {
     let Some(mut e) = engine() else { return };
     if !have(&mut e, "arrow") {
         return;
     }
-    let dir = Folder::new("arrow");
-    for (format, reader) in [
-        ("parquet", "arrow::read_parquet"),
-        ("feather", "arrow::read_feather"),
-    ] {
-        let file = dir.file(&format!("d.{format}"));
-        let out = save(
-            &mut e,
-            &SAVE_ARROW,
-            &[("file", &file), ("format", format)],
-            &[],
-        );
-        assert_eq!(out, Some(Outcome::Ok), "{format}");
-        check(
-            &mut e,
-            &format!(
-                "back <- as.data.frame({reader}('{file}')); \
-                 stopifnot(all.equal(back, d, check.attributes = FALSE))"
-            ),
-        );
-    }
+    let dir = Folder::new("feather");
+    let file = dir.file("d.feather");
+    let out = save(&mut e, &SAVE_FEATHER, &[("file", &file)], &[]);
+    assert_eq!(out, Some(Outcome::Ok));
+    check(
+        &mut e,
+        &format!(
+            "back <- as.data.frame(arrow::read_feather('{file}')); \
+             stopifnot(all.equal(back, d, check.attributes = FALSE))"
+        ),
+    );
 }
 
 /// The packages these checks use, recorded with R's version.
-const PACKAGES: &[&str] = &["writexl", "haven", "arrow", "readxl"];
+const PACKAGES: &[&str] = &["writexl", "haven", "arrow", "nanoparquet", "readxl"];

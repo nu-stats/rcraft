@@ -323,6 +323,7 @@ const SAMPLE_FILES: &[&str] = &[
     "data.dta",
     "data.rds",
     "data.parquet",
+    "data.feather",
     "data.RData",
     "data.png",
     "report.docx",

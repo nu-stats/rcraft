@@ -589,7 +589,13 @@ impl App {
                 }
                 index
             },
-            packages_window: PackagesWindow::default(),
+            packages_window: {
+                let mut w = PackagesWindow::default();
+                if let Some((fetch, _)) = crate::platform::package_list_fetch() {
+                    w.use_page_fetch(std::rc::Rc::from(fetch));
+                }
+                w
+            },
             plugins_window: PluginsWindow::default(),
             prefs_window: PrefsWindow::default(),
             feedback_window: FeedbackWindow::default(),

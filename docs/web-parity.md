@@ -40,7 +40,8 @@ installs them) and stay until the page is closed or reloaded.
 |---|---|---|---|---|
 | Text, R data | R writes the file where the user chose | R writes the file in its own files; RCraft hands it to the user as a download under the name typed | Same | Checked in the browser with a csv and an .rds |
 | Excel, Stata, SPSS, SAS | same as above | same as above, once the package is installed from webR's package site | Same, not yet tried in the browser | |
-| Parquet, Feather | `arrow` | none | Desktop only | Saving uses `arrow`, which is not on webR's package site |
+| Parquet | `nanoparquet` | same | Same | Saved and read with the same package in both editions |
+| Feather | `arrow` | none | Desktop only | Saving uses `arrow`, which is not on webR's package site |
 | Any file over 1,000 MB | written | not downloaded, with a message | Limited | |
 
 ## Results
@@ -71,8 +72,11 @@ installs them) and stay until the page is closed or reloaded.
 |---|---|---|---|---|
 | Packages > Find and install… (find a package, read about it, install) | searches CRAN's list on this computer (about 15 MB, from the mirror), with titles | searches webR's own list, fetched by the page from `repo.r-wasm.org` when the user presses Download (about 1 MB, 24,640 packages): names, versions and what each needs, no titles; kept until the page closes. Install asks "This will install", then webR fetches the browser build | Limited | The tab is called "Find packages". The mirror row, "Older versions" and the build filter are gone (webR has one kind of build). Checked with `praise`: found, installed, loaded |
 | Packages: Task views | CRAN's task views | a "Desktop only" card with the reason | Desktop only | CRAN's files cannot be read by a page, and webR has only part of CRAN |
-| Packages: Other sources (Bioconductor, r-universe, GitHub, a file on this computer) | builds from source | a "Desktop only" card with the reason | Desktop only | The browser's R cannot build a package from source. r-universe's browser builds may follow |
+| Packages: Other sources, r-universe | builds from source | looks a universe up in its browser-built list (`<universe>.r-universe.dev/bin/emscripten/contrib/4.6/PACKAGES.gz`) and installs with `webr::install`, after the user says yes | Works (badgen installed from the "jeroen" universe in the browser) | Only packages the universe has built for the browser are shown |
+| Packages: Other sources, Bioconductor, GitHub, a file on this computer | builds from source | a "Desktop only" note with the reason | Desktop only | The browser's R cannot build a package from source |
 | Packages: From another R | packages kept for another R version | a "Desktop only" card with the reason | Desktop only | A browser has one R |
+| A dialog that needs a package webR lacks (Feather needs `arrow`; Bayesian models need `rstanarm`) | the dialog offers to install it | the dialog shows "Desktop only" and the reason; Run stays off | Desktop only | The list is `NO_BROWSER_BUILD` in `spec_dialog.rs`; a test keeps it in step with the dialogs |
+| Help > Search R help, `?name` | R's own help pages for the installed packages | the same pages, from webR's R; See also links and Run examples work | Works | Checked with `lm`: 117 pages found, the page opens |
 
 ## Big files, measured
 

@@ -382,6 +382,13 @@ fn same_folder(a: &str, b: &str) -> bool {
 }
 
 impl PackagesWindow {
+    /// The browser edition: the page fetches the lookups' files.
+    pub(crate) fn use_page_fetch(&mut self, page: std::rc::Rc<dyn rcraft_engine::PageFetch>) {
+        self.lookups.use_page_fetch(page.clone());
+        self.archive.use_page_fetch(page.clone());
+        self.binary_lookup.use_page_fetch(page);
+    }
+
     /// Uses another way of looking sources up (tests use a stand-in for the network).
     #[cfg(test)]
     pub(crate) fn set_lookups(&mut self, lookups: SourceLookups) {
@@ -1162,13 +1169,6 @@ installation of package 'fixest' had non-zero exit status"
                         "Task views are CRAN's lists of packages by field, and CRAN does not let a \
                          page read them. webR also carries only the packages it has built for the \
                          browser. Find a package by name under Find packages.",
-                    ),
-                    Tab::Sources if IN_BROWSER => desktop_only(
-                        ui,
-                        pal,
-                        "Bioconductor, GitHub and files on this computer need R to build a package \
-                         from its source, which the browser's R cannot do. The browser installs only \
-                         the packages webR has ready-made, from Find packages.",
                     ),
                     Tab::OtherR if IN_BROWSER => desktop_only(
                         ui,
@@ -3538,10 +3538,13 @@ impl PackagesWindow {
             Provider::Universe(u) => (
                 install_universe_code(u, &[package.name.as_str()], library.as_deref(), &mirror),
                 "Packages > Install from r-universe",
-                Some(
+                Some(if IN_BROWSER {
+                    "R installs what it needs from the universe or, failing that, from webR's package site."
+                        .to_string()
+                } else {
                     "R installs what it needs from the universe or, failing that, from CRAN."
-                        .to_string(),
-                ),
+                        .to_string()
+                }),
             ),
             Provider::Bioconductor => (
                 install_bioc_code(&[package.name.as_str()], library.as_deref(), &mirror),
@@ -3618,6 +3621,10 @@ impl PackagesWindow {
         r_ready: bool,
     ) -> Option<Run> {
         let mut run = None;
+        // a browser installs ready-made browser builds only: an r-universe has them
+        if IN_BROWSER {
+            self.source_kind = SourceKind::Universe;
+        }
         ui.horizontal(|ui| {
             for (kind, label) in [
                 (SourceKind::Bioconductor, "Bioconductor"),
@@ -3625,6 +3632,9 @@ impl PackagesWindow {
                 (SourceKind::GitHub, "GitHub"),
                 (SourceKind::Local, "A file on this computer"),
             ] {
+                if IN_BROWSER && kind != SourceKind::Universe {
+                    continue;
+                }
                 if ui.radio_value(&mut self.source_kind, kind, label).changed() {
                     self.confirm = None;
                     self.source_selected = None;
@@ -3634,6 +3644,17 @@ impl PackagesWindow {
                 }
             }
         });
+        if IN_BROWSER {
+            ui.label(
+                RichText::new(
+                    "Desktop only: Bioconductor, GitHub and a file on this computer. They need R \
+                     to build a package from its source, which the browser's R cannot do. An \
+                     r-universe is searched for the packages it has built for the browser.",
+                )
+                .small()
+                .color(pal.dim),
+            );
+        }
         let busy = self.lookups.is_busy();
         let mut start: Option<Lookup> = None;
         ui.horizontal(|ui| match self.source_kind {

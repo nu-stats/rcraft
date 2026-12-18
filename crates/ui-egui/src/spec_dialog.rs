@@ -301,12 +301,23 @@ impl SpecDialog {
                             .color(pal.dim),
                     );
                 }
-                if checked {
+                // a package webR has no build of cannot be installed in a browser: say so
+                let desktop_only = if rcraft_core::platform::IN_BROWSER {
+                    no_browser_build(&needed)
+                } else {
+                    Vec::new()
+                };
+                for (package, why) in &desktop_only {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Desktop only").strong().color(pal.warning));
+                    ui.label(RichText::new(format!("{package}: {why}")).color(pal.dim));
+                }
+                if checked && desktop_only.is_empty() {
                     if let Some(code) = packages.panel(ui, pal, &needed, cran) {
                         install = Some(code);
                     }
                 }
-                let can_run = !checked || packages.ready(&needed);
+                let can_run = desktop_only.is_empty() && (!checked || packages.ready(&needed));
                 ui.add_space(6.0);
                 ui.label(RichText::new("R that will run").strong().color(pal.dim));
                 let code = open.spec.generate(&open.ctx, &open.values, open.style);
@@ -385,7 +396,7 @@ fn save_path(open: &Open) -> Option<String> {
 }
 
 /// The file ending a save dialog is set to write, from its format or separator
-/// choice (or, for the two without one, the entry itself).
+/// choice (or, for those without one, the entry itself).
 fn suggested_extension(spec: &dyn Dialog, values: &Values) -> &'static str {
     match (values.text("format"), values.text("sep")) {
         ("rdata", _) => "RData",
@@ -402,6 +413,8 @@ fn suggested_extension(spec: &dyn Dialog, values: &Values) -> &'static str {
         (_, "tab") => "tsv",
         (_, "comma" | "semicolon") => "csv",
         _ if spec.entry() == "Excel workbook" => "xlsx",
+        _ if spec.entry() == "Parquet" => "parquet",
+        _ if spec.entry() == "Feather" => "feather",
         _ if spec.entry() == "Export table" => "docx",
         _ => "RData",
     }
@@ -695,15 +708,62 @@ fn widget_row(
     ui.end_row();
 }
 
+/// The R packages that webR has no browser build of, with why: a dialog that
+/// needs one is desktop only in the browser edition (found in Gate 1, P8.5).
+const NO_BROWSER_BUILD: &[(&str, &str)] = &[
+    (
+        "arrow",
+        "webR has no build of it, so Feather files cannot be read or written in the browser. Save as Parquet, CSV, Excel or Stata instead, or use the desktop app.",
+    ),
+    (
+        "rstanarm",
+        "webR has no build of it (it needs a C++ compiler and a large runtime), so Bayesian models of this kind run only in the desktop app.",
+    ),
+];
+
+/// Which of `needed` webR cannot provide, with the reason for each.
+fn no_browser_build(needed: &[&str]) -> Vec<(&'static str, &'static str)> {
+    NO_BROWSER_BUILD
+        .iter()
+        .filter(|(p, _)| needed.contains(p))
+        .copied()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rcraft_catalog::data::SORT;
 
     #[test]
+    fn a_package_webr_lacks_marks_its_dialogs_desktop_only() {
+        let blocked = no_browser_build(&["MASS", "arrow", "rstanarm"]);
+        assert_eq!(
+            blocked.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            ["arrow", "rstanarm"]
+        );
+        assert!(blocked
+            .iter()
+            .all(|(_, why)| why.contains("desktop") || why.contains("Desktop")));
+        assert!(no_browser_build(&["MASS", "survey"]).is_empty());
+        // each name is a package some dialog really needs, so the list cannot go stale
+        for (package, _) in NO_BROWSER_BUILD {
+            assert!(
+                rcraft_catalog::all_specs().iter().any(|s| {
+                    s.styles()
+                        .iter()
+                        .any(|st| s.packages(*st).contains(package))
+                }),
+                "no dialog needs {package}"
+            );
+        }
+    }
+
+    #[test]
     fn browse_suggests_the_ending_of_the_chosen_format() {
         use rcraft_catalog::save::{
-            SAVE_EXCEL, SAVE_R, SAVE_STATISTICS, SAVE_TEXT, SAVE_WORKSPACE,
+            SAVE_EXCEL, SAVE_FEATHER, SAVE_PARQUET, SAVE_R, SAVE_STATISTICS, SAVE_TEXT,
+            SAVE_WORKSPACE,
         };
         let with = |spec: &Spec, set: &[(&str, &str)]| {
             let mut v = spec.defaults(&Context {
@@ -722,6 +782,8 @@ mod tests {
         assert_eq!(with(&SAVE_STATISTICS, &[("format", "zsav")]), "zsav");
         assert_eq!(with(&SAVE_R, &[("format", "rdata")]), "RData");
         assert_eq!(with(&SAVE_WORKSPACE, &[]), "RData");
+        assert_eq!(with(&SAVE_PARQUET, &[]), "parquet");
+        assert_eq!(with(&SAVE_FEATHER, &[]), "feather");
     }
     use rcraft_rcodegen::dialog::{ColumnInfo, VarKind};
 
