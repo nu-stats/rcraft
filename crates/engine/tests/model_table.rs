@@ -577,3 +577,32 @@ fn mixed_and_panel_models_reach_the_model_table() {
         "{text}"
     );
 }
+
+/// Old list row 8: an `aov` fit (the One-way and Two-way ANOVA dialogs make one)
+/// has no `$r.squared` in `summary()` (that is `summary.aov`), so the R-squared
+/// row stopped with a raw "vapply ... length 0".
+#[test]
+fn an_aov_fit_gets_its_r_squared() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    define(&mut e, MAKE);
+    define(
+        &mut e,
+        "a1 <- aov(y ~ g, data = d); m1 <- lm(y ~ g, data = d)",
+    );
+    let (outcome, text) = table(&mut e, "a1", &[("others", "m1")], &["n", "r2"]);
+    assert_eq!(outcome, Outcome::Ok, "{text}");
+    define(
+        &mut e,
+        "stat <- function(row, col) tab[[col]][match(row, tab[[1]])]; \
+         s1 <- summary.lm(m1)$r.squared; s2 <- summary.lm(m1)$adj.r.squared",
+    );
+    holds(
+        &mut e,
+        &[
+            "identical(stat('R-squared', 'a1'), formatC(s1, format = 'f', digits = 3))",
+            "identical(stat('Adjusted R-squared', 'a1'), formatC(s2, format = 'f', digits = 3))",
+            "identical(stat('R-squared', 'a1'), stat('R-squared', 'm1'))",
+        ],
+    );
+}

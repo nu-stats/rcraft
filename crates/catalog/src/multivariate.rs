@@ -705,7 +705,11 @@ pub const CLUSTER_ANALYSIS: Spec = Spec {
         let k = a.number("groups");
         let method = a.choice("method");
         let distance = a.choice("distance");
-        let take = format!("x <- stats::na.omit({}[, {}])", a.data(), names_vector(a));
+        let take = format!(
+            "x <- stats::na.omit({}[, {}, drop = FALSE])",
+            a.data(),
+            names_vector(a)
+        );
         let mut code = if method == "kmeans" {
             let random = a.choice("start") == "random";
             let fit = if matches!(distance, "L1" | "Linf" | "canberra") {
@@ -735,7 +739,10 @@ pub const CLUSTER_ANALYSIS: Spec = Spec {
                 let (seed, centers) = if random {
                     (format!("  set.seed({})\n", a.number("seed")), k.to_string())
                 } else {
-                    (String::new(), format!("x[seq_len({k}), , drop = FALSE]"))
+                    (
+                        String::new(),
+                        format!("as.matrix(x[seq_len({k}), , drop = FALSE])"),
+                    )
                 };
                 format!(
                     "{seed}  fit <- stats::kmeans(x, centers = {centers}, algorithm = \"Lloyd\", \
@@ -1141,7 +1148,7 @@ mod tests {
         let v = values(&CLUSTER_ANALYSIS, &[], &[("x", &["height", "arm span"])]);
         assert_eq!(
             code(&CLUSTER_ANALYSIS, &v),
-            "clusters <- local({\n  x <- stats::na.omit(d[, c(\"height\", \"arm span\")])\n  \
+            "clusters <- local({\n  x <- stats::na.omit(d[, c(\"height\", \"arm span\"), drop = FALSE])\n  \
              fit <- stats::hclust(stats::dist(x)^2, method = \"ward.D\")\n  \
              fit$groups <- stats::cutree(fit, k = 3)\n  fit$data <- x\n  fit\n})\n\
              cat(\"Group sizes\\n\")\nprint(table(Group = clusters$groups))\n\
@@ -1168,7 +1175,7 @@ mod tests {
         );
         let c = code(&CLUSTER_ANALYSIS, &v);
         assert!(
-            c.contains("stats::kmeans(x, centers = x[seq_len(3), , drop = FALSE], algorithm = \"Lloyd\", iter.max = 1000)"),
+            c.contains("stats::kmeans(x, centers = as.matrix(x[seq_len(3), , drop = FALSE]), algorithm = \"Lloyd\", iter.max = 1000)"),
             "{c}"
         );
         assert!(!c.contains("set.seed"), "{c}");

@@ -988,9 +988,11 @@ pub const SMOOTHING: Spec = Spec {
         };
         let call = match (method, given) {
             ("holt", true) => format!("fit(c({alpha}, {beta}))"),
-            ("holt", false) => "fit(stats::nlminb(c(0.5, 0.1), function(p) fit(p)$SSE, lower = 0, \
+            ("holt", false) => {
+                "fit(stats::nlminb(c(0.5, 0.1), function(p) fit(p)$SSE, lower = 1e-6, \
                                 upper = 1, control = list(rel.tol = 1e-15, x.tol = 1e-12))$par)"
-                .to_string(),
+                    .to_string()
+            }
             (_, true) => format!("fit({alpha})"),
             (_, false) => {
                 "fit(stats::optimize(function(a) fit(a)$SSE, c(0, 1), tol = 1e-10)$minimum)"

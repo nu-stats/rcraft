@@ -395,7 +395,7 @@ fn table_code(a: &Args, _: rcraft_rcodegen::dialog::Style) -> String {
          error = function(e) \"\")\n  \
          r2 <- function(m, adjusted) {{\n    \
          if (inherits(m, \"svyglm\") || inherits(m, \"glm\")) \"\"\n    \
-         else if (inherits(m, \"lm\")) fmt(if (adjusted) summary(m)$adj.r.squared else summary(m)$r.squared)\n    \
+         else if (inherits(m, \"lm\")) fmt(if (adjusted) stats::summary.lm(m)$adj.r.squared else stats::summary.lm(m)$r.squared)\n    \
          else if (inherits(m, \"fixest\")) fmt(as.numeric(fixest::r2(m, if (adjusted) \"ar2\" else \"r2\")))\n    \
          else if (inherits(m, \"plm\")) fmt(unname(summary(m)$r.squared[if (adjusted) 2 else 1]))\n    \
          else \"\"\n  \
