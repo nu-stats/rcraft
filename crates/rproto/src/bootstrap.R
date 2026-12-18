@@ -1791,8 +1791,20 @@ local({
     # this one function: webR's shim_install() also replaces library() and
     # requireNamespace(), which then return NULL for a missing package.
     if (requireNamespace("webr", quietly = TRUE)) {
-      assign("install.packages", function(pkgs, ...) {
-        webr::install(as.character(pkgs))
+      assign("install.packages", function(pkgs, repos = NULL, ...) {
+        # an r-universe named in repos is searched first (its browser builds), then
+        # webR's own site; CRAN addresses are dropped, CRAN has no browser builds
+        extra <- as.character(repos)
+        extra <- extra[grepl("^https://[A-Za-z0-9.-]+\\.r-universe\\.dev/?$", extra)]
+        if (length(extra)) {
+          webr::install(as.character(pkgs), repos = c(extra, "https://repo.r-wasm.org"))
+        } else {
+          webr::install(as.character(pkgs))
+        }
+        # R remembers installed.packages() in a temporary file, and webR's file
+        # system does not always make it look old: forget it, so the Packages
+        # window and library() see what was just installed
+        unlink(list.files(tempdir(), "^libloc_", full.names = TRUE))
         # webR stops in officer (Word files) when it is loaded before zip and
         # xml2 are, so these two small packages are loaded first, whatever
         # was installed and whatever loads next

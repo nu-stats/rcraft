@@ -38,7 +38,8 @@ The File menu also writes the data frame in use to a file:
 - **Excel workbook**: an `.xlsx` file (with the writexl package).
 - **Stata, SPSS or SAS**: `.dta`, `.sav` or `.xpt`, with labels (with haven).
 - **R data**: an `.rds` file, which Use my file opens again exactly as it was.
-- **Parquet or Feather**, with the arrow package.
+- **Parquet**, with the nanoparquet package.
+- **Feather**, with the arrow package.
 - **Save workspace**: every object in R's workspace in one `.RData` file.
 
 Each shows the R it will run, like every other dialog. None writes over a file that is already there unless you tick **Replace**.

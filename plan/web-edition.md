@@ -112,7 +112,7 @@ scripts and settings are kept in the browser's own storage, with a project downl
 | Data larger than R's 4 GB in a browser (often less) | a warning before import, pointing to the desktop app |
 | Work in a folder on the disk | the project kept in the browser, plus .zip download and upload; on Chrome and Edge, a real folder through the browser's folder access |
 | Quarto and R Markdown reports (they need programs on the computer) | RCraft's own Word, HTML and PDF reports; the .qmd as a download |
-| Parquet and Feather files (no arrow for webR) | CSV, Excel or Stata files; the dialog says why |
+| Feather files (no arrow for webR) | Parquet, CSV, Excel or Stata files; the dialog says why |
 | Packages from GitHub source, older versions, dated snapshots | webR's repository and r-universe; a dialog whose package has no browser build is marked "desktop only" with the reason |
 | Copying a picture, in browsers that do not allow it | a PNG download |
 | R reading websites that block browser requests | upload the file instead; the message says so |

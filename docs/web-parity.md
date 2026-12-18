@@ -40,7 +40,8 @@ installs them) and stay until the page is closed or reloaded.
 |---|---|---|---|---|
 | Text, R data | R writes the file where the user chose | R writes the file in its own files; RCraft hands it to the user as a download under the name typed | Same | Checked in the browser with a csv and an .rds |
 | Excel, Stata, SPSS, SAS | same as above | same as above, once the package is installed from webR's package site | Same, not yet tried in the browser | |
-| Parquet, Feather | `arrow` | none | Desktop only | Saving uses `arrow`, which is not on webR's package site |
+| Parquet | `nanoparquet` | same | Same | Saved and read with the same package in both editions |
+| Feather | `arrow` | none | Desktop only | Saving uses `arrow`, which is not on webR's package site |
 | Any file over 1,000 MB | written | not downloaded, with a message | Limited | |
 
 ## Results
@@ -64,6 +65,18 @@ installs them) and stay until the page is closed or reloaded.
 | Visualizations shelf: picture (PNG, PDF), table (Word, CSV) | the system's save dialog; R writes it | R writes it; downloaded under `model.png`, `table.csv` and so on | Limited | Checked with PNG, CSV and Word. The first Word save fetches `flextable` and `officer` (about 35 packages with their dependencies) from webR's package site, a few seconds on a fast line; later saves are at once. The table in the file is the card's table (checked by reading it back). The shelf's PDF uses the same R device as Export plot, which was checked. |
 | Objects > Export table (a data frame as Word, web page, rich text, LaTeX, Excel or Markdown) | the system's save dialog; R writes it (`gt`, `openxlsx2`, `flextable`, `officer`) | "Suggest a name", R writes it, downloaded under that name; the four packages are fetched from webR's package site on the first press of the Install button | Same | All six kinds checked in the browser, each downloaded and read back: .docx (14,346 bytes), .html (11,563), .rtf (4,748), .tex (365), .xlsx (5,657; the sheet covers the header and six rows) and .md (189). Same R code as on the desktop |
 | Help window: the manual's pictures (screenshots) | compiled into the program | downloaded from the site's own `manual/` folder the first time a page shows one, then kept | Same | The pages show the same pictures; a page shows its picture a moment after opening. The program is 3.9 MB smaller compressed. Saving the manual as a PDF fetches every picture first (the row above) |
+
+## Packages
+
+| What | Desktop | Browser | Status | Notes |
+|---|---|---|---|---|
+| Packages > Find and install… (find a package, read about it, install) | searches CRAN's list on this computer (about 15 MB, from the mirror), with titles | searches webR's own list, fetched by the page from `repo.r-wasm.org` when the user presses Download (about 1 MB, 24,640 packages): names, versions and what each needs, no titles; kept until the page closes. Install asks "This will install", then webR fetches the browser build | Limited | The tab is called "Find packages". The mirror row, "Older versions" and the build filter are gone (webR has one kind of build). Checked with `praise`: found, installed, loaded |
+| Packages: Task views | CRAN's task views | a "Desktop only" card with the reason | Desktop only | CRAN's files cannot be read by a page, and webR has only part of CRAN |
+| Packages: Other sources, r-universe | builds from source | looks a universe up in its browser-built list (`<universe>.r-universe.dev/bin/emscripten/contrib/4.6/PACKAGES.gz`) and installs with `webr::install`, after the user says yes | Works (badgen installed from the "jeroen" universe in the browser) | Only packages the universe has built for the browser are shown |
+| Packages: Other sources, Bioconductor, GitHub, a file on this computer | builds from source | a "Desktop only" note with the reason | Desktop only | The browser's R cannot build a package from source |
+| Packages: From another R | packages kept for another R version | a "Desktop only" card with the reason | Desktop only | A browser has one R |
+| A dialog that needs a package webR lacks (Feather needs `arrow`; Bayesian models need `rstanarm`) | the dialog offers to install it | the dialog shows "Desktop only" and the reason; Run stays off | Desktop only | The list is `NO_BROWSER_BUILD` in `spec_dialog.rs`; a test keeps it in step with the dialogs |
+| Help > Search R help, `?name` | R's own help pages for the installed packages | the same pages, from webR's R; See also links and Run examples work | Works | Checked with `lm`: 117 pages found, the page opens |
 
 ## Big files, measured
 

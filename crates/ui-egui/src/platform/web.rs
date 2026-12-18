@@ -44,6 +44,10 @@ impl Platform for Browser {
         fonts::ready()
     }
 
+    fn package_list_fetch() -> Option<(Box<dyn rcraft_engine::PageFetch>, String)> {
+        Some((Box::new(list::Fetch), list::URL.to_string()))
+    }
+
     fn store_kept() -> bool {
         storage::local().is_some()
     }
@@ -366,6 +370,51 @@ mod pictures {
             return Err("the file is too large".to_string());
         }
         Ok(bytes.to_vec())
+    }
+}
+
+/// The package list of webR's own repository (P8.5.10): the browser edition
+/// finds packages there, not on CRAN (CRAN sends no files a page may read, and
+/// has no browser builds). The list has names, versions and dependencies, no
+/// titles. It is fetched by the page, once the user asks.
+mod list {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use rcraft_engine::PageFetch;
+
+    /// webR 0.6.1 carries R 4.6.
+    pub(super) const URL: &str = "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/PACKAGES.gz";
+
+    /// `None` while the file is on its way.
+    type Slot = Option<Result<Vec<u8>, String>>;
+
+    thread_local! {
+        static FILES: RefCell<HashMap<String, Slot>> =
+            RefCell::new(HashMap::new());
+    }
+
+    pub(super) struct Fetch;
+
+    impl PageFetch for Fetch {
+        fn start(&self, url: &str) {
+            let url = url.to_string();
+            FILES.with(|f| f.borrow_mut().insert(url.clone(), None));
+            wasm_bindgen_futures::spawn_local(async move {
+                let got = super::pictures::fetch(&url).await;
+                FILES.with(|f| f.borrow_mut().insert(url, Some(got)));
+            });
+        }
+
+        fn take(&self, url: &str) -> Option<Result<Vec<u8>, String>> {
+            FILES.with(|f| {
+                let mut f = f.borrow_mut();
+                match f.get(url) {
+                    Some(Some(_)) => f.remove(url).flatten(),
+                    _ => None,
+                }
+            })
+        }
     }
 }
 

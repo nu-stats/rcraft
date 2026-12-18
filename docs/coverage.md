@@ -6,7 +6,7 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 
 | Entries | Verified | Partial | Planned |
 |---:|---:|---:|---:|
-| 164 | 164 | 0 | 0 |
+| 165 | 165 | 0 | 0 |
 
 ## File
 
@@ -19,7 +19,8 @@ An entry only counts as **verified** when the R its dialog generates, run in the
 | Excel workbook | verified |
 | Stata, SPSS or SAS | verified |
 | R data | verified |
-| Parquet or Feather | verified |
+| Parquet | verified |
+| Feather | verified |
 | Save workspace | verified |
 | Save object | verified |
 

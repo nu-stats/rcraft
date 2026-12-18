@@ -38,6 +38,26 @@ use rcraft_rpkg::search::Filters;
 
 use crate::look::Palette;
 
+// the browser edition's R installs from webR's own package site, not from CRAN
+use rcraft_core::platform::IN_BROWSER;
+
+/// Where the packages come from, for the window's words.
+fn repo_name() -> &'static str {
+    if IN_BROWSER {
+        "webR's package site"
+    } else {
+        "CRAN"
+    }
+}
+
+/// A tab the browser edition cannot offer: says so, and why.
+fn desktop_only(ui: &mut egui::Ui, pal: &Palette, why: &str) {
+    ui.add_space(12.0);
+    ui.label(RichText::new("Desktop only").strong().color(pal.warning));
+    ui.add_space(4.0);
+    ui.label(RichText::new(why).color(pal.dim));
+}
+
 /// Most results listed for a search.
 const RESULT_LIMIT: usize = 100;
 
@@ -362,6 +382,13 @@ fn same_folder(a: &str, b: &str) -> bool {
 }
 
 impl PackagesWindow {
+    /// The browser edition: the page fetches the lookups' files.
+    pub(crate) fn use_page_fetch(&mut self, page: std::rc::Rc<dyn rcraft_engine::PageFetch>) {
+        self.lookups.use_page_fetch(page.clone());
+        self.archive.use_page_fetch(page.clone());
+        self.binary_lookup.use_page_fetch(page);
+    }
+
     /// Uses another way of looking sources up (tests use a stand-in for the network).
     #[cfg(test)]
     pub(crate) fn set_lookups(&mut self, lookups: SourceLookups) {
@@ -1136,6 +1163,19 @@ installation of package 'fixest' had non-zero exit status"
                     return;
                 }
                 match self.tab {
+                    Tab::Browse if IN_BROWSER => desktop_only(
+                        ui,
+                        pal,
+                        "Task views are CRAN's lists of packages by field, and CRAN does not let a \
+                         page read them. webR also carries only the packages it has built for the \
+                         browser. Find a package by name under Find packages.",
+                    ),
+                    Tab::OtherR if IN_BROWSER => desktop_only(
+                        ui,
+                        pal,
+                        "There is only one R in a browser: the one webR runs in this page. Packages \
+                         kept for another R belong to the desktop app.",
+                    ),
                     Tab::Find => run = self.find_tab(ui, pal, index, r_present, r_ready),
                     Tab::Browse => self.browse_tab(ui, pal, index),
                     Tab::Installed => run = self.installed_tab(ui, pal, index, r_present, r_ready),
@@ -1337,7 +1377,15 @@ installation of package 'fixest' had non-zero exit status"
         let mut own_row = false;
         let wants_help = &mut self.wants_help;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Find, "Find on CRAN");
+            ui.selectable_value(
+                &mut self.tab,
+                Tab::Find,
+                if IN_BROWSER {
+                    "Find packages"
+                } else {
+                    "Find on CRAN"
+                },
+            );
             ui.selectable_value(&mut self.tab, Tab::Browse, "Task views");
             ui.selectable_value(&mut self.tab, Tab::Installed, "Installed");
             ui.selectable_value(&mut self.tab, Tab::Sources, "Other sources");
@@ -1386,23 +1434,37 @@ installation of package 'fixest' had non-zero exit status"
         if matches!(index.status(), IndexStatus::Loading) {
             return;
         }
-        ui.label("The list of CRAN packages has not been downloaded on this computer yet.");
-        ui.label(
-            RichText::new(format!(
-                "It is about 15 MB, comes from {}, and is kept so that searching works with no \
-                 internet. Only the request for the two files is sent.",
-                host_of(index.mirror())
-            ))
-            .color(pal.dim),
-        );
+        if IN_BROWSER {
+            ui.label("The list of packages webR can install has not been downloaded yet.");
+            ui.label(
+                RichText::new(
+                    "It is about 1 MB and comes from repo.r-wasm.org, webR's own package site: \
+                     names, versions and what each needs, and no titles. It is kept until this \
+                     page is closed. Only the request for the one file is sent.",
+                )
+                .color(pal.dim),
+            );
+        } else {
+            ui.label("The list of CRAN packages has not been downloaded on this computer yet.");
+            ui.label(
+                RichText::new(format!(
+                    "It is about 15 MB, comes from {}, and is kept so that searching works with no \
+                     internet. Only the request for the two files is sent.",
+                    host_of(index.mirror())
+                ))
+                .color(pal.dim),
+            );
+        }
         ui.add_space(6.0);
         ui.add_enabled_ui(!busy, |ui| {
             if ui.button("Download the package list").clicked() {
                 index.refresh();
             }
         });
-        ui.add_space(8.0);
-        self.mirror_row(ui, pal, index);
+        if !IN_BROWSER {
+            ui.add_space(8.0);
+            self.mirror_row(ui, pal, index);
+        }
     }
 
     fn mirror_row(&mut self, ui: &mut egui::Ui, pal: &Palette, index: &mut PackageIndexService) {
@@ -1559,23 +1621,30 @@ installation of package 'fixest' had non-zero exit status"
                         }
                     });
             }
-            egui::ComboBox::from_id_salt("pkg_compile")
-                .selected_text(match self.compile {
-                    Compile::Any => "Any build",
-                    Compile::Yes => "Needs a compiler",
-                    Compile::No => "No compiler",
-                    Compile::Binary => "Binary for this R",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.compile, Compile::Any, "Any build");
-                    ui.selectable_value(&mut self.compile, Compile::Yes, "Needs a compiler");
-                    ui.selectable_value(&mut self.compile, Compile::No, "No compiler");
-                    ui.selectable_value(&mut self.compile, Compile::Binary, "Binary for this R")
+            // every package webR has is built for the browser: nothing to filter
+            if !IN_BROWSER {
+                egui::ComboBox::from_id_salt("pkg_compile")
+                    .selected_text(match self.compile {
+                        Compile::Any => "Any build",
+                        Compile::Yes => "Needs a compiler",
+                        Compile::No => "No compiler",
+                        Compile::Binary => "Binary for this R",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.compile, Compile::Any, "Any build");
+                        ui.selectable_value(&mut self.compile, Compile::Yes, "Needs a compiler");
+                        ui.selectable_value(&mut self.compile, Compile::No, "No compiler");
+                        ui.selectable_value(
+                            &mut self.compile,
+                            Compile::Binary,
+                            "Binary for this R",
+                        )
                         .on_hover_text(
                             "Packages CRAN has ready built for this R, so installing them needs \
                              no compiler. Reads CRAN's list of binaries the first time.",
                         );
-                });
+                    });
+            }
         });
         if self.compile == Compile::Binary {
             self.want_binaries(index.mirror(), r_present);
@@ -1585,7 +1654,11 @@ installation of package 'fixest' had non-zero exit status"
         ui.label(
             RichText::new(
                 if self.query.trim().is_empty() && self.licence.trim().is_empty() {
-                    "Newest on CRAN. Type to search."
+                    if IN_BROWSER {
+                        "Type to search."
+                    } else {
+                        "Newest on CRAN. Type to search."
+                    }
                 } else {
                     "Best matches first."
                 },
@@ -1646,7 +1719,9 @@ installation of package 'fixest' had non-zero exit status"
             }
         });
         ui.add_space(4.0);
-        self.mirror_row(ui, pal, index);
+        if !IN_BROWSER {
+            self.mirror_row(ui, pal, index);
+        }
         run
     }
 
@@ -1728,8 +1803,20 @@ installation of package 'fixest' had non-zero exit status"
                         self.begin_install(index, &p.name, &installed);
                     }
                 });
-                if let Some(v) =
-                    self.older_versions(ui, pal, index.archive_mirror(), p, have.as_deref(), d.needs_compiler(), r_present && r_ready)
+                // CRAN's archive holds source packages only: nothing for the browser
+                if let Some(v) = (!IN_BROWSER)
+                    .then(|| {
+                        self.older_versions(
+                            ui,
+                            pal,
+                            index.archive_mirror(),
+                            p,
+                            have.as_deref(),
+                            d.needs_compiler(),
+                            r_present && r_ready,
+                        )
+                    })
+                    .flatten()
                 {
                     self.begin_older_version(index, &p.name, &v);
                 }
@@ -2101,10 +2188,15 @@ fn confirm_panel(
                 }
             });
             ui.label(
-                RichText::new(format!(
-                    "From CRAN, through {}. Packages are binaries where your system has them.",
-                    host_of(mirror)
-                ))
+                RichText::new(if IN_BROWSER {
+                    "From webR's package site (repo.r-wasm.org). Packages are ready-made for the browser."
+                        .to_string()
+                } else {
+                    format!(
+                        "From CRAN, through {}. Packages are binaries where your system has them.",
+                        host_of(mirror)
+                    )
+                })
                 .small()
                 .color(pal.dim),
             );
@@ -2190,10 +2282,15 @@ fn confirm_panel(
                 }
             });
             ui.label(
-                RichText::new(format!(
-                    "From CRAN, through {}. The list's versions are installed, not the newest.",
-                    host_of(mirror)
-                ))
+                RichText::new(if IN_BROWSER {
+                    "From webR's package site (repo.r-wasm.org). The list's versions are installed, not the newest."
+                        .to_string()
+                } else {
+                    format!(
+                        "From CRAN, through {}. The list's versions are installed, not the newest.",
+                        host_of(mirror)
+                    )
+                })
                 .small()
                 .color(pal.dim),
             );
@@ -2314,8 +2411,10 @@ fn confirm_panel(
                         ui.label(&s.version);
                         ui.label(
                             RichText::new(match &s.why {
-                                Why::Asked => format!("needed by {name}, from CRAN"),
-                                Why::NeededBy(by) => format!("needed by {by}, from CRAN"),
+                                Why::Asked => format!("needed by {name}, from {}", repo_name()),
+                                Why::NeededBy(by) => {
+                                    format!("needed by {by}, from {}", repo_name())
+                                }
                             })
                             .small()
                             .color(pal.dim),
@@ -3439,10 +3538,13 @@ impl PackagesWindow {
             Provider::Universe(u) => (
                 install_universe_code(u, &[package.name.as_str()], library.as_deref(), &mirror),
                 "Packages > Install from r-universe",
-                Some(
+                Some(if IN_BROWSER {
+                    "R installs what it needs from the universe or, failing that, from webR's package site."
+                        .to_string()
+                } else {
                     "R installs what it needs from the universe or, failing that, from CRAN."
-                        .to_string(),
-                ),
+                        .to_string()
+                }),
             ),
             Provider::Bioconductor => (
                 install_bioc_code(&[package.name.as_str()], library.as_deref(), &mirror),
@@ -3519,6 +3621,10 @@ impl PackagesWindow {
         r_ready: bool,
     ) -> Option<Run> {
         let mut run = None;
+        // a browser installs ready-made browser builds only: an r-universe has them
+        if IN_BROWSER {
+            self.source_kind = SourceKind::Universe;
+        }
         ui.horizontal(|ui| {
             for (kind, label) in [
                 (SourceKind::Bioconductor, "Bioconductor"),
@@ -3526,6 +3632,9 @@ impl PackagesWindow {
                 (SourceKind::GitHub, "GitHub"),
                 (SourceKind::Local, "A file on this computer"),
             ] {
+                if IN_BROWSER && kind != SourceKind::Universe {
+                    continue;
+                }
                 if ui.radio_value(&mut self.source_kind, kind, label).changed() {
                     self.confirm = None;
                     self.source_selected = None;
@@ -3535,6 +3644,17 @@ impl PackagesWindow {
                 }
             }
         });
+        if IN_BROWSER {
+            ui.label(
+                RichText::new(
+                    "Desktop only: Bioconductor, GitHub and a file on this computer. They need R \
+                     to build a package from its source, which the browser's R cannot do. An \
+                     r-universe is searched for the packages it has built for the browser.",
+                )
+                .small()
+                .color(pal.dim),
+            );
+        }
         let busy = self.lookups.is_busy();
         let mut start: Option<Lookup> = None;
         ui.horizontal(|ui| match self.source_kind {
@@ -3916,6 +4036,7 @@ fn toolbar_right(
             }
             let what = match progress.map(|p| p.stage) {
                 Some(Stage::Details) => "Downloading titles and descriptions",
+                _ if IN_BROWSER => "Downloading the package list from webR's site",
                 _ => "Downloading the package list",
             };
             let frac = progress
@@ -3934,10 +4055,16 @@ fn toolbar_right(
             let host = host_of(index.mirror()).to_string();
             if ui
                 .button("Refresh list")
-                .on_hover_text(format!(
-                    "Downloads the CRAN package list (about 15 MB) from {host}. \
+                .on_hover_text(if IN_BROWSER {
+                    "Downloads webR's package list (about 1 MB) from repo.r-wasm.org. \
+                     Nothing else is sent."
+                        .to_string()
+                } else {
+                    format!(
+                        "Downloads the CRAN package list (about 15 MB) from {host}. \
                          Nothing else is sent."
-                ))
+                    )
+                })
                 .clicked()
             {
                 index.refresh();

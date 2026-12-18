@@ -323,51 +323,47 @@ fn r_code(a: &Args, _: Style) -> String {
     }
 }
 
-// ---- Parquet and Feather ----
+// ---- Parquet ----
 
-pub const SAVE_ARROW: Spec = Spec {
-    entry: "Parquet or Feather",
-    menu: "File > Save data as > Parquet or Feather",
-    about: "Save the data frame in a column-oriented file that is fast to read and small on \
-            disk. Needs the arrow package.",
-    widgets: &[
-        FILE,
-        Widget::Choice {
-            id: "format",
-            label: "Format",
-            options: &[
-                Opt {
-                    value: "parquet",
-                    label: "Parquet (.parquet)",
-                },
-                Opt {
-                    value: "feather",
-                    label: "Feather (.feather)",
-                },
-            ],
-            default: "parquet",
-            hint: "",
-        },
-        REPLACE,
-    ],
-    needs: &["arrow"],
+pub const SAVE_PARQUET: Spec = Spec {
+    entry: "Parquet",
+    menu: "File > Save data as > Parquet",
+    about: "Save the data frame in a column-oriented Parquet file that is fast to read and \
+            small on disk. Needs the nanoparquet package.",
+    widgets: &[FILE, REPLACE],
+    needs: &["nanoparquet"],
     styles: BASE,
-    check: arrow_check,
-    code: arrow_code,
+    check: |a| ending_check(a, &["parquet"]),
+    code: |a, _| {
+        format!(
+            "{}nanoparquet::write_parquet({}, file = {})",
+            guard(a),
+            a.data(),
+            path(a)
+        )
+    },
 };
 
-fn arrow_check(a: &Args) -> Vec<Problem> {
-    ending_check(a, &[a.choice("format")])
-}
+// ---- Feather ----
 
-fn arrow_code(a: &Args, _: Style) -> String {
-    let call = if a.choice("format") == "feather" {
-        "arrow::write_feather"
-    } else {
-        "arrow::write_parquet"
-    };
-    format!("{}{call}({}, sink = {})", guard(a), a.data(), path(a))
-}
+pub const SAVE_FEATHER: Spec = Spec {
+    entry: "Feather",
+    menu: "File > Save data as > Feather",
+    about: "Save the data frame in a Feather file, which other programs can read quickly. \
+            Needs the arrow package.",
+    widgets: &[FILE, REPLACE],
+    needs: &["arrow"],
+    styles: BASE,
+    check: |a| ending_check(a, &["feather"]),
+    code: |a, _| {
+        format!(
+            "{}arrow::write_feather({}, sink = {})",
+            guard(a),
+            a.data(),
+            path(a)
+        )
+    },
+};
 
 // ---- Workspace ----
 
@@ -389,7 +385,8 @@ pub const SPECS: &[&Spec] = &[
     &SAVE_EXCEL,
     &SAVE_STATISTICS,
     &SAVE_R,
-    &SAVE_ARROW,
+    &SAVE_PARQUET,
+    &SAVE_FEATHER,
     &SAVE_WORKSPACE,
 ];
 
@@ -469,12 +466,9 @@ mod tests {
             &[]
         )
         .is_err());
-        assert!(code(
-            &SAVE_ARROW,
-            &[("file", "a.feather"), ("format", "feather")],
-            &[]
-        )
-        .is_ok());
+        assert!(code(&SAVE_FEATHER, &[("file", "a.feather")], &[]).is_ok());
+        assert!(code(&SAVE_FEATHER, &[("file", "a.parquet")], &[]).is_err());
+        assert!(code(&SAVE_PARQUET, &[("file", "a.parquet")], &[]).is_ok());
         assert!(code(&SAVE_R, &[("file", "a.rds"), ("format", "rdata")], &[]).is_err());
     }
 
@@ -501,8 +495,12 @@ mod tests {
             "haven::write_xpt(`my data`, path = \"a.xpt\")"
         );
         assert_eq!(
-            one(&SAVE_ARROW, "a.parquet", "parquet"),
-            "arrow::write_parquet(`my data`, sink = \"a.parquet\")"
+            one(&SAVE_PARQUET, "a.parquet", ""),
+            "nanoparquet::write_parquet(`my data`, file = \"a.parquet\")"
+        );
+        assert_eq!(
+            one(&SAVE_FEATHER, "a.feather", ""),
+            "arrow::write_feather(`my data`, sink = \"a.feather\")"
         );
         assert_eq!(
             one(&SAVE_R, "a.rds", "rds"),
@@ -527,7 +525,8 @@ mod tests {
     fn excel_checks_the_sheet_name_and_names_its_package() {
         assert_eq!(SAVE_EXCEL.needs, &["writexl"]);
         assert_eq!(SAVE_STATISTICS.needs, &["haven"]);
-        assert_eq!(SAVE_ARROW.needs, &["arrow"]);
+        assert_eq!(SAVE_PARQUET.needs, &["nanoparquet"]);
+        assert_eq!(SAVE_FEATHER.needs, &["arrow"]);
         let ok = code(
             &SAVE_EXCEL,
             &[("file", "a.xlsx"), ("sheet", "Q1 data")],

@@ -472,6 +472,17 @@ impl Fetcher for Offline {
     }
 }
 
+/// The index a browser builds from a repository's plain package list alone (webR's,
+/// which has names, versions and dependencies but no titles): `bytes` is
+/// `PACKAGES` or `PACKAGES.gz`.
+pub fn index_from_names(bytes: &[u8], now: u64) -> Result<Index> {
+    let table = dcf::read(bytes, DCF_FIELDS)?;
+    if table.rows == 0 {
+        return Err(Error::Format("the package list is empty".into()));
+    }
+    Ok(Index::from_tables(None, Some(&table), now))
+}
+
 #[cfg(test)]
 mod views_tests {
     use super::*;

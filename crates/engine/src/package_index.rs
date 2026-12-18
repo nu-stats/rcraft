@@ -55,6 +55,15 @@ struct Job {
     cancel: Arc<AtomicBool>,
 }
 
+/// How the browser edition gets a file from the network: the page fetches it
+/// (a browser has no threads and no blocking download), and the service takes
+/// the answer on a later frame. `start` asks; `take` answers once, `None`
+/// until the file has come.
+pub trait PageFetch {
+    fn start(&self, url: &str);
+    fn take(&self, url: &str) -> Option<std::result::Result<Vec<u8>, String>>;
+}
+
 /// The dated repository a package snapshot preference points at: Posit Package
 /// Manager keeps CRAN as it was on `date` (`YYYY-MM-DD`), so installs give the
 /// same versions whenever they run.
@@ -153,6 +162,11 @@ pub struct PackageIndexService {
     loaded_once: bool,
     fetcher: Arc<dyn Fetcher + Send + Sync>,
     clock: fn() -> u64,
+    /// The browser edition's way to download, and the list it asks for: its
+    /// own repository replaces the mirror (see [`PackageIndexService::use_page_fetch`]).
+    page: Option<(Box<dyn PageFetch>, String)>,
+    /// The address a page download is waiting for.
+    page_wait: Option<String>,
 }
 
 impl PackageIndexService {
@@ -195,7 +209,24 @@ impl PackageIndexService {
             loaded_once: false,
             fetcher,
             clock,
+            page: None,
+            page_wait: None,
         }
+    }
+
+    /// Makes this the browser edition's service: the list comes from `list_url`
+    /// (webR's own repository), fetched by the page through `fetch`, and holds
+    /// names, versions and dependencies only (webR's list has no titles).
+    pub fn use_page_fetch(&mut self, fetch: Box<dyn PageFetch>, list_url: &str) {
+        // installs say so too: webR's site is the repository
+        self.mirror = "https://repo.r-wasm.org".to_string();
+        self.page = Some((fetch, list_url.to_string()));
+    }
+
+    /// The address the page fetches the list from, when this is the browser
+    /// edition's service.
+    pub fn page_list_url(&self) -> Option<&str> {
+        self.page.as_ref().map(|(_, u)| u.as_str())
     }
 
     /// A service that holds `index` already and cannot reach the network, with
@@ -277,7 +308,7 @@ impl PackageIndexService {
 
     /// Whether a worker is running (so the window should keep redrawing).
     pub fn is_busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.page_wait.is_some()
     }
 
     /// Whether the index is missing or older than a week: the window offers a
@@ -349,7 +380,15 @@ impl PackageIndexService {
 
     /// Starts a refresh from the mirror. Does nothing while a worker is busy.
     pub fn refresh(&mut self) {
-        if self.job.is_some() {
+        if self.job.is_some() || self.page_wait.is_some() {
+            return;
+        }
+        if let Some((fetch, url)) = &self.page {
+            self.loaded_once = true;
+            fetch.start(url);
+            self.page_wait = Some(url.clone());
+            self.status = Status::Refreshing { progress: None };
+            self.note = None;
             return;
         }
         self.loaded_once = true;
@@ -394,6 +433,9 @@ impl PackageIndexService {
 
     /// Asks the worker to stop; the refresh ends as cancelled and changes nothing.
     pub fn cancel(&mut self) {
+        if self.page_wait.take().is_some() {
+            self.status = Status::Idle;
+        }
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -402,6 +444,24 @@ impl PackageIndexService {
     /// Takes in what the worker has reported. Returns whether anything changed
     /// (so the window can redraw).
     pub fn poll(&mut self) -> bool {
+        if let (Some(url), Some((fetch, _))) = (self.page_wait.clone(), &self.page) {
+            if let Some(answer) = fetch.take(&url) {
+                self.page_wait = None;
+                let now = (self.clock)();
+                match answer.map_err(|e| format!("{url}: {e}")).and_then(|bytes| {
+                    refresh::index_from_names(&bytes, now).map_err(|e| e.to_string())
+                }) {
+                    Ok(index) => {
+                        self.searcher = Some(Searcher::new(&index));
+                        self.index = Some(index);
+                        self.status = Status::Idle;
+                        self.note = None;
+                    }
+                    Err(why) => self.status = Status::Failed(why),
+                }
+                return true;
+            }
+        }
         let Some(job) = &self.job else {
             return false;
         };
@@ -834,5 +894,62 @@ mod tests {
         );
         assert_eq!(s.search("", &Filters::default(), 10).len(), 4);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The browser edition: the page fetches the list, a frame later the
+    /// service holds it (names only), and a failed fetch is told, not stored.
+    #[test]
+    fn a_page_fetched_list_becomes_a_names_only_index() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        use std::rc::Rc;
+
+        type Files = Rc<RefCell<HashMap<String, std::result::Result<Vec<u8>, String>>>>;
+        struct Page(Files);
+        impl PageFetch for Page {
+            fn start(&self, _url: &str) {}
+            fn take(&self, url: &str) -> Option<std::result::Result<Vec<u8>, String>> {
+                self.0.borrow_mut().remove(url)
+            }
+        }
+        let files = Rc::new(RefCell::new(HashMap::new()));
+        let mut s = PackageIndexService::new(
+            None,
+            None,
+            Arc::new(rcraft_rpkg::refresh::Offline),
+            unix_now,
+        );
+        s.use_page_fetch(
+            Box::new(Page(files.clone())),
+            "https://repo.test/PACKAGES.gz",
+        );
+        assert_eq!(s.page_list_url(), Some("https://repo.test/PACKAGES.gz"));
+        s.refresh();
+        assert!(s.is_busy());
+        assert!(matches!(s.status(), Status::Refreshing { .. }));
+        // nothing has come yet
+        assert!(!s.poll());
+        assert!(s.is_busy());
+        files.borrow_mut().insert(
+            "https://repo.test/PACKAGES.gz".into(),
+            Ok(PACKAGES_GZ.to_vec()),
+        );
+        assert!(s.poll());
+        assert!(!s.is_busy());
+        assert_eq!(s.status(), &Status::Idle);
+        assert_eq!(s.search("", &Filters::default(), 10).len(), 4);
+        // a failed fetch is a message, and the list already held stays
+        s.refresh();
+        files.borrow_mut().insert(
+            "https://repo.test/PACKAGES.gz".into(),
+            Err("blocked".into()),
+        );
+        assert!(s.poll());
+        assert!(matches!(s.status(), Status::Failed(m) if m.contains("blocked")));
+        assert_eq!(s.search("", &Filters::default(), 10).len(), 4);
+        // cancelling stops the wait
+        s.refresh();
+        s.cancel();
+        assert!(!s.is_busy());
     }
 }
