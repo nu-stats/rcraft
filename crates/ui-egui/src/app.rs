@@ -583,6 +583,10 @@ impl App {
                 let mut index = PackageIndexService::for_machine(&Env::from_process());
                 // a snapshot that is no date is dropped on reading, so this cannot fail
                 let _ = index.set_snapshot(prefs.snapshot.as_deref());
+                // the browser edition finds packages on webR's own site
+                if let Some((fetch, url)) = crate::platform::package_list_fetch() {
+                    index.use_page_fetch(fetch, &url);
+                }
                 index
             },
             packages_window: PackagesWindow::default(),

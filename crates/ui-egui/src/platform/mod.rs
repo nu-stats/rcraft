@@ -96,6 +96,11 @@ pub(crate) trait Platform {
     /// edition (`lazy-fonts`) fetches them on the first ask.
     fn pdf_fonts() -> Result<bool, String>;
 
+    /// How the package list is downloaded when the page must do it (the browser
+    /// edition): the fetcher and the address of webR's own list. The desktop
+    /// downloads on a thread of its own, and answers `None`.
+    fn package_list_fetch() -> Option<(Box<dyn rcraft_engine::PageFetch>, String)>;
+
     /// Whether this edition keeps small things (preferences, the autosave)
     /// in the browser's own storage between visits. The desktop keeps files.
     fn store_kept() -> bool;
@@ -163,6 +168,11 @@ pub(crate) fn manual_pictures(
     names: &[&str],
 ) -> Option<std::collections::HashMap<String, Vec<u8>>> {
     Current::manual_pictures(names)
+}
+
+/// See [`Platform::package_list_fetch`].
+pub(crate) fn package_list_fetch() -> Option<(Box<dyn rcraft_engine::PageFetch>, String)> {
+    Current::package_list_fetch()
 }
 
 /// See [`Platform::pdf_fonts`].
