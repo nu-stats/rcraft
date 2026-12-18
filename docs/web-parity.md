@@ -65,6 +65,15 @@ installs them) and stay until the page is closed or reloaded.
 | Objects > Export table (a data frame as Word, web page, rich text, LaTeX, Excel or Markdown) | the system's save dialog; R writes it (`gt`, `openxlsx2`, `flextable`, `officer`) | "Suggest a name", R writes it, downloaded under that name; the four packages are fetched from webR's package site on the first press of the Install button | Limited | Checked with .docx (the file read back). The other kinds use the same code but were not written in the browser |
 | Help window: the manual's pictures (screenshots) | compiled into the program | downloaded from the site's own `manual/` folder the first time a page shows one, then kept | Same | The pages show the same pictures; a page shows its picture a moment after opening. The program is 3.9 MB smaller compressed. Saving the manual as PDF is not in the browser yet (the row above) and will need the pictures fetched first |
 
+## Packages
+
+| What | Desktop | Browser | Status | Notes |
+|---|---|---|---|---|
+| Packages > Find and install… (find a package, read about it, install) | searches CRAN's list on this computer (about 15 MB, from the mirror), with titles | searches webR's own list, fetched by the page from `repo.r-wasm.org` when the user presses Download (about 1 MB, 24,640 packages): names, versions and what each needs, no titles; kept until the page closes. Install asks "This will install", then webR fetches the browser build | Limited | The tab is called "Find packages". The mirror row, "Older versions" and the build filter are gone (webR has one kind of build). Checked with `praise`: found, installed, loaded |
+| Packages: Task views | CRAN's task views | a "Desktop only" card with the reason | Desktop only | CRAN's files cannot be read by a page, and webR has only part of CRAN |
+| Packages: Other sources (Bioconductor, r-universe, GitHub, a file on this computer) | builds from source | a "Desktop only" card with the reason | Desktop only | The browser's R cannot build a package from source. r-universe's browser builds may follow |
+| Packages: From another R | packages kept for another R version | a "Desktop only" card with the reason | Desktop only | A browser has one R |
+
 ## Big files, measured
 
 Measured with webR 0.6.1 in Chrome on Windows (see `plan/web-data-formats.md`, sections 10

@@ -88,6 +88,11 @@ pub(crate) trait Platform {
     /// answers with what to tell the user until they have come.
     fn pdf_fonts() -> Result<(), String>;
 
+    /// How the package list is downloaded when the page must do it (the browser
+    /// edition): the fetcher and the address of webR's own list. The desktop
+    /// downloads on a thread of its own, and answers `None`.
+    fn package_list_fetch() -> Option<(Box<dyn rcraft_engine::PageFetch>, String)>;
+
     /// Whether this edition keeps small things (preferences, the autosave)
     /// in the browser's own storage between visits. The desktop keeps files.
     fn store_kept() -> bool;
@@ -148,6 +153,11 @@ pub(crate) fn each_frame(engine: &Engine) {
 /// See [`Platform::manual_picture`].
 pub(crate) fn manual_picture(name: &str) -> Option<Vec<u8>> {
     Current::manual_picture(name)
+}
+
+/// See [`Platform::package_list_fetch`].
+pub(crate) fn package_list_fetch() -> Option<(Box<dyn rcraft_engine::PageFetch>, String)> {
+    Current::package_list_fetch()
 }
 
 /// See [`Platform::pdf_fonts`].

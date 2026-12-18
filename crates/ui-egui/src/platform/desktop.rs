@@ -62,6 +62,10 @@ impl Platform for Desktop {
         Ok(())
     }
 
+    fn package_list_fetch() -> Option<(Box<dyn rcraft_engine::PageFetch>, String)> {
+        None
+    }
+
     fn store_kept() -> bool {
         false
     }
