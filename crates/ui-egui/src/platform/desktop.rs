@@ -58,8 +58,12 @@ impl Platform for Desktop {
         None
     }
 
-    fn pdf_fonts() -> Result<(), String> {
-        Ok(())
+    fn manual_pictures(_names: &[&str]) -> Option<std::collections::HashMap<String, Vec<u8>>> {
+        Some(std::collections::HashMap::new())
+    }
+
+    fn pdf_fonts() -> Result<bool, String> {
+        Ok(true)
     }
 
     fn store_kept() -> bool {

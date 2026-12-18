@@ -82,11 +82,19 @@ pub(crate) trait Platform {
     /// first call starts the download and answers `None`, and the window is
     /// drawn again when it arrives. The desktop carries every picture.
     fn manual_picture(name: &str) -> Option<Vec<u8>>;
+    /// Every one of `names`, a picture the program does not carry, as PNG
+    /// bytes, for writing the manual as a PDF: `None` until all have come
+    /// (or failed; a missing one is left out), the first call starting the
+    /// downloads, and the window is drawn again when the last arrives. The
+    /// desktop carries them all, and answers at once with none.
+    fn manual_pictures(names: &[&str]) -> Option<std::collections::HashMap<String, Vec<u8>>>;
 
-    /// Whether the PDF writer has its fonts. The desktop carries them; the
-    /// browser edition (`lazy-fonts`) fetches them on the first ask, and
-    /// answers with what to tell the user until they have come.
-    fn pdf_fonts() -> Result<(), String>;
+    /// Whether the PDF writer has its fonts: `Ok(true)` when it has, `Ok(false)`
+    /// while they are on their way (the window is drawn again when they
+    /// arrive, so the caller asks again then), `Err` with what to tell the
+    /// user when they could not be had. The desktop carries them; the browser
+    /// edition (`lazy-fonts`) fetches them on the first ask.
+    fn pdf_fonts() -> Result<bool, String>;
 
     /// Whether this edition keeps small things (preferences, the autosave)
     /// in the browser's own storage between visits. The desktop keeps files.
@@ -150,8 +158,15 @@ pub(crate) fn manual_picture(name: &str) -> Option<Vec<u8>> {
     Current::manual_picture(name)
 }
 
+/// See [`Platform::manual_pictures`].
+pub(crate) fn manual_pictures(
+    names: &[&str],
+) -> Option<std::collections::HashMap<String, Vec<u8>>> {
+    Current::manual_pictures(names)
+}
+
 /// See [`Platform::pdf_fonts`].
-pub(crate) fn pdf_fonts() -> Result<(), String> {
+pub(crate) fn pdf_fonts() -> Result<bool, String> {
     Current::pdf_fonts()
 }
 

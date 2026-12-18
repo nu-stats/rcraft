@@ -36,7 +36,11 @@ impl Platform for Browser {
         pictures::get(name)
     }
 
-    fn pdf_fonts() -> Result<(), String> {
+    fn manual_pictures(names: &[&str]) -> Option<std::collections::HashMap<String, Vec<u8>>> {
+        pictures::all(names)
+    }
+
+    fn pdf_fonts() -> Result<bool, String> {
         fonts::ready()
     }
 
@@ -231,6 +235,65 @@ mod pictures {
 
     thread_local! {
         static SLOTS: RefCell<HashMap<String, Slot>> = RefCell::new(HashMap::new());
+    }
+
+    enum Kept {
+        Loading,
+        Got(Vec<u8>),
+        Failed,
+    }
+
+    thread_local! {
+        static KEPT: RefCell<HashMap<String, Kept>> = RefCell::new(HashMap::new());
+    }
+
+    /// All of `names` as PNG bytes for the manual's PDF, once every one has
+    /// come or failed (a failed one is left out, and the PDF shows its
+    /// caption alone); `None` until then. The first call starts the downloads.
+    pub(super) fn all(names: &[&str]) -> Option<HashMap<String, Vec<u8>>> {
+        let mut waiting = false;
+        for name in names {
+            let start = KEPT.with(|k| {
+                let mut k = k.borrow_mut();
+                if k.contains_key(*name) {
+                    return false;
+                }
+                k.insert((*name).to_string(), Kept::Loading);
+                true
+            });
+            if start {
+                let name = (*name).to_string();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let kept = match fetch(&format!("manual/{name}")).await {
+                        Ok(bytes) => Kept::Got(bytes),
+                        Err(why) => {
+                            web_sys::console::warn_1(
+                                &format!("manual picture {name}: {why}").into(),
+                            );
+                            Kept::Failed
+                        }
+                    };
+                    KEPT.with(|k| k.borrow_mut().insert(name, kept));
+                    // draw the window again, so the PDF is written
+                    super::super::files::wake();
+                });
+            }
+            KEPT.with(|k| {
+                waiting |= matches!(k.borrow().get(*name), Some(Kept::Loading) | None);
+            });
+        }
+        if waiting {
+            return None;
+        }
+        Some(KEPT.with(|k| {
+            k.borrow()
+                .iter()
+                .filter_map(|(n, v)| match v {
+                    Kept::Got(b) => Some((n.clone(), b.clone())),
+                    _ => None,
+                })
+                .collect()
+        }))
     }
 
     /// The picture's PNG, once it has come, and only once; the first call
@@ -545,12 +608,11 @@ mod fonts {
     }
 
     /// Whether the fonts are here. The first call starts fetching them; the
-    /// window is drawn again when they arrive, and a failed fetch is told
-    /// once (the next ask tries again).
-    pub(super) fn ready() -> Result<(), String> {
+    /// window is drawn again when they arrive
+    pub(super) fn ready() -> Result<bool, String> {
         match STATE.with(Cell::get) {
-            State::Ready => Ok(()),
-            State::Loading => Err("The PDF's fonts are loading; save again in a moment.".into()),
+            State::Ready => Ok(true),
+            State::Loading => Ok(false),
             State::Idle => {
                 if let Some(why) = FAILED.with(|f| f.borrow_mut().take()) {
                     return Err(format!(
@@ -587,7 +649,7 @@ mod fonts {
                     }
                     super::super::files::wake();
                 });
-                Err("The PDF's fonts are loading; save again in a moment.".into())
+                Ok(false)
             }
         }
     }
