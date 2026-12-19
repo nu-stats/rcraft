@@ -44,6 +44,11 @@ pub const BOOTSTRAP_R: &str = include_str!("bootstrap.R");
 /// at R's console after the bootstrap, see [`console_start_lines`]).
 pub const POOL_R: &str = include_str!("pool.R");
 
+/// P8.5 phase 5a: faster permutation tests in the browser edition (typed at
+/// R's console after [`POOL_R`]; the loop the Permutation test dialog writes
+/// is answered with the same shuffles, computed in blocks or by the helpers).
+pub const PERMUTE_R: &str = include_str!("permute.R");
+
 /// P8.5 phase 5a: what each helper R is given at its console when the pool
 /// starts (after `.rcraft_pool_token` is set to the pool's token).
 pub const POOL_HELPER_R: &str = include_str!("pool_helper.R");
@@ -208,6 +213,7 @@ pub fn console_start_lines(token: &str) -> Vec<String> {
     lines.push(EVAL_SRC.to_string());
     // the helpers' R code (P8.5 phase 5a), once the bootstrap's functions exist
     lines.extend(console_eval_lines(POOL_R));
+    lines.extend(console_eval_lines(PERMUTE_R));
     lines
 }
 
@@ -616,7 +622,7 @@ mod tests {
             .count();
         assert_eq!(
             pieces_sent,
-            pieces(BOOTSTRAP_R).count() + pieces(POOL_R).count()
+            pieces(BOOTSTRAP_R).count() + pieces(POOL_R).count() + pieces(PERMUTE_R).count()
         );
     }
 
@@ -654,6 +660,7 @@ mod tests {
     fn the_pool_scripts_fit_the_console() {
         for lines in [
             console_eval_lines(POOL_R),
+            console_eval_lines(PERMUTE_R),
             console_eval_lines(POOL_HELPER_R),
         ] {
             assert!(lines.iter().all(|l| l.len() < 4096));

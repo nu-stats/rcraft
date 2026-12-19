@@ -1409,3 +1409,98 @@ fn permutation_within_strata_coefficients_and_one_sided() {
     bad.set_list("z", vec!["z".into()]);
     assert!(PERMUTATION_TEST.generate(&ctx, &bad, Style::Base).is_err());
 }
+
+/// P8.5 phase 5a: the browser edition answers the permutation loops with
+/// `permute.R` (blocks of shuffles, or helpers). Here, on desktop R, the same
+/// dialogs are run without and with that script (the helpers' chunks run in
+/// line, through a serialize round trip): the p-value, the statistic and the
+/// seed afterwards are the same, and the replicates are the loop's (to 1e-13
+/// for the means, which are summed another way; to the last digit for the
+/// medians, the correlation and the coefficient).
+#[test]
+fn browser_permutation_loops_match_the_plain_loop() {
+    let Some(mut e) = engine() else { return };
+    settle(&mut e);
+    if !versions(&mut e) {
+        return;
+    }
+    define(&mut e, MAKE_B);
+    let ctx = pts_context();
+    // (name, statistic, other predictors, strata, exact replicates)
+    let cases: [(&str, &str, &[&str], &str, bool); 8] = [
+        ("m", "means", &[], "", false),
+        ("d", "medians", &[], "", true),
+        ("r", "correlation", &[], "", true),
+        ("c", "coefficient", &["z"], "", true),
+        ("ms", "means", &[], "s", false),
+        ("ds", "medians", &[], "s", true),
+        ("rs", "correlation", &[], "s", true),
+        ("cs", "coefficient", &["z"], "s", true),
+    ];
+    let go = |e: &mut Engine, tag: &str| {
+        for (name, stat, z, strata, _) in cases {
+            let (v, w) = if stat == "means" || stat == "medians" {
+                ("y", "g")
+            } else {
+                ("y", "x")
+            };
+            let save = format!("{tag}_{name}");
+            let mut set = vec![
+                ("statistic", stat),
+                ("v", v),
+                ("w", w),
+                ("reps", "3000"),
+                ("seed", "11"),
+                ("save", save.as_str()),
+            ];
+            if !strata.is_empty() {
+                set.push(("strata", strata));
+            }
+            let text = perm(e, &ctx, &set, z);
+            assert!(text.contains("3000 random permutations"), "{name}: {text}");
+            define(e, &format!("seed_{tag}_{name} <- .Random.seed"));
+        }
+    };
+    go(&mut e, "a");
+    define(
+        &mut e,
+        "if (!'rcraft:session' %in% search()) attach(NULL, name = 'rcraft:session'); \
+         options(rcraft.pool.local = TRUE)",
+    );
+    define(&mut e, rcraft_rproto::PERMUTE_R);
+    go(&mut e, "b");
+    for (name, _, _, _, exact) in cases {
+        let tol = if exact { "0" } else { "1e-13" };
+        holds(
+            &mut e,
+            &[
+                format!("identical(seed_a_{name}, seed_b_{name})"),
+                format!("identical(a_{name}$p.value, b_{name}$p.value)"),
+                format!("identical(a_{name}$statistic, b_{name}$statistic)"),
+                format!("length(b_{name}$replicates) == 3000"),
+                format!("isTRUE(all.equal(a_{name}$replicates, b_{name}$replicates, tolerance = {tol}))"),
+            ],
+        );
+    }
+    // every one of the eight was answered by the script, not by base R
+    holds(
+        &mut e,
+        &[
+            "identical(get('.rcraft_permute_hits', envir = as.environment('rcraft:session')), 8L)"
+                .into(),
+        ],
+    );
+    // any other call of replicate is base R's own, draws and all
+    holds(
+        &mut e,
+        &[
+            "identical({ set.seed(7); replicate(6, runif(2)) }, { set.seed(7); base::replicate(6, runif(2)) })".into(),
+            "identical({ f <- function(k) replicate(3, k + runif(1)); set.seed(2); f(10) }, \
+             { f <- function(k) base::replicate(3, k + runif(1)); set.seed(2); f(10) })"
+                .into(),
+            "identical({ set.seed(3); replicate(4, 1:2, simplify = FALSE) }, \
+             base::replicate(4, 1:2, simplify = FALSE))"
+                .into(),
+        ],
+    );
+}
