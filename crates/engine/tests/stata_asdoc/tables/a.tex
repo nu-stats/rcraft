@@ -1,0 +1,65 @@
+\documentclass[a3paper,landscape]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{booktabs}
+\usepackage{geometry}
+\begin{document}
+
+\begin{table}[htbp]
+\centering
+Table R\textsuperscript{2} here\par\medskip
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Variable} & \textbf{Obs} & \textbf{Mean} & \textbf{Std. Dev.} & \textbf{Min} & \textbf{Max} \\
+\midrule
+\textit{x} & 4 & 2.5 & 1.291 & 1 & 4 \\
+\textit{y} & 4 & 3.75 & 1.936 & 1.5 & 6 \\
+\bottomrule
+\end{tabular}
+\par\smallskip{\footnotesize \textit{First note}}
+\end{table}
+
+\begin{table}[htbp]
+\raggedright
+\textit{Descriptive Statistics}\par\medskip
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccccc}
+\toprule
+Variable & Obs & Mean & Std. Dev. & Min & Max \\
+\midrule
+x & 4 & 2.5 & 1.291 & 1 & 4 \\
+y & 4 & 3.75 & 1.936 & 1.5 & 6 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\section*{Head one}
+
+\begin{center}\LARGE\bfseries Doc title\end{center}
+
+\clearpage
+
+\begin{table}[htbp]
+\raggedleft
+Descriptive Statistics\par\medskip
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccccc}
+\toprule
+Variable & Obs & Mean & Std. Dev. & Min & Max \\
+\midrule
+x & 4 & 2.5 & 1.291 & 1 & 4 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+Descriptive Statistics\par\medskip
+\begin{tabular}{lccccc}
+\toprule
+Variable & Obs & Mean & Std. Dev. & Min & Max \\
+\midrule
+y & 4 & 3.75 & 1.936 & 1.5 & 6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

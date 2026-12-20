@@ -30,6 +30,7 @@ mod anova;
 mod anovaplot;
 mod areg;
 mod arima;
+mod asdoc;
 mod betareg;
 mod boxcox;
 mod censored;
@@ -1653,6 +1654,7 @@ fn helper_code(name: &str) -> &'static str {
         "stata_outfile" => outfiles::OUTFILE_HELPER,
         "stata_snapshot" => snapshot::SNAPSHOT_HELPER,
         "stata_putdoc" => putdoc::PUTDOC_HELPER,
+        "stata_asdoc" => asdoc::ASDOC_HELPER,
         "stata_dyndoc" => dyndoc::DYNDOC_HELPER,
         "stata_xpt" => xport::XPORT_HELPER,
         "stata_fdasave" => xport::FDASAVE_HELPER,
@@ -3632,6 +3634,7 @@ impl Session {
             "fdause" => self.fdause(c, &opts, out),
             "putexcel" => self.putexcel(c, &opts, out),
             "putdocx" | "putpdf" => self.putdoc(c, &opts, out),
+            "asdoc" | "asdocx" => self.asdoc(c, out),
             "markdown" => self.markdown(c, &opts, out),
             // query shows Stata's settings, which R does not have
             "query" => {
