@@ -1429,11 +1429,11 @@ fn browser_permutation_loops_match_the_plain_loop() {
     // (name, statistic, other predictors, strata, exact replicates)
     let cases: [(&str, &str, &[&str], &str, bool); 8] = [
         ("m", "means", &[], "", false),
-        ("d", "medians", &[], "", true),
+        ("d", "medians", &[], "", false),
         ("r", "correlation", &[], "", true),
         ("c", "coefficient", &["z"], "", true),
         ("ms", "means", &[], "s", false),
-        ("ds", "medians", &[], "s", true),
+        ("ds", "medians", &[], "s", false),
         ("rs", "correlation", &[], "s", true),
         ("cs", "coefficient", &["z"], "s", true),
     ];
@@ -1470,6 +1470,10 @@ fn browser_permutation_loops_match_the_plain_loop() {
     define(&mut e, rcraft_rproto::PERMUTE_R);
     go(&mut e, "b");
     for (name, _, _, _, exact) in cases {
+        // means are summed in another order, and a median of two middle values is mean() of them
+        // in the plain loop: on Apple silicon R has no extended precision in mean(), so its
+        // last digit can differ from the plain sum of the two over 2 (Windows, Linux and the
+        // browser agree to the digit); correlations and coefficients are the same code both ways
         let tol = if exact { "0" } else { "1e-13" };
         holds(
             &mut e,
@@ -1488,6 +1492,17 @@ fn browser_permutation_loops_match_the_plain_loop() {
         &[
             "identical(get('.rcraft_permute_hits', envir = as.environment('rcraft:session')), 8L)"
                 .into(),
+        ],
+    );
+    // a loop in the workspace itself (data the helpers could not see) is left to base R
+    holds(
+        &mut e,
+        &[
+            "identical({ y <- pts$y; n <- length(y); second <- factor(pts$g) == levels(factor(pts$g))[2]; stat <- function(s) mean(y[s]) - mean(y[!s]); \
+             set.seed(5); replicate(300, stat(sample(second))) }, \
+             { set.seed(5); base::replicate(300, stat(sample(second))) })"
+                .into(),
+            "identical(get('.rcraft_permute_hits', envir = as.environment('rcraft:session')), 8L)".into(),
         ],
     );
     // any other call of replicate is base R's own, draws and all

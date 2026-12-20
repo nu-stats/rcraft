@@ -13,7 +13,8 @@
 #     them, so the seed ends where desktop R's ends;
 #   - the difference of means, the difference of medians and the correlation
 #     are then computed for a whole block in one call (the means to within
-#     1e-15 of the loop, the median and the correlation to the last digit);
+#     1e-15 of the loop; the correlation to the last digit; the median to the last digit
+#     where R's mean() has extended precision, one digit off on Apple silicon);
 #   - a regression coefficient is a model fit per shuffle: the helpers (pool.R)
 #     take chunks of the shuffles, each starting from the seed state the
 #     chunk would have in the plain loop.
@@ -111,6 +112,9 @@ local({
     if (is.na(shape)) return(NULL)
     if (!is.numeric(reps) || length(reps) != 1L || is.na(reps) || reps < 2 || reps > 2e9) return(NULL)
     reps <- as.integer(reps)
+    # the dialog writes its loop inside local(): a loop in the workspace itself has data the
+    # helpers could not see (a closure sent to them carries its own environment, not the workspace)
+    if (identical(env, globalenv())) return(NULL)
     stat <- get0("stat", envir = env, inherits = FALSE)
     if (!is.function(stat) || !identical(environment(stat), env)) return(NULL)
     kind <- names(stats_known)[match(key(stat), stats_known)]
