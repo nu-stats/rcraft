@@ -220,6 +220,16 @@ fn writing(source: Source, code: String, path: PathBuf) -> Action {
     }
 }
 
+/// What an offer's install runs again once it has worked.
+#[derive(Clone)]
+enum Rerun {
+    /// An R command, as it was run.
+    R(Source, String),
+    /// A Stata-mode line, translated again in turn (the translator went back
+    /// to before it when R stopped there).
+    Stata(Source, String),
+}
+
 /// What a click or key asks for; collected while drawing, done afterwards,
 /// so drawing never needs the engine mutably.
 enum Action {
@@ -231,7 +241,7 @@ enum Action {
     /// Results; then, if given, run that command again.
     InstallNeeded {
         package: String,
-        rerun: Option<(Source, String)>,
+        rerun: Option<Rerun>,
     },
     /// A click on the card under an error that names something R could not
     /// find (P8.7e).
@@ -2543,7 +2553,7 @@ impl App {
 
     /// An install started from an offer in Results has ended: if it worked,
     /// note it and run the command again when that was asked for.
-    fn follow_offered_install(&mut self) {
+    fn follow_offered_install(&mut self, ctx: &egui::Context) {
         let Some((id, package, rerun)) = self.offers.running.clone() else {
             return;
         };
@@ -2556,10 +2566,17 @@ impl App {
             Some(Outcome::Ok) => {
                 self.offers.running = None;
                 self.offers.done.push((package, id));
-                if let Some((source, code)) = rerun {
-                    if let Err(e) = engine.submit(source, &code) {
-                        self.message = Some(e.to_string());
+                match rerun {
+                    Some(Rerun::R(source, code)) => {
+                        if let Err(e) = engine.submit(source, &code) {
+                            self.message = Some(e.to_string());
+                        }
                     }
+                    // through the Stata path, so the line is translated afresh
+                    Some(Rerun::Stata(source, text)) => {
+                        self.perform(ctx, Action::SubmitStata(source, text));
+                    }
+                    None => {}
                 }
             }
             // R's messages in Results say why
@@ -2753,7 +2770,7 @@ impl App {
         self.poll(ctx);
         self.autosave_step(ctx);
         self.workspace_step(ctx);
-        self.follow_offered_install();
+        self.follow_offered_install(ctx);
         self.follow_downloads();
         self.follow_project_zip();
         self.follow_errors();
@@ -4695,10 +4712,17 @@ fn results_list(
                 let from_install =
                     entry.is_some_and(|e| e.source == Source::Menu("Packages > Install".into()));
                 if !from_install {
-                    // a Stata block's code is not R to run again as it is
-                    let rerun = entry
-                        .filter(|_| !as_stata)
-                        .map(|e| (e.source.clone(), e.code.clone()));
+                    // a Stata block's code is not R to run again as it is: its
+                    // one Stata line is sent again, to be translated afresh
+                    let rerun = entry.and_then(|e| {
+                        if !as_stata {
+                            Some(Rerun::R(e.source.clone(), e.code.clone()))
+                        } else {
+                            stata_mode::parts(&e.code)
+                                .and_then(|p| single_stata_line(&p))
+                                .map(|line| Rerun::Stata(e.source.clone(), line))
+                        }
+                    });
                     let offer = Offer {
                         command: block.command,
                         package: &package,
@@ -4725,14 +4749,14 @@ struct InstallOffers {
 
 /// An install started from an offer: its command, the package, and the
 /// command (with where it came from) to run again once it has worked.
-type OfferedInstall = (CommandId, String, Option<(Source, String)>);
+type OfferedInstall = (CommandId, String, Option<Rerun>);
 
 /// One command's offer.
 struct Offer<'a> {
     command: CommandId,
     package: &'a str,
     need: Need,
-    rerun: Option<(Source, String)>,
+    rerun: Option<Rerun>,
 }
 
 /// The package a command's output says must be installed, if any: in its
@@ -4761,6 +4785,36 @@ fn offer_install_code(package: &str, library: Option<&str>) -> String {
             "The package {package} could not be installed; R's messages above say why."
         )),
     )
+}
+
+/// Where an offer's install comes from, as the card says it: CRAN into
+/// RCraft's own library on a computer; webR's package site, kept for this
+/// page's R only, in a browser (a reload starts without it).
+fn offer_source_note(from_cran: bool) -> &'static str {
+    if from_cran {
+        "RCraft can install it from CRAN (with the packages it needs) into RCraft's own \
+         library. The install runs as a command, so it shows here and in the log."
+    } else {
+        "RCraft can download it from webR's package site (with the packages it needs). It is \
+         kept until this page is closed or reloaded, then asked for again. The install runs \
+         as a command, so it shows here and in the log."
+    }
+}
+
+/// The one Stata line a Stata-mode command was made from, when it was one
+/// line that translated: the line to send again after an install. A command
+/// of several lines, or one with a line that was not translated, is not run
+/// again by itself.
+fn single_stata_line(parts: &[stata_mode::Part]) -> Option<String> {
+    use stata_mode::Part;
+    let mut lines = parts.iter().filter_map(|p| match p {
+        Part::Stata(s) => Some(s),
+        _ => None,
+    });
+    let line = lines.next()?;
+    let one = lines.next().is_none();
+    let whole = !parts.iter().any(|p| matches!(p, Part::Refused(_)));
+    (one && whole).then(|| line.clone())
 }
 
 /// Says what a command needs and offers to install it, with or without
@@ -4812,12 +4866,9 @@ fn install_offer(
             return;
         }
         ui.label(
-            RichText::new(
-                "RCraft can install it from CRAN (with the packages it needs) into RCraft's own \
-                 library. The install runs as a command, so it shows here and in the log.",
-            )
-            .small()
-            .color(pal.dim),
+            RichText::new(offer_source_note(crate::platform::installs_from_cran()))
+                .small()
+                .color(pal.dim),
         );
         let free = !busy && offers.running.is_none();
         ui.horizontal(|ui| {
@@ -7361,7 +7412,7 @@ display sw7b * 10";
         app.offers.running = Some((
             id,
             "zzpkgq".into(),
-            Some((Source::Typed, "ran_again <- TRUE".into())),
+            Some(Rerun::R(Source::Typed, "ran_again <- TRUE".into())),
         ));
         assert!(frames_until(&mut app, &ctx, |a| a.offers.running.is_none()
             && a.is_settled()));
@@ -7376,7 +7427,7 @@ display sw7b * 10";
         app.offers.running = Some((
             id,
             "other".into(),
-            Some((Source::Typed, "not_run <- TRUE".into())),
+            Some(Rerun::R(Source::Typed, "not_run <- TRUE".into())),
         ));
         assert!(frames_until(&mut app, &ctx, |a| a.offers.running.is_none()
             && a.is_settled()));
@@ -7385,6 +7436,65 @@ display sw7b * 10";
             .engine()
             .and_then(|e| e.history().entries().last().map(|h| h.code.clone()));
         assert_eq!(last.as_deref(), Some("stop('no')"));
+    }
+
+    #[test]
+    fn only_a_single_translated_stata_line_is_run_again_after_an_install() {
+        use stata_mode::Part;
+        let one = vec![
+            Part::Helpers("# helpers".into()),
+            Part::Stata("sum mpg".into()),
+            Part::R("stata_summarize(x)".into()),
+            Part::Note("a note".into()),
+        ];
+        assert_eq!(single_stata_line(&one).as_deref(), Some("sum mpg"));
+        // several lines (a do-file run): not sent again by itself
+        let two = vec![Part::Stata("sum mpg".into()), Part::Stata("sum wt".into())];
+        assert_eq!(single_stata_line(&two), None);
+        // a line that was not translated did not run
+        let refused = vec![Part::Stata("foo".into()), Part::Refused("no".into())];
+        assert_eq!(single_stata_line(&refused), None);
+        assert_eq!(single_stata_line(&[]), None);
+    }
+
+    #[test]
+    fn the_install_card_says_where_the_package_comes_from() {
+        assert!(offer_source_note(true).contains("CRAN"));
+        let web = offer_source_note(false);
+        assert!(web.contains("webR's package site"), "{web}");
+        assert!(web.contains("closed or reloaded"), "{web}");
+        assert!(!web.contains("CRAN"), "{web}");
+    }
+
+    #[test]
+    fn a_stata_line_runs_again_through_stata_after_the_install_worked() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        if !app.is_ready() {
+            eprintln!("skipped: R did not start");
+            return;
+        }
+        let id = submit_now(&mut app, "invisible(1)");
+        app.offers.running = Some((
+            id,
+            "zzpkgq".into(),
+            Some(Rerun::Stata(Source::Typed, "display 7".into())),
+        ));
+        assert!(frames_until(&mut app, &ctx, |a| a.offers.running.is_none()
+            && a.stata.after.is_none()
+            && a.is_settled()));
+        assert_eq!(app.offers.done, vec![("zzpkgq".to_string(), id)]);
+        // the new command is the Stata line, translated afresh (not R's text)
+        let last = app
+            .engine()
+            .and_then(|e| e.history().entries().last().map(|h| h.code.clone()))
+            .unwrap_or_default();
+        let parts = stata_mode::parts(&last).unwrap_or_default();
+        assert!(
+            parts.contains(&stata_mode::Part::Stata("display 7".into())),
+            "{last}"
+        );
     }
 
     #[test]
