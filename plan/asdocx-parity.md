@@ -14,6 +14,15 @@ FM1–FM5, S1–S3, E1–E3) and `plan/stata/asdoc.md` (the behavior notes).
 This file does not repeat that list. It says how RCraft builds each part,
 in which order, and what differs.
 
+**The files must be indistinguishable** (owner, 2026-12-19: "they have to
+be indistinguishable"). The same do-file on the same data writes the same
+file, byte for byte, in StatCraft, RCraft desktop and RCraft in the
+browser. That is possible because StatCraft's files carry nothing that
+changes from run to run: its Word and Excel files are zip archives of
+stored (uncompressed) parts, every part dated 1 January 2026, with no
+author, program name or time inside. RCraft writes exactly those bytes.
+The only differences allowed are listed by name in section 2.6.
+
 ## 1. Rules that apply
 
 - **Clean room.** asdocx is commercial. Only its public web pages are
@@ -44,7 +53,7 @@ in which order, and what differs.
 | Reading the line | `crates/statatr/src/data_r/asdoc/` (new folder, Rust) | Splits `asdoc cmd ..., opts` into asdoc's options and the command's options (StatCraft's rule: any option asdoc does not know goes to the command); checks each option; translates the inner command as usual; then adds one call to the R helper. `bysort g:` before `asdoc` runs the pair per group |
 | The document | R helper (`stata_ad`), shipped as text in the same folder, like `PUTDOC_HELPER` | One document per file name in the R session: blocks (paragraph, table, picture, page break) and the page setup. A table is a grid of cells; each cell holds pieces of text (bold, italic, superscript, subscript), alignment, spans and rules |
 | The tables | R helper, one function per kind | `summarize`, `tabulate`, `correlate`, `ttest`, regressions, and so on. Each reads `stata_r`, `stata_e` or the data, and formats the numbers (`dec()`, `tzok`, `c#_dec()`, `format()`, stars) by StatCraft's rules |
-| The writers | R helper | `.docx`, `.rtf`/`.doc`, `.xlsx`, `.html`, `.tex`, `.md` (section 2.2). After each `asdoc` line the whole file is written again from the document |
+| The writers | R helper | `.docx`, `.rtf`/`.doc`, `.xlsx`, `.html`, `.tex`, `.md`, each a line-by-line port of StatCraft's writer, so the bytes are the same (section 2.2). After each `asdoc` line the whole file is written again from the document |
 | Screen | statatr | The command's own output (unless `hide`), then `Click to Open File:  name`. On the desktop the name is a link that opens the file; in the browser it downloads it |
 | Help and Tab | `differences/asdoc.rs`, `complete/asdoc.rs` (+ `asdocx` aliases), `verified/asdoc.rs` | Each option is listed for Tab completion in Stata mode, as for every other command |
 
@@ -54,24 +63,33 @@ paths the engine already has for `putdocx` and the Visualizations shelf.
 
 ### 2.2 Which code writes the files (owner's decision QR1)
 
-Decided (owner, 2026-12-19: "Yes, own writers"): **RCraft's own writers in the R helper**, the same way
-`putdocx` already writes Word files (`data_r/putdoc.rs` writes the parts
-and zips them with `zip`):
+Decided (owner, 2026-12-19: "Yes, own writers"): **RCraft's own writers
+in the R helper**, the way `putdocx` already writes Word files. To make
+the files indistinguishable, each writer is a port of StatCraft's
+(`crates/report/src/write.rs` and `crates/dta/src/zip/`, our own code),
+part by part and byte by byte:
 
-- `.docx`: the Word parts written by the helper. The XML follows
-  StatCraft's Word writer (`crates/report/src/write.rs`, our own code), so
-  the two apps write the same file. One shared set of Word parts serves
-  both `putdocx` and asdoc, which also makes `putdocx append` (F10) easy.
-- `.xlsx`: `openxlsx2`, as `putexcel` uses (already pinned and in CI, and
-  checked in the browser).
-- `.rtf`, `.html`, `.tex`, `.md`: plain text, written by the helper.
+- `.docx`: the same parts in the same order, the same XML text (styles,
+  page setup, tables, runs), zipped as StatCraft does: stored entries, the
+  fixed date, the same headers. The helper writes the zip itself, with its
+  own CRC-32 in base R, so it needs no package (not `zip`, whose archives
+  are compressed and dated).
+- `.xlsx`: the same way, a port of StatCraft's own Excel writer. Not
+  `openxlsx2`: its workbook parts differ from StatCraft's.
+- `.rtf`/`.doc`, `.html`, `.tex`, `.md`: the same text, the same line
+  endings and the same escapes as StatCraft's writers.
+- Number formatting (`dec()`, `tzok`, `format(%fmt)`, `c#_disfmt()`) is a
+  port of StatCraft's rules too, so a number's text is the same.
+
+`putdocx` keeps its own Word parts for now (they follow Stata's file, not
+asdoc's). `putdocx append` of an asdoc file (F10) is planned in P2C.17n.
 
 Why not `officer` and `flextable` (which RCraft's Export table and Save
 report use): their Word template has other style names and page sizes, so
 the file would not match StatCraft's. `flextable` cannot be installed on
 the macOS CI runner (its `gdtools` will not build there), so the tests
 could not run on macOS. In the browser they mean about 35 packages fetched
-on the first save. The recommended way needs only `zip` and `openxlsx2`.
+on the first save. The chosen way needs no package at all.
 
 ### 2.3 In the browser
 
@@ -81,11 +99,8 @@ most of asdoc works there without new code. What the browser needs:
 - The written file goes to the project's storage, and `Click to Open File`
   becomes a download of the latest version. Each `asdoc` line rewrites the
   stored file, so appends keep working through a do-file.
-- `zip` and `openxlsx2` come from webR's package site on first use, with
-  the usual install prompt. `openxlsx2` is already checked there (Export
-  table); `zip` is checked in P2C.17w, and if webR has no build of it the
-  helper writes the Word zip with R's own `utils::zip` route or a small
-  stored-zip writer of its own.
+- No package to fetch: the writers are base R, so the browser writes the
+  same bytes as the desktop.
 - Pictures (asdoc with a graph command) use R's `png()` device, which the
   Visualizations shelf already uses in the browser.
 - Saved defaults (S2) and the kept copy of each document (F4) live in the
@@ -123,16 +138,43 @@ and apply to RCraft unchanged:
 - The numbers inside the tables come from commands Stata mode already
   matches to Stata (summarize, tabulate, correlate, ttest, regress ...), so
   they need no new corpus.
-- **Parity check by hand.** StatCraft's repository is private, so CI
-  cannot compare the two apps. At the end of each phase a short local
-  script runs the same do-files in StatCraft and RCraft and compares the
-  cell text of the files they write. Its result goes in the phase's status
+- **The same bytes, checked in CI.** For each test do-file, StatCraft
+  writes the expected files (`.docx`, `.xlsx`, `.rtf`, `.html`, `.tex`,
+  `.md`). They are our own program's output on made-up data, so they go
+  into RCraft's tests (`crates/engine/tests/asdoc/`). RCraft's test runs
+  the same do-file and compares the whole file, byte for byte; on a
+  difference it names the part and the first differing line. The same
+  files are checked in webR in P2C.17w and the browser checks after it.
+- **When StatCraft changes its output**, the expected files are written
+  again from StatCraft and RCraft follows in the same phase, so the two
+  never drift. A local script does both runs and says which files changed.
+- Test data are chosen so no number sits on a rounding tie at the
+  decimals shown: R and StatCraft agree with Stata to far more digits than
+  a table shows, but a value like 0.0005 at `dec(3)` could round either way.
+- At the end of each phase a short local
+  script also runs the phase's do-files in StatCraft and RCraft and compares the
+  files they write. Its result goes in the phase's status
   note; the script and the files stay out of the repo.
 - Word is checked by eye for what tests cannot see (StatCraft's list in its
   section 4).
 - The free community `asdoc` (SSC) could be run in the licensed Stata 19
   to compare the features the two share. That needs the owner's yes to
   install it (QR3).
+
+### 2.6 What may differ (the full list)
+
+- **Pictures.** asdoc with a graph command (P2C.17i) puts the graph in
+  the file. StatCraft draws its graphs itself; RCraft's are drawn by R. The
+  picture's size and place in the file are the same, its pixels are not.
+- **Numbers from a different program.** Where R's result and StatCraft's
+  differ in a digit the table shows (a model that converges to a slightly
+  different point), the cell shows R's number, as everywhere in Stata mode.
+  The tests use data where this does not happen.
+- **Commands RCraft cannot translate.** The `asdoc` line is refused with a
+  reason, so no file is written for it.
+
+Nothing else: not the parts, the order, the styles, the fonts, the page,
+the dates in the zip or the line endings.
 
 ## 3. Phases
 
@@ -144,10 +186,10 @@ StatCraft's first pass.
 
 | Task | What | StatCraft | Rows | Effort |
 |---|---|---|---|---|
-| P2C.17a | The document and its writers: `.docx`, `.rtf`/`.doc`, `.xlsx`, `.html`, `.tex`, `.md`; `save()` (with `.docx` when no extension), `replace`/append, `myfile.docx`, defaults by name, `title()`, `notes()`, `text()` with `\b` `\i` `\par`, `fs()`, `font()`, `Click to Open File`, `hide`, `cmd`. The shared Word parts with `putdocx` | base + P5.6a | F1–F3, F11, F12, P1, P4, P8, X1, Q1, Q6 | M |
+| P2C.17a | The document and its writers: `.docx`, `.rtf`/`.doc`, `.xlsx`, `.html`, `.tex`, `.md`; `save()` (with `.docx` when no extension), `replace`/append, `myfile.docx`, defaults by name, `title()`, `notes()`, `text()` with `\b` `\i` `\par`, `fs()`, `font()`, `Click to Open File`, `hide`, `cmd`. The stored-zip writer with its CRC-32 in base R; the first expected files from StatCraft and the byte-for-byte test | base + P5.6a | F1–F3, F11, F12, P1, P4, P8, X1, Q1, Q6 | M |
 | P2C.17b | Tables of data: `sum` (detail, `stat()`, `by()`, `bys:`), `tabstat`, `cor`/`pwcorr` with stars, `tab` one- and two-way and `tab1`, `ttest` (with `rowappend`), `list`, `wmat`/`matrix()`, `table` one- and two-way, `row()`; `dec()`, `tzok`, `label`, `setstars()`, `nostars` | base | C1, C2, C3 (part), C4 (part), C10 (part), C12, C13, C26, N1, N2, N8, N9 | M |
 | P2C.17c | Regressions: detailed, `nest` (with `cnames()`, `add()`, `keep()`, `drop()`, `stat()`, `reset`) and `wide`, for regress, logit, probit, poisson, nbreg and the others StatCraft's base had | base | R2, R7, R9–R11, R19, R20 | M |
-| P2C.17w | **Browser:** the file to project storage and a download, packages from webR's site, `Click to Open File` as a download; the a–c tests run in webR | web plan 5b | — | S |
+| P2C.17w | **Browser:** the file to project storage and a download, `Click to Open File` as a download; the a–c byte-for-byte tests run in webR | web plan 5b | — | S |
 | P2C.17d | Page setup: landscape/portrait, `paper()`, `table_layout()`, `table_align()`, `pagebreak()`, `dfont()` vs `font()`, `title_bold()`/`title_italic()`, `fs_title()`, `\cr` | P5.6b | P2–P10 | M |
 | P2C.17e | Numbers: `c#_dec()`, `c#_tzok`, `c#_disfmt()`, `format(%fmt)`, `dect()`, numbered columns on screen | P5.6c | N3–N7, N10 | S |
 | P2C.17f | Text: `\super`/`\sub` (in cells too), `h1`–`h9`, `title`, `linebreak`, the missing-bracket mend | P5.6d | X2–X5 | S |
