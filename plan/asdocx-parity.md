@@ -54,7 +54,7 @@ paths the engine already has for `putdocx` and the Visualizations shelf.
 
 ### 2.2 Which code writes the files (owner's decision QR1)
 
-Recommended: **RCraft's own writers in the R helper**, the same way
+Decided (owner, 2026-12-19: "Yes, own writers"): **RCraft's own writers in the R helper**, the same way
 `putdocx` already writes Word files (`data_r/putdoc.rs` writes the parts
 and zips them with `zip`):
 
@@ -169,12 +169,12 @@ RCraft reaches a phase first, its notes go back to StatCraft the same way.
 Each phase: its own PR, its rows in `plan/status.d/P2C.17<x>.md`, the
 coverage list updated, local `cargo xtask ci` before the push.
 
-## 4. Owner's decisions needed
+## 4. Owner's decisions
 
-- **QR1. Who writes the files.** Recommended: RCraft's own writers in the
-  R helper (section 2.2), so the files match StatCraft's and the tests run
-  on all three CI systems and in the browser. The other way: `officer` and
-  `flextable`, less code but a different-looking file and no macOS tests.
+- **QR1. Who writes the files: decided** (owner, 2026-12-19, "Yes, own
+  writers"). RCraft's own writers in the R helper (section 2.2), so the
+  files match StatCraft's and the tests run on all three CI systems and in
+  the browser. Not `officer` and `flextable`.
 - **QR2. asdoc for R mode too?** This plan covers Stata mode, which is
   where `asdoc` lines are typed. R users could also get an R function
   (for example `asdoc(lm(y ~ x), save = "results.docx")`) that writes
