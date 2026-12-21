@@ -6,9 +6,14 @@
 //!
 //! - `text.do` runs line by line through the translator and R, as the do-file
 //!   window does, and every file it writes must equal `stata_asdoc/text/`.
-//! - The tables of `tables.do` come with P2C.17b, but the writers already
-//!   write tables: the same document is built here in R, cell by cell, and
-//!   written in all six formats, which must equal `stata_asdoc/tables/`.
+//! - `data.do` (P2C.17b) makes tables of data in each format: summarize,
+//!   tabstat, correlate and pwcorr, tabulate and tab1, ttest, list, wmat,
+//!   asdoc's table and row(), under bysort and under asdocx; every file
+//!   must equal `stata_asdoc/data/`.
+//! - The writers' own table options (`tables.do`, page setup and rules of
+//!   later phases) are checked on a document built here in R, cell by
+//!   cell, and written in all six formats, which must equal
+//!   `stata_asdoc/tables/`.
 //!
 //! Skipped with a note without a supported R.
 
@@ -173,6 +178,30 @@ fn work_folder(tag: &str) -> (PathBuf, String) {
     (work, folder)
 }
 
+/// Every file StatCraft wrote for a do-file (in `stata_asdoc/<folder>/`)
+/// against the one RCraft wrote in `work`.
+fn compare_folder(folder: &str, work: &Path, at_least: usize, wrong: &mut Vec<String>) {
+    let mut names: Vec<String> = std::fs::read_dir(here(folder))
+        .map(|d| {
+            d.filter_map(|f| f.ok())
+                .map(|f| f.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    assert!(
+        names.len() >= at_least,
+        "stata_asdoc/{folder}/ is missing its files"
+    );
+    for name in &names {
+        let want = std::fs::read(here(&format!("{folder}/{name}"))).unwrap_or_default();
+        match std::fs::read(work.join(name)) {
+            Ok(got) => wrong.extend(difference(name, &got, &want)),
+            Err(_) => wrong.push(format!("{name}: not written")),
+        }
+    }
+}
+
 #[test]
 fn text_files_are_statcrafts_byte_for_byte() {
     let Some(mut e) = engine() else { return };
@@ -192,22 +221,7 @@ fn text_files_are_statcrafts_byte_for_byte() {
                     "{opened} \"Click to Open File\" lines, one per line expected:\n{printed}"
                 ));
             }
-            let mut names: Vec<String> = std::fs::read_dir(here("text"))
-                .map(|d| {
-                    d.filter_map(|f| f.ok())
-                        .map(|f| f.file_name().to_string_lossy().into_owned())
-                        .collect()
-                })
-                .unwrap_or_default();
-            names.sort();
-            assert!(names.len() >= 9, "stata_asdoc/text/ is missing its files");
-            for name in &names {
-                let want = std::fs::read(here(&format!("text/{name}"))).unwrap_or_default();
-                match std::fs::read(work.join(name)) {
-                    Ok(got) => wrong.extend(difference(name, &got, &want)),
-                    Err(_) => wrong.push(format!("{name}: not written")),
-                }
-            }
+            compare_folder("text", &work, 9, &mut wrong);
         }
     }
     // a file asdoc cannot write: Stata's return code, nothing written
@@ -225,8 +239,47 @@ fn text_files_are_statcrafts_byte_for_byte() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[test]
+fn data_tables_are_statcrafts_byte_for_byte() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("data.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/data.do is missing");
+    let (work, folder) = work_folder("data");
+    let mut wrong = Vec::new();
+    match run_dofile(&mut e, &folder, &dofile) {
+        Err(why) => wrong.push(format!("data.do: {why}")),
+        Ok(printed) => {
+            // one line per asdoc line, and one per group under bysort
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            if opened != lines + 1 {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {} expected:\n{printed}",
+                    lines + 1
+                ));
+            }
+            compare_folder("data", &work, 10, &mut wrong);
+        }
+    }
+    // hide: the command's own output left out, the file's name still shown
+    let hidden = "clear\nset obs 3\ngen x = _n\nasdoc sum x, hide save(h.md)\n";
+    match run_dofile(&mut e, &folder, hidden) {
+        Err(why) => wrong.push(format!("hide: {why}")),
+        Ok(printed) => {
+            if printed.contains("Variable |") || !printed.contains("Click to Open File:  h.md") {
+                wrong.push(format!("hide printed the command's table:\n{printed}"));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The document `tables.do` makes in StatCraft, built in R cell by cell
-/// (P2C.17b makes it from the commands): four tables of `summarize` with
+/// (its page setup and rules come with later phases): four tables of `summarize` with
 /// headings in bold and row names in italics, a note, a title with a
 /// superscript, fixed, auto and autofit layouts, left and right placement,
 /// rules from `hlines()`, a heading, the document's title, a page break,

@@ -14,8 +14,18 @@
 //! `save()` (`.docx` added to a name without an extension), `replace` and
 //! adding to the file, and the defaults of the name typed: `asdocx` 12 pt
 //! on A4, `asdoc` 10 pt on Letter. Under `asdocx`, `fs()` and `font()`
-//! last for the session, as in StatCraft. `asdoc` in front of a command
-//! (its table) comes in P2C.17b and c; page setup, headings, saved
+//! last for the session, as in StatCraft.
+//!
+//! P2C.17b: `asdoc` in front of a command writes its table (StatCraft's
+//! `tables.rs` and `stats.rs`, ported to the helper): `summarize` (detail,
+//! `stat()`, `by()`, under `bysort`), `tabstat`, `correlate` and `pwcorr`
+//! (`star()`, `sig`, `nonum`), `tabulate` one- and two-way and `tab1`
+//! (`nocf`), `ttest` (`rowappend`), `list`, `wmat, matrix()`, asdoc's own
+//! `table` one- and two-way, and `asdoc, row()`; with `dec()`, `tzok`,
+//! `label`, `abb()`, `title()`, `notes()`, `fhc()`, `fhr()`, `hide` and
+//! `cmd`. The command is translated as usual and runs first; the helper
+//! then makes the table from the data and from what the command left in
+//! `stata_r`. Regressions come in P2C.17c; page setup, headings, saved
 //! defaults and the rest in later phases, so those lines are not
 //! translated yet.
 
@@ -34,7 +44,6 @@ const LATER: &[(&str, usize, &str)] = &[
     ("dfont", 5, "P2C.17d"),
     ("pagebreak", 9, "P2C.17d"),
     ("linebreak", 5, "P2C.17f"),
-    ("row", 3, "P2C.17b"),
 ];
 
 impl Session {
@@ -45,7 +54,17 @@ impl Session {
             .iter()
             .any(|p| matches!(p, crate::reader::Prefix::By { .. }))
         {
-            return Err(no(format!("by with {cmd} is not translated yet")));
+            // each group in turn, as for summarize: the first group's line
+            // alone replaces the file, and each table names its group
+            if self.asdoc_by {
+                return Err(no(format!("by with {cmd} is not translated yet")));
+            }
+            self.helpers.insert("stata_asdoc");
+            out.line("stata_ad_by_start()");
+            self.asdoc_by = true;
+            let done = self.by_each(c, out);
+            self.asdoc_by = false;
+            return done;
         }
         let rest = after_word(&c.text, &c.written);
         // a `text(` left open is closed, as asdocx does
@@ -56,9 +75,7 @@ impl Session {
             return Err(no(format!("asdocx {main} is not translated yet (P2C.17g)")));
         }
         if !main.is_empty() {
-            return Err(no(format!(
-                "{cmd} with a command (a table of its results) is not translated yet (P2C.17b)"
-            )));
+            return self.asdoc_command(c, asdocx, main, opt_text.as_deref().unwrap_or(""), out);
         }
         let given = options(opt_text.as_deref().unwrap_or(""));
         if let Some(o) = given.iter().find(|o| is_style(o)) {
@@ -78,53 +95,667 @@ impl Session {
                 o.name
             )));
         }
-        let arg = |full: &str, min: usize| -> Option<String> {
-            given
-                .iter()
-                .find(|o| o.is(full, min))
-                .and_then(|o| o.arg.clone())
-        };
-        let has = |full: &str, min: usize| given.iter().any(|o| o.is(full, min));
-        // fs(): a number in points; one that does not read is no size, as
-        // in StatCraft (NA: typed, so it replaces a lasting one)
-        let fs = if has("fs", 2) {
-            match arg("fs", 2).and_then(|a| a.trim().parse::<f64>().ok()) {
-                Some(v) if v.is_finite() => r_number(v),
-                Some(_) => {
-                    return Err(no(format!(
-                        "{cmd} with a size that is not a number is not translated"
-                    )))
-                }
-                None => "NA".to_string(),
-            }
-        } else {
-            "NULL".to_string()
-        };
-        let font = if has("font", 4) {
-            match font_name(arg("font", 4)) {
-                Some(f) => r_text(&f),
-                None => "NA".to_string(),
-            }
-        } else {
-            "NULL".to_string()
-        };
-        let save = match arg("save", 4) {
-            Some(name) => r_text(name.trim().trim_matches('"')),
-            None => "NULL".to_string(),
-        };
-        // btp: brackets in text become parentheses
-        let text = match arg("text", 4) {
-            Some(t) if has("btp", 3) => r_text(&t.replace('[', "(").replace(']', ")")),
-            Some(t) => r_text(&t),
-            None => "NULL".to_string(),
-        };
+        let g = Given(&given);
+        let common = common_args(&g, cmd)?;
         self.helpers.insert("stata_asdoc");
+        // row(), or a line for each group of a by prefix: the line of tables
+        if g.has("row", 3) || self.asdoc_by {
+            let mut args = common.args;
+            if let Some(row) = g.arg("row", 3) {
+                args.push(format!("row = {}", r_text(&row)));
+                if let Some(title) = g.arg("title", 5) {
+                    args.push(format!("row_title = {}", r_text(&title)));
+                }
+            }
+            if self.asdoc_by {
+                args.push("by = stata_g$label".into());
+            }
+            out.line(format!(
+                "stata_ad_cmd({}, {})",
+                if asdocx { "TRUE" } else { "FALSE" },
+                args.join(", ")
+            ));
+            return Ok(());
+        }
         out.line(format!(
-            "stata_ad_text_line({}, save = {save}, replace = {}, text = {text}, fs = {fs}, font = {font})",
+            "stata_ad_text_line({}, save = {}, replace = {}, text = {}, fs = {}, font = {}{})",
             if asdocx { "TRUE" } else { "FALSE" },
-            if has("replace", 7) { "TRUE" } else { "FALSE" },
+            common.save,
+            if g.has("replace", 7) { "TRUE" } else { "FALSE" },
+            common.text,
+            common.fs,
+            common.font,
+            common.numbers,
         ));
         Ok(())
+    }
+
+    /// `asdoc cmd ..., options`: the command translated as usual, then the
+    /// helper's table of what it left (StatCraft's `run`, `mod.rs`).
+    fn asdoc_command(
+        &mut self,
+        c: &Command,
+        asdocx: bool,
+        main: &str,
+        opt_text: &str,
+        out: &mut Out,
+    ) -> Result<(), Untranslated> {
+        let cmd = if asdocx { "asdocx" } else { "asdoc" };
+        let word = main.split_whitespace().next().unwrap_or("");
+        let name = match word {
+            "wmat" | "table" => word.to_string(),
+            _ => crate::reader::read(word)
+                .commands()
+                .first()
+                .map(|k| k.name.clone())
+                .unwrap_or_else(|| word.to_string()),
+        };
+        if !TABLES.contains(&name.as_str()) {
+            let phase = if super::MODELS.contains(&name.as_str()) {
+                " (P2C.17c)"
+            } else {
+                ""
+            };
+            return Err(no(format!(
+                "{cmd} {name} (a table of its results) is not translated yet{phase}"
+            )));
+        }
+        let all = options(opt_text);
+        let (mine, mut theirs): (Vec<Opt>, Vec<Opt>) = all.into_iter().partition(|o| own(o, &name));
+        let g = Given(&mine);
+        refuse_later(&g, &name, cmd)?;
+        // tabstat gets its statistics too, all but asdoc's extra tstat
+        let tabstat_stats = (name == "tabstat")
+            .then(|| g.arg("statistics", 4))
+            .flatten();
+        if let Some(list) = &tabstat_stats {
+            let kept: Vec<&str> = list
+                .split([' ', ','])
+                .filter(|w| !w.is_empty() && *w != "tstat")
+                .collect();
+            if !kept.is_empty() {
+                theirs.push(Opt {
+                    name: "statistics".into(),
+                    arg: Some(kept.join(" ")),
+                    raw: Some(kept.join(" ")),
+                });
+            }
+        }
+        let common = common_args(&g, cmd)?;
+        // the command as typed, its own options kept; `cmd` writes it
+        let shown = |raw: bool| -> String {
+            if theirs.is_empty() {
+                return main.to_string();
+            }
+            let list: Vec<String> = theirs
+                .iter()
+                .map(|o| {
+                    let a = if raw {
+                        o.raw.as_ref().or(o.arg.as_ref())
+                    } else {
+                        o.arg.as_ref()
+                    };
+                    match a {
+                        Some(a) => format!("{}({a})", o.name),
+                        None => o.name.clone(),
+                    }
+                })
+                .collect();
+            format!("{main}, {}", list.join(" "))
+        };
+        let quiet = self.quiet(c) || g.has("hide", 4);
+        let line = format!("{}{}", if quiet { "quietly " } else { "" }, shown(true));
+        let program = crate::reader::read(&line);
+        let Some(inner) = program.commands().first().map(|k| (*k).clone()) else {
+            return Err(no(format!("{cmd}: the command could not be read")));
+        };
+        if inner.parts.weight.is_some() {
+            return Err(no(format!("{cmd} with weights is not translated yet")));
+        }
+        self.helpers.insert("stata_asdoc");
+        // a file asdoc cannot write stops the line before the command runs
+        if let Some(save) = g.arg("save", 4) {
+            out.line(format!(
+                "stata_ad_check({})",
+                r_text(save.trim().trim_matches('"'))
+            ));
+        }
+        // `wmat` and `table` are asdoc's own: nothing to run
+        if name != "wmat" && name != "table" {
+            self.dispatch(&inner, out)?;
+        }
+        let cmd_opts = Given(&theirs);
+        let build = self.asdoc_build(&name, &inner, main, &g, &cmd_opts, tabstat_stats, out)?;
+        let mut args = common.args;
+        args.push(format!("build = function(cx) {build}"));
+        if g.has("cmd", 3) {
+            args.push(format!(
+                "cmd = {}",
+                r_text(&format!("\\i {}", shown(false).replace('\\', "\\\\")))
+            ));
+        }
+        if let Some(t) = g.arg("title", 5) {
+            args.push(format!("title = {}", r_text(&btp(&g, t))));
+        }
+        if let Some(n) = g.arg("notes", 5) {
+            args.push(format!("notes = {}", r_text(&n)));
+        }
+        for (opt, arg) in [("fhc", "fhc"), ("fhr", "fhr")] {
+            if g.has(opt, 3) {
+                let a = g.arg(opt, 3).unwrap_or_default();
+                let on = |w: &str| a.split_whitespace().any(|x| x == w);
+                args.push(format!(
+                    "{arg} = c(bold = {}, italic = {})",
+                    r_bool(on("\\b")),
+                    r_bool(on("\\i"))
+                ));
+            }
+        }
+        if g.has("label", 5) {
+            args.push("label = TRUE".into());
+        }
+        if let Some(n) = g.arg("abb", 3).and_then(|a| a.trim().parse::<f64>().ok()) {
+            // as Rust's `as usize`: negative or NaN is 0, which shortens nothing
+            let n = if n.is_finite() && n > 0.0 {
+                n.trunc()
+            } else {
+                0.0
+            };
+            args.push(format!("abb = {}", r_number(n)));
+        }
+        if name == "ttest" && g.has("rowappend", 9) {
+            args.push("rowappend = TRUE".into());
+        }
+        if self.asdoc_by {
+            args.push("by = stata_g$label".into());
+        }
+        if name == "table" {
+            args.push("show = TRUE".into());
+        }
+        if self.quiet(c) {
+            args.push("quiet = TRUE".into());
+        }
+        out.line(format!(
+            "stata_ad_cmd({}, {})",
+            r_bool(asdocx),
+            args.join(", ")
+        ));
+        Ok(())
+    }
+
+    /// The helper's call that makes the table of command `name`.
+    #[allow(clippy::too_many_arguments)]
+    fn asdoc_build(
+        &mut self,
+        name: &str,
+        inner: &Command,
+        main: &str,
+        g: &Given,
+        cmd_opts: &Given,
+        tabstat_stats: Option<String>,
+        out: &mut Out,
+    ) -> Result<String, Untranslated> {
+        let words = |list: Option<String>| -> String {
+            match list {
+                Some(l) => {
+                    let w: Vec<String> = l
+                        .split([' ', ','])
+                        .filter(|w| !w.is_empty())
+                        .map(|w| r_text(&w.to_lowercase()))
+                        .collect();
+                    format!("c({})", w.join(", "))
+                }
+                None => "NULL".into(),
+            }
+        };
+        if name == "ttest" {
+            // the row is named by what follows the command's word
+            let label = main
+                .get(main.split_whitespace().next().unwrap_or("").len()..)
+                .unwrap_or("")
+                .trim();
+            let label = label.split(',').next().unwrap_or("").trim();
+            return Ok(format!(
+                "list(stata_ad_t_ttest(stata_r, {}, {}, cx))",
+                r_text(label),
+                words(g.stat_arg())
+            ));
+        }
+        if name == "wmat" {
+            let Some(m) = g.arg("matrix", 3) else {
+                return Err(no("asdoc wmat needs the option matrix() (Stata: r(198))"));
+            };
+            let m = m.trim().to_string();
+            let place = self.user_matrix(&m)?;
+            let names = |o: &str| match g.arg(o, 6) {
+                Some(a) => {
+                    let v: Vec<String> = a.split_whitespace().map(r_text).collect();
+                    format!("c({})", v.join(", "))
+                }
+                None => "NULL".into(),
+            };
+            return Ok(format!(
+                "list(stata_ad_t_wmat({place}, {}, {}, {}, cx))",
+                r_text(&m),
+                names("rnames"),
+                names("cnames")
+            ));
+        }
+        let d = self.data()?;
+        out.package("dplyr");
+        let rows = match self.condition(inner, out)? {
+            Some(cond) => {
+                format!("which(dplyr::transmute({d}, stata_ad_k = {cond})$stata_ad_k)")
+            }
+            None => "NULL".into(),
+        };
+        let varlist = inner.parts.main.trim();
+        let vars = if varlist.is_empty() {
+            format!("names({d})")
+        } else {
+            format!("names(dplyr::select({d}, {}))", super::select(varlist)?)
+        };
+        let named = |what: &str, v: Option<String>| -> Result<String, Untranslated> {
+            match v.map(|v| v.trim().to_string()) {
+                Some(v) if super::is_name(&v) => Ok(r_text(&v)),
+                Some(v) => Err(no(format!(
+                    "asdoc with {what}({v}) is not translated yet: one variable name is"
+                ))),
+                None => Ok("NULL".into()),
+            }
+        };
+        Ok(match name {
+            "summarize" => format!(
+                "list(stata_ad_t_summarize({d}, {rows}, {vars}, {}, {}, {}, cx))",
+                words(g.stat_arg()),
+                r_bool(cmd_opts.has("detail", 1)),
+                named("by", g.arg("by", 2))?
+            ),
+            "tabstat" => {
+                let stats = tabstat_stats
+                    .or_else(|| cmd_opts.arg("statistics", 1))
+                    .unwrap_or_else(|| "mean".into());
+                let by = cmd_opts.arg("by", 2);
+                format!(
+                    "list(stata_ad_t_tabstat({d}, {rows}, {vars}, {}, {}, {}, cx))",
+                    words(Some(stats)),
+                    named("by", by.clone())?,
+                    by.map_or("NULL".into(), |b| r_text(&b))
+                )
+            }
+            "correlate" | "pwcorr" => {
+                let star = match cmd_opts.arg("star", 2) {
+                    Some(a) => match a.trim().parse::<f64>() {
+                        Ok(v) if v.is_finite() => r_number(v),
+                        _ => "NULL".into(),
+                    },
+                    None => "NULL".into(),
+                };
+                format!(
+                    "list(stata_ad_t_correlate({d}, {rows}, {vars}, {}, {star}, {}, {}, cx))",
+                    r_bool(name == "pwcorr"),
+                    r_bool(cmd_opts.has("sig", 2)),
+                    r_bool(g.has("nonum", 5))
+                )
+            }
+            "tabulate" | "tab1" => format!(
+                "stata_ad_t_tabulate({d}, {rows}, {vars}, {}, {}, {})",
+                r_bool(cmd_opts.has("missing", 1)),
+                r_bool(g.has("nocf", 4)),
+                r_bool(name == "tab1")
+            ),
+            "list" => format!("list(stata_ad_t_list({d}, {rows}, {vars}, cx))"),
+            "table" => {
+                let names: Vec<&str> = varlist.split_whitespace().collect();
+                let (rv, cv) = match names.as_slice() {
+                    [r] if super::is_name(r) => (r_text(r), "NULL".to_string()),
+                    [r, c] if super::is_name(r) && super::is_name(c) => (r_text(r), r_text(c)),
+                    [] => return Err(no("varlist required (Stata: r(100))")),
+                    _ => return Err(no(
+                        "asdoc table of other than one or two variable names is not translated yet",
+                    )),
+                };
+                let contents = g.arg("contents", 1).unwrap_or_else(|| "freq".into());
+                let words: Vec<String> =
+                    contents.split_whitespace().map(str::to_lowercase).collect();
+                let mut items = Vec::new();
+                let mut i = 0;
+                while let Some(w) = words.get(i) {
+                    if w == "freq" {
+                        items.push("c(\"freq\", NA)".to_string());
+                        i += 1;
+                        continue;
+                    }
+                    let Some(v) = words.get(i + 1) else {
+                        return Err(no(format!("{w} needs a variable (Stata: r(198))")));
+                    };
+                    items.push(format!("c({}, {})", r_text(w), r_text(v)));
+                    i += 2;
+                }
+                format!(
+                    "list(stata_ad_t_table({d}, {rows}, {rv}, {cv}, list({}), {}, {}, cx))",
+                    items.join(", "),
+                    r_bool(g.has("row", 3)),
+                    r_bool(g.has("column", 3))
+                )
+            }
+            _ => return Err(no(format!("asdoc {name} is not translated yet"))),
+        })
+    }
+}
+
+/// The commands asdoc makes a table of (P2C.17b).
+const TABLES: &[&str] = &[
+    "summarize",
+    "tabstat",
+    "correlate",
+    "pwcorr",
+    "tabulate",
+    "tab1",
+    "ttest",
+    "list",
+    "wmat",
+    "table",
+];
+
+/// The options asdoc reads itself (StatCraft's `OWN`); everything else
+/// goes to the command.
+const OWN: &[(&str, usize)] = &[
+    ("save", 4),
+    ("replace", 7),
+    ("append", 6),
+    ("title", 5),
+    ("fs", 2),
+    ("font", 4),
+    ("dec", 3),
+    ("dect", 4),
+    ("tzok", 4),
+    ("label", 5),
+    ("nested", 4),
+    ("reset", 5),
+    ("rep", 3),
+    ("cnames", 6),
+    ("rnames", 6),
+    ("add", 3),
+    ("keep", 4),
+    ("drop", 4),
+    ("setstars", 8),
+    ("nostars", 7),
+    ("noci", 4),
+    ("hide", 4),
+    ("cmd", 3),
+    ("abb", 3),
+    ("fhr", 3),
+    ("fhc", 3),
+    ("text", 4),
+    ("row", 3),
+    ("rowappend", 9),
+    ("nonum", 5),
+    ("nocf", 4),
+    ("matrix", 3),
+    ("btp", 3),
+    ("wide", 4),
+    ("newtable", 8),
+    ("end", 3),
+    ("stars", 5),
+    ("nor2", 4),
+    ("notse", 5),
+    ("bracket", 7),
+    ("statistics", 4),
+    ("keeprow", 7),
+    ("landscape", 9),
+    ("portrait", 8),
+    ("paper", 5),
+    ("dfont", 5),
+    ("table_layout", 12),
+    ("table_align", 11),
+    ("pagebreak", 9),
+    ("title_bold", 10),
+    ("title_italic", 12),
+    ("fs_title", 8),
+    ("hlines", 6),
+    ("hlines_style", 12),
+    ("hrend_style", 11),
+    ("hrend_width", 11),
+];
+
+/// asdoc's options of later phases, with the phase that brings them.
+const LATER_OWN: &[(&str, usize, &str)] = &[
+    ("dect", 4, "P2C.17e"),
+    ("nested", 4, "P2C.17c"),
+    ("reset", 5, "P2C.17c"),
+    ("rep", 3, "P2C.17c"),
+    ("add", 3, "P2C.17c"),
+    ("keep", 4, "P2C.17c"),
+    ("drop", 4, "P2C.17c"),
+    ("noci", 4, "P2C.17c"),
+    ("wide", 4, "P2C.17c"),
+    ("newtable", 8, "P2C.17c"),
+    ("end", 3, "P2C.17c"),
+    ("stars", 5, "P2C.17c"),
+    ("nor2", 4, "P2C.17c"),
+    ("notse", 5, "P2C.17c"),
+    ("bracket", 7, "P2C.17c"),
+    ("keeprow", 7, "P2C.17h"),
+    ("eform", 5, "P2C.17h"),
+    ("landscape", 9, "P2C.17d"),
+    ("portrait", 8, "P2C.17d"),
+    ("paper", 5, "P2C.17d"),
+    ("dfont", 5, "P2C.17d"),
+    ("table_layout", 12, "P2C.17d"),
+    ("table_align", 11, "P2C.17d"),
+    ("pagebreak", 9, "P2C.17d"),
+    ("title_bold", 10, "P2C.17d"),
+    ("title_italic", 12, "P2C.17d"),
+    ("fs_title", 8, "P2C.17d"),
+    ("hlines", 6, "P2C.17g"),
+    ("hlines_style", 12, "P2C.17g"),
+    ("hrend_style", 11, "P2C.17g"),
+    ("hrend_width", 11, "P2C.17g"),
+    ("linebreak", 5, "P2C.17f"),
+];
+
+/// Whether asdoc reads option `o` itself when running command `name`:
+/// `by()` is asdoc's for `summarize` (and `table`), the command's for
+/// `ttest` and `tabstat`; every option of `table` is asdoc's.
+fn own(o: &Opt, name: &str) -> bool {
+    if o.is("by", 2) {
+        return name == "summarize" || name == "table";
+    }
+    if name == "table" {
+        return true;
+    }
+    // `notes(text)` and a bare `eform` are asdocx's
+    if o.is("notes", 5) {
+        return o.arg.is_some();
+    }
+    if o.is("eform", 5) {
+        return o.arg.is_none();
+    }
+    if column_option(&o.name) || is_format_option(o) || is_style(o) || o.is("linebreak", 5) {
+        return true;
+    }
+    OWN.iter().any(|(full, min)| o.is(full, *min))
+}
+
+/// `c3_dec`, `c12_tzok`, `c4_disfmt`: asdocx's options for one column.
+fn column_option(name: &str) -> bool {
+    let Some((n, what)) = name.strip_prefix('c').and_then(|r| r.split_once('_')) else {
+        return false;
+    };
+    !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+        && n.parse::<usize>().is_ok_and(|n| (1..=1000).contains(&n))
+        && matches!(what, "dec" | "tzok" | "disfmt")
+}
+
+/// `format(%9.3f)`: asdoc's when it names a display format.
+fn is_format_option(o: &Opt) -> bool {
+    o.is("format", 3) && o.arg.as_deref().is_some_and(|a| a.trim().starts_with('%'))
+}
+
+/// An option of asdoc's that a later phase builds: the line is refused.
+fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
+    for o in g.0 {
+        let phase = if column_option(&o.name) || is_format_option(o) {
+            Some("P2C.17e")
+        } else if is_style(o) {
+            Some("P2C.17f")
+        } else if (o.is("cnames", 6) || o.is("rnames", 6)) && name != "wmat" {
+            Some("P2C.17c")
+        } else {
+            LATER_OWN
+                .iter()
+                .find(|(full, min, _)| o.is(full, *min))
+                .map(|(_, _, p)| *p)
+        };
+        if let Some(phase) = phase {
+            return Err(no(format!(
+                "{cmd} with the option {} is not translated yet ({phase})",
+                o.name
+            )));
+        }
+        // table: its own options and asdoc's, nothing else
+        if name == "table"
+            && !o.is("contents", 1)
+            && !o.is("row", 3)
+            && !o.is("column", 3)
+            && (o.is("by", 2) || !OWN.iter().any(|(full, min)| o.is(full, *min)))
+        {
+            return Err(no(format!(
+                "{cmd} table with the option {} is not translated yet",
+                o.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The options given, read as StatCraft's `Opts` reads them.
+struct Given<'a>(&'a [Opt]);
+
+impl Given<'_> {
+    fn has(&self, full: &str, min: usize) -> bool {
+        self.0.iter().any(|o| o.is(full, min))
+    }
+
+    fn arg(&self, full: &str, min: usize) -> Option<String> {
+        self.0
+            .iter()
+            .find(|o| o.is(full, min))
+            .and_then(|o| o.arg.clone())
+    }
+
+    /// `stat()` as summarize and ttest take it: the word `stat` itself
+    /// (StatCraft reads `o.arg("stat", 4)`).
+    fn stat_arg(&self) -> Option<String> {
+        self.arg("stat", 4)
+    }
+}
+
+/// The R arguments every line takes: the file, and the options that last
+/// under asdocx.
+struct Common {
+    save: String,
+    text: String,
+    fs: String,
+    font: String,
+    /// `, dec = 2, tzok = TRUE` when typed
+    numbers: String,
+    args: Vec<String>,
+}
+
+fn common_args(g: &Given, cmd: &str) -> Result<Common, Untranslated> {
+    // fs(): a number in points; one that does not read is no size, as in
+    // StatCraft (NA: typed, so it replaces a lasting one)
+    let fs = if g.has("fs", 2) {
+        match g.arg("fs", 2).and_then(|a| a.trim().parse::<f64>().ok()) {
+            Some(v) if v.is_finite() => r_number(v),
+            Some(_) => {
+                return Err(no(format!(
+                    "{cmd} with a size that is not a number is not translated"
+                )))
+            }
+            None => "NA".to_string(),
+        }
+    } else {
+        "NULL".to_string()
+    };
+    let font = if g.has("font", 4) {
+        match font_name(g.arg("font", 4)) {
+            Some(f) => r_text(&f),
+            None => "NA".to_string(),
+        }
+    } else {
+        "NULL".to_string()
+    };
+    let save = match g.arg("save", 4) {
+        Some(name) => r_text(name.trim().trim_matches('"')),
+        None => "NULL".to_string(),
+    };
+    let text = match g.arg("text", 4) {
+        Some(t) => r_text(&btp(g, t)),
+        None => "NULL".to_string(),
+    };
+    // dec(): places, 0 to 20 (StatCraft's `(d.max(0) as usize).min(20)`)
+    let mut numbers = String::new();
+    if let Some(a) = g.arg("dec", 3) {
+        let Ok(d) = a.trim().parse::<f64>() else {
+            return Err(no(format!(
+                "{cmd} with dec({}) is not translated: dec() takes a number",
+                a.trim()
+            )));
+        };
+        let d = if d.is_nan() {
+            0.0
+        } else {
+            d.clamp(0.0, 20.0).trunc()
+        };
+        numbers.push_str(&format!(", dec = {}", r_number(d)));
+    }
+    if g.has("tzok", 4) {
+        numbers.push_str(", tzok = TRUE");
+    }
+    let mut args = vec![
+        format!("save = {save}"),
+        format!("replace = {}", r_bool(g.has("replace", 7))),
+    ];
+    if text != "NULL" {
+        args.push(format!("text = {text}"));
+    }
+    if fs != "NULL" {
+        args.push(format!("fs = {fs}"));
+    }
+    if font != "NULL" {
+        args.push(format!("font = {font}"));
+    }
+    if !numbers.is_empty() {
+        args.push(numbers.trim_start_matches(", ").to_string());
+    }
+    Ok(Common {
+        save,
+        text,
+        fs,
+        font,
+        numbers,
+        args,
+    })
+}
+
+/// btp: brackets in text become parentheses.
+fn btp(g: &Given, t: String) -> String {
+    if g.has("btp", 3) {
+        t.replace('[', "(").replace(']', ")")
+    } else {
+        t
+    }
+}
+
+fn r_bool(b: bool) -> &'static str {
+    if b {
+        "TRUE"
+    } else {
+        "FALSE"
     }
 }
 
@@ -249,6 +880,108 @@ fn text_option_at(rest: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data_r::translate;
+    use crate::reader::read;
+
+    fn r(source: &str) -> Vec<String> {
+        translate(&read(source))
+            .lines
+            .into_iter()
+            .map(|l| match l.result {
+                Ok(r) => r.code,
+                Err(e) => format!("NOT: {}", e.reason),
+            })
+            .collect()
+    }
+
+    /// The command runs as typed (asdoc's options taken off), then the
+    /// helper makes its table; options of later phases are refused.
+    #[test]
+    fn tables_run_the_command_then_the_helper() {
+        let out = r("use d
+asdoc sum x y if h < 3, detail stat(mean sd) by(g) dec(2) tzok label save(a.docx) replace
+asdoc tabstat x y, stat(mean tstat) by(g) hide cmd
+bysort g: asdoc sum x, save(s.md)
+asdoc pwcorr x y, star(.05) sig nonum setstars(**@.05) nostars
+asdoc ttest x, by(g) rowappend
+asdoc table g h, c(mean x) row col
+asdoc wmat, matrix(A)
+asdoc, row(A, 1.5, x) title(Rows)
+asdoc reg y x, nest
+asdoc sum x, landscape
+asdoc sum x, c3_dec(2)
+asdoc sum x, h2
+asdoc table g, by(h)
+asdocx sum x, keeprow(2)");
+        let at = |k: usize| out.get(k).cloned().unwrap_or_default();
+        assert!(
+            at(1).contains("stata_ad_check(\"a.docx\")")
+                && at(1).contains("stata_summarize(")
+                && at(1).contains("detail = TRUE")
+                && at(1)
+                    .contains("stata_ad_t_summarize(d, which(dplyr::transmute(d, stata_ad_k = ")
+                && at(1).contains("c(\"mean\", \"sd\"), TRUE, \"g\", cx)")
+                && at(1).contains("dec = 2, tzok = TRUE")
+                && at(1).contains("label = TRUE"),
+            "{out:?}"
+        );
+        // stat() goes to tabstat too, without tstat; hide runs it quietly
+        assert!(
+            at(2).contains("c(\"mean\", \"tstat\"), \"g\", \"g\", cx)")
+                && at(2).contains("cmd = \"\\\\i tabstat x y, by(g) statistics(mean)\""),
+            "{out:?}"
+        );
+        assert!(
+            at(3).contains("stata_ad_by_start()")
+                && at(3).contains("for (stata_g in stata_by_groups(")
+                && at(3).contains("by = stata_g$label"),
+            "{out:?}"
+        );
+        assert!(
+            at(4).contains("stata_ad_t_correlate(")
+                && at(4).contains("TRUE, 0.05, TRUE, TRUE, cx)"),
+            "{out:?}"
+        );
+        assert!(
+            at(5).contains("stata_ad_t_ttest(stata_r, \"x\", NULL, cx)")
+                && at(5).contains("rowappend = TRUE"),
+            "{out:?}"
+        );
+        assert!(
+            at(6).contains("list(c(\"mean\", \"x\")), TRUE, TRUE, cx)")
+                && at(6).contains("show = TRUE")
+                && !at(6).contains("stata_table"),
+            "{out:?}"
+        );
+        // a matrix never made: Stata stops (r(111)), as R does
+        assert!(at(7).contains("stata_ad_t_wmat("), "{out:?}");
+        assert!(
+            at(8).contains("row = \"A, 1.5, x\", row_title = \"Rows\""),
+            "{out:?}"
+        );
+        assert!(
+            at(9).starts_with("NOT: ") && at(9).contains("P2C.17c"),
+            "{out:?}"
+        );
+        assert!(at(10).contains("(P2C.17d)"), "{out:?}");
+        assert!(at(11).contains("(P2C.17e)"), "{out:?}");
+        assert!(at(12).contains("(P2C.17f)"), "{out:?}");
+        assert!(at(13).starts_with("NOT: "), "{out:?}");
+        assert!(at(14).contains("(P2C.17h)"), "{out:?}");
+    }
+
+    #[test]
+    fn reads_options_as_statcraft_does() {
+        let o = options("by(g) save(a) stat(mean) star(.05) sig notes(n) eform eform(OR) c3_dec(2) format(%9.2f) format");
+        let summarize: Vec<bool> = o.iter().map(|x| own(x, "summarize")).collect();
+        assert_eq!(
+            summarize,
+            vec![true, true, true, false, false, true, true, false, true, true, false]
+        );
+        assert!(!own(&o[0], "ttest"));
+        assert!(o.iter().all(|x| own(x, "table")));
+        assert!(column_option("c12_tzok") && !column_option("c0_dec") && !column_option("cnames"));
+    }
 
     #[test]
     fn reads_the_line_as_statcraft_does() {
