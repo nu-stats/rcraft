@@ -1317,8 +1317,7 @@ impl App {
             }
             Action::OpenFeedback => {
                 let place = self.feedback_place();
-                self.feedback_window
-                    .open(feedback_file().as_deref(), &place);
+                self.feedback_window.open(feedback_file().as_ref(), &place);
             }
             Action::ReloadPlugins => {
                 let loaded = load_plugins();
@@ -3387,22 +3386,25 @@ impl App {
                     out.push(Action::OpenProject);
                     ui.close_menu();
                 }
-                ui.add_enabled_ui(!self.recent_projects.is_empty(), |ui| {
-                    ui.menu_button("Open recent project", |ui| {
-                        for path in self.recent_projects.paths().iter().take(8) {
-                            let p = std::path::Path::new(path);
-                            // the folder's name says which project; the full path on hover
-                            let label = p
-                                .parent()
-                                .and_then(|d| d.file_name())
-                                .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-                            if ui.button(label).on_hover_text(path.as_str()).clicked() {
-                                out.push(Action::OpenProjectPath(p.to_path_buf()));
-                                ui.close_menu();
+                // a browser's projects are .zip files, not folders to list
+                if crate::platform::can_choose_folder() {
+                    ui.add_enabled_ui(!self.recent_projects.is_empty(), |ui| {
+                        ui.menu_button("Open recent project", |ui| {
+                            for path in self.recent_projects.paths().iter().take(8) {
+                                let p = std::path::Path::new(path);
+                                // the folder's name says which project; the full path on hover
+                                let label = p
+                                    .parent()
+                                    .and_then(|d| d.file_name())
+                                    .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+                                if ui.button(label).on_hover_text(path.as_str()).clicked() {
+                                    out.push(Action::OpenProjectPath(p.to_path_buf()));
+                                    ui.close_menu();
+                                }
                             }
-                        }
+                        });
                     });
-                });
+                }
                 if ui
                     .button("Save project…")
                     .on_hover_text(
@@ -3428,7 +3430,7 @@ impl App {
                     .is_some_and(|name| self.engine().is_some_and(|e| e.table(name).is_some()));
                 spec_menu(ui, has_data, rcraft_catalog::save::SPECS, out);
                 ui.separator();
-                if ui.button("Quit").clicked() {
+                if crate::platform::can_quit() && ui.button("Quit").clicked() {
                     out.push(Action::Quit);
                     ui.close_menu();
                 }
@@ -3567,26 +3569,29 @@ impl App {
                     out.push(Action::OpenPackages(PackagesTab::OtherR));
                     ui.close_menu();
                 }
-                ui.separator();
-                if ui
-                    .button("Plugins…")
-                    .on_hover_text(
-                        "The plugin files: import one, export one to share, or remove one",
-                    )
-                    .clicked()
-                {
-                    out.push(Action::OpenPlugins);
-                    ui.close_menu();
-                }
-                if ui
-                    .button("Reload plugins")
-                    .on_hover_text(
-                        "Read the plugins folder again: one .toml file there is one menu entry",
-                    )
-                    .clicked()
-                {
-                    out.push(Action::ReloadPlugins);
-                    ui.close_menu();
+                // a plugin is a file in a folder of RCraft's own, which a browser lacks
+                if crate::platform::keeps_plugins() {
+                    ui.separator();
+                    if ui
+                        .button("Plugins…")
+                        .on_hover_text(
+                            "The plugin files: import one, export one to share, or remove one",
+                        )
+                        .clicked()
+                    {
+                        out.push(Action::OpenPlugins);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button("Reload plugins")
+                        .on_hover_text(
+                            "Read the plugins folder again: one .toml file there is one menu entry",
+                        )
+                        .clicked()
+                    {
+                        out.push(Action::ReloadPlugins);
+                        ui.close_menu();
+                    }
                 }
                 let has_data = self
                     .dataset
@@ -3604,11 +3609,13 @@ impl App {
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Working folder…").clicked() {
-                    out.push(Action::ChooseFolder);
-                    ui.close_menu();
+                if crate::platform::can_choose_folder() {
+                    if ui.button("Working folder…").clicked() {
+                        out.push(Action::ChooseFolder);
+                        ui.close_menu();
+                    }
+                    ui.separator();
                 }
-                ui.separator();
                 let labels = self.session_labels();
                 for (j, label) in labels.iter().enumerate() {
                     if ui.selectable_label(j == self.active, label).clicked() {
@@ -3752,17 +3759,21 @@ impl App {
                 let label = egui::Label::new(
                     RichText::new(format!("Working folder: {folder}")).color(pal.dim),
                 )
-                .truncate()
-                .sense(egui::Sense::click());
-                if ui
-                    .add(label)
-                    .on_hover_text(format!(
-                        "{folder}
+                .truncate();
+                if crate::platform::can_choose_folder() {
+                    if ui
+                        .add(label.sense(egui::Sense::click()))
+                        .on_hover_text(format!(
+                            "{folder}
 Click to choose another folder"
-                    ))
-                    .clicked()
-                {
-                    out.push(Action::ChooseFolder);
+                        ))
+                        .clicked()
+                    {
+                        out.push(Action::ChooseFolder);
+                    }
+                } else {
+                    // a browser's R has one folder of its own
+                    ui.add(label).on_hover_text(folder.as_str());
                 }
             });
         });
@@ -4959,8 +4970,13 @@ fn guide_link(ui: &mut egui::Ui, text: RichText, line: &str, out: &mut Vec<Actio
 
 /// Where plugins are kept on this computer.
 /// Where feedback notes are kept (Help > Feedback and ideas).
-fn feedback_file() -> Option<std::path::PathBuf> {
-    rcraft_engine::feedback::file(&Env::from_process())
+fn feedback_file() -> Option<crate::feedback_window::Keep> {
+    use crate::feedback_window::Keep;
+    // a browser has no folder of its own: the notes go to the page's storage
+    if crate::platform::store_kept() {
+        return Some(Keep::Browser);
+    }
+    rcraft_engine::feedback::file(&Env::from_process()).map(Keep::File)
 }
 
 fn plugins_folder() -> Option<std::path::PathBuf> {
@@ -5460,8 +5476,7 @@ impl App {
     pub fn submit_typed(&mut self, code: &str) {
         if rcraft_engine::feedback::is_command(code) {
             let place = self.feedback_place();
-            self.feedback_window
-                .open(feedback_file().as_deref(), &place);
+            self.feedback_window.open(feedback_file().as_ref(), &place);
             return;
         }
         match rc::parse(code) {

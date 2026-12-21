@@ -5,6 +5,7 @@ mod corpus;
 mod coverage;
 mod layers;
 mod matrix;
+mod parity;
 mod platform;
 mod progress;
 mod status;
@@ -21,6 +22,8 @@ usage: cargo xtask <task>
                        layers, assets and coverage (run before every commit; uses cargo-nextest when
                        installed, so the test programs run side by side)
   layers               check that crates only depend on lower layers
+  parity [--check]     write the generated part of docs/web-parity.md (every menu item, window and dialog:
+                       same, limited or desktop only); --check fails when it is out of date (ci runs it)
   platform             check that shared code calls nothing a browser cannot do (threads, std's
                        clock, temp folder, process id, target branches) outside the platform seam
   assets               check that every file in assets/ is listed in ATTRIBUTION.md
@@ -53,6 +56,7 @@ fn main() -> ExitCode {
     let result = match task {
         Some("ci") => ci(),
         Some("layers") => layers::check(),
+        Some("parity") => parity::run(rest.iter().any(|a| a == "--check")),
         Some("platform") => platform::check(),
         Some("assets") => assets::check(),
         Some("coverage") => coverage::run(rest.iter().any(|a| a == "--check")),
@@ -96,6 +100,7 @@ fn ci() -> Result {
     platform::check()?;
     assets::check()?;
     coverage::run(true)?;
+    parity::run(true)?;
     progress::run(&["--check".to_string()])?;
     println!("ci: all checks passed");
     Ok(())

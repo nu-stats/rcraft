@@ -1932,31 +1932,34 @@ if let Some(of) = index.views().map(|v| v.views_of(&p.name)) {                  
                     .desired_width(220.0)
                     .hint_text("Filter by name"),
             );
-            ui.add_enabled_ui(r_ready && !outdated.is_empty(), |ui| {
-                if ui
-                    .button(format!("Update all ({})…", outdated.len()))
-                    .on_disabled_hover_text(if index.index().is_none() {
-                        "Download the package list to see updates"
-                    } else {
-                        "Nothing to update, or R is busy"
-                    })
-                    .clicked()
-                {
-                    let names: Vec<String> = outdated.iter().map(|u| u.name.clone()).collect();
-                    self.begin_install_of(
-                        index,
-                        &names,
-                        &installed,
-                        InstallFrom::Default,
-                        "Packages > Update",
-                        None,
-                    );
-                }
-            });
+            // a browser fetches each package fresh from webR's site every visit: nothing to update
+            if crate::platform::installs_from_cran() {
+                ui.add_enabled_ui(r_ready && !outdated.is_empty(), |ui| {
+                    if ui
+                        .button(format!("Update all ({})…", outdated.len()))
+                        .on_disabled_hover_text(if index.index().is_none() {
+                            "Download the package list to see updates"
+                        } else {
+                            "Nothing to update, or R is busy"
+                        })
+                        .clicked()
+                    {
+                        let names: Vec<String> = outdated.iter().map(|u| u.name.clone()).collect();
+                        self.begin_install_of(
+                            index,
+                            &names,
+                            &installed,
+                            InstallFrom::Default,
+                            "Packages > Update",
+                            None,
+                        );
+                    }
+                });
+            }
             if ui.button("Look again").clicked() {
                 self.r.stale = true;
             }
-            if index.index().is_none() {
+            if index.index().is_none() && crate::platform::installs_from_cran() {
                 ui.label(
                     RichText::new("Updates need the package list (Find on CRAN).").color(pal.dim),
                 );

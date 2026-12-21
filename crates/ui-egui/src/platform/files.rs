@@ -212,6 +212,24 @@ pub(crate) fn reads_feather() -> bool {
     current::reads_feather()
 }
 
+/// Whether the window can close itself (File > Quit): a browser page cannot,
+/// the user closes the tab.
+pub(crate) fn can_quit() -> bool {
+    current::can_quit()
+}
+
+/// Whether the working folder can be chosen (Session > Working folder…): R in a
+/// browser has one folder of its own, `/home/web_user`.
+pub(crate) fn can_choose_folder() -> bool {
+    current::can_choose_folder()
+}
+
+/// Whether plugins can be kept: a plugin is a .toml file in a folder of RCraft's
+/// own, which a browser page does not have (Packages > Plugins is desktop only).
+pub(crate) fn keeps_plugins() -> bool {
+    current::keeps_plugins()
+}
+
 /// Whether R installs packages from CRAN here. In a browser they come from
 /// webR's own package site, for this page only (`bootstrap.R` points
 /// `install.packages` there).
@@ -314,6 +332,18 @@ mod desktop {
     }
 
     pub(super) fn installs_from_cran() -> bool {
+        true
+    }
+
+    pub(super) fn can_quit() -> bool {
+        true
+    }
+
+    pub(super) fn keeps_plugins() -> bool {
+        true
+    }
+
+    pub(super) fn can_choose_folder() -> bool {
         true
     }
 
@@ -834,6 +864,18 @@ mod web {
     }
 
     pub(super) fn installs_from_cran() -> bool {
+        false
+    }
+
+    pub(super) fn can_quit() -> bool {
+        false
+    }
+
+    pub(super) fn keeps_plugins() -> bool {
+        false
+    }
+
+    pub(super) fn can_choose_folder() -> bool {
         false
     }
 

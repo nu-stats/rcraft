@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 rcraft-catalog.workspace = true
+rcraft-rcodegen.workspace = true
 rcraft-statatr.workspace = true
 # `cargo xtask web` checks webR's pinned download (P8.5.1).
 sha2 = "0.11"
