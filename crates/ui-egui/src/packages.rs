@@ -229,7 +229,7 @@ impl PackageCheck {
             )
         } else {
             "It is downloaded from webR's package site (with the packages it needs) and kept \
-             until this page is closed or reloaded. Nothing is downloaded until you press \
+             in this browser for your next visit. Nothing is downloaded until you press \
              Install:"
                 .to_string()
         };

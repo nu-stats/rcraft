@@ -445,6 +445,8 @@ pub struct App {
     /// R's kept workspace (P8.5.5b): the keeper, whether one is in the database,
     /// the bytes found for the offer, and the bytes on their way back into R.
     ws_keep: crate::workspace_keep::WorkspaceKeep,
+    /// P8.5.12d: the packages installed from webR's site, kept for the next visit.
+    pkg_keep: crate::package_keep::PackageKeep,
     data_kept: bool,
     restore_bytes: crate::workspace_keep::Fetch,
     restore_results: crate::workspace_keep::Fetch,
@@ -615,6 +617,7 @@ impl App {
             data_kept: restore_offer.as_ref().is_some_and(|s| s.data),
             restore_offer,
             ws_keep: crate::workspace_keep::WorkspaceKeep::default(),
+            pkg_keep: crate::package_keep::PackageKeep::default(),
             restore_bytes: crate::workspace_keep::Fetch::default(),
             restore_results: crate::workspace_keep::Fetch::default(),
             restore_shown: None,
@@ -2135,6 +2138,32 @@ impl App {
         chooser.pick_file()
     }
 
+    /// P8.5.12d, the browser only: puts back the packages the last visit
+    /// installed from webR's site, and keeps the ones installed now.
+    fn package_step(&mut self) {
+        use crate::package_keep::Step;
+        if cfg!(test) || !crate::platform::blob_kept() {
+            return;
+        }
+        let EngineState::Ready(engine) = &mut self.engine else {
+            return;
+        };
+        match self.pkg_keep.tick(engine) {
+            Step::Nothing | Step::Kept => {}
+            Step::Restored(names) => {
+                engine.echo(
+                    "# packages from your last visit",
+                    &format!(
+                        "Packages from your last visit are back: {}.",
+                        names.join(", ")
+                    ),
+                    Outcome::Ok,
+                );
+            }
+            Step::Problem(why) => self.message = Some(why),
+        }
+    }
+
     /// R's workspace in the browser's database (P8.5.5b): kept after commands
     /// have run, found for the restore card, and loaded again on Restore.
     fn workspace_step(&mut self, ctx: &egui::Context) {
@@ -2770,6 +2799,7 @@ impl App {
         self.poll(ctx);
         self.autosave_step(ctx);
         self.workspace_step(ctx);
+        self.package_step();
         self.follow_offered_install(ctx);
         self.follow_downloads();
         self.follow_project_zip();
@@ -4796,8 +4826,8 @@ fn offer_source_note(from_cran: bool) -> &'static str {
          library. The install runs as a command, so it shows here and in the log."
     } else {
         "RCraft can download it from webR's package site (with the packages it needs). It is \
-         kept until this page is closed or reloaded, then asked for again. The install runs \
-         as a command, so it shows here and in the log."
+         kept in this browser for your next visit (a private window keeps nothing). The \
+         install runs as a command, so it shows here and in the log."
     }
 }
 
@@ -7462,7 +7492,7 @@ display sw7b * 10";
         assert!(offer_source_note(true).contains("CRAN"));
         let web = offer_source_note(false);
         assert!(web.contains("webR's package site"), "{web}");
-        assert!(web.contains("closed or reloaded"), "{web}");
+        assert!(web.contains("for your next visit"), "{web}");
         assert!(!web.contains("CRAN"), "{web}");
     }
 
@@ -7495,6 +7525,68 @@ display sw7b * 10";
             parts.contains(&stata_mode::Part::Stata("display 7".into())),
             "{last}"
         );
+    }
+
+    #[test]
+    fn installed_packages_are_packed_and_put_back_into_another_library() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        if !app.is_ready() {
+            eprintln!("skipped: R did not start");
+            return;
+        }
+        let tf = std::env::temp_dir()
+            .join(format!("rcraft-keep-{}.tgz", std::process::id()))
+            .to_string_lossy()
+            .replace('\\', "/");
+        let other = tf.replace(".tgz", "-other.tgz");
+        let pack = crate::package_keep::pack_code(&tf);
+        let unpack = crate::package_keep::unpack_code(&tf);
+        let unpack_other = crate::package_keep::unpack_code(&other);
+        let code = format!(
+            "local({{\n\
+             mk <- function(lib, ...) {{ dir.create(lib)\n\
+               for (p in c(...)) {{ dir.create(file.path(lib, p))\n\
+                 writeLines(c(paste('Package:', p), 'Version: 1.0'), file.path(lib, p, 'DESCRIPTION'))\n\
+                 writeLines('new', file.path(lib, p, 'data.txt')) }} }}\n\
+             l1 <- tempfile('l1'); l2 <- tempfile('l2'); l3 <- tempfile('l3')\n\
+             mk(l1, 'zzone', 'zztwo'); mk(l2, 'zzone'); mk(l3)\n\
+             writeLines('old', file.path(l2, 'zzone', 'data.txt'))\n\
+             old_paths <- .libPaths()\n\
+             .libPaths(c(l1, old_paths))\n\
+             r1 <- paste(capture.output({pack}), collapse = '')\n\
+             stopifnot(grepl('^kept', r1), grepl('zzone', r1), grepl('zztwo', r1), file.exists('{tf}'))\n\
+             .libPaths(c(l2, old_paths))\n\
+             r2 <- paste(capture.output({unpack}), collapse = '')\n\
+             stopifnot(grepl('^restored', r2), grepl('zztwo', r2), !grepl('zzone', r2))\n\
+             stopifnot(identical(readLines(file.path(l2, 'zztwo', 'data.txt')), 'new'))\n\
+             stopifnot(identical(readLines(file.path(l2, 'zzone', 'data.txt')), 'old'))\n\
+             wd <- setwd(l1); writeLines('R 0.0 elsewhere', '.rcraft-packages-tag')\n\
+             utils::tar('{other}', c('.rcraft-packages-tag', 'zzone'), compression = 'gzip', tar = 'internal'); setwd(wd)\n\
+             .libPaths(c(l3, old_paths))\n\
+             r3 <- paste(capture.output({unpack_other}), collapse = '')\n\
+             stopifnot(identical(r3, 'other'), length(list.files(l3)) == 0)\n\
+             .libPaths(c(l1, old_paths)); unlink(file.path(l1, c('zzone', 'zztwo')), recursive = TRUE)\n\
+             r4 <- paste(capture.output({pack}), collapse = '')\n\
+             stopifnot(identical(r4, 'none'), !file.exists('{tf}'))\n\
+             unlink(c('{other}'))\n\
+             }})"
+        );
+        app.perform(&ctx, Action::Submit(Source::Typed, code));
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        let last = app.engine().and_then(|e| {
+            e.history()
+                .entries()
+                .last()
+                .map(|h| (h.outcome, h.code.len()))
+        });
+        let text = app
+            .engine()
+            .and_then(|e| e.results().blocks().last().cloned())
+            .map(|b| format!("{:?}", b.items))
+            .unwrap_or_default();
+        assert_eq!(last.map(|l| l.0), Some(Some(Outcome::Ok)), "{text}");
     }
 
     #[test]

@@ -793,7 +793,7 @@ impl ImportDialog {
                      packages it needs) into RCraft's own library, not into any other app's R:"
                 } else {
                     "RCraft can install it for you. It is downloaded from webR's package site \
-                     (with the packages it needs) and kept until this page is closed or reloaded:"
+                     (with the packages it needs) and kept in this browser for your next visit:"
                 };
                 ui.label(RichText::new(source).small().color(pal.dim));
                 egui::Frame::group(ui.style()).show(ui, |ui| {
