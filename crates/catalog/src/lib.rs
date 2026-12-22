@@ -90,6 +90,26 @@ pub const NO_BROWSER_BUILD: &[(&str, &str)] = &[
     ),
 ];
 
+/// One choice inside a dialog that the browser's R cannot run although the
+/// package installs: (dialog entry, widget id, choice value, reason). The
+/// dialog stays usable; with this choice picked it says "Desktop only" and
+/// Run stays off. `cargo xtask parity` marks such a dialog Limited.
+pub const NO_BROWSER_CHOICE: &[(&str, &str, &str, &str)] = &[(
+    "Machine learning model",
+    "model",
+    "forest",
+    "ranger installs in the browser but stops when it runs (webR's build has no threads for it), so a random forest runs only in the desktop app. The other models here run in the browser.",
+)];
+
+/// The reason a choice made in the dialog `entry` cannot run in a browser, if
+/// `widget` set to `value` is one of [`NO_BROWSER_CHOICE`].
+pub fn no_browser_choice(entry: &str, widget: &str, value: &str) -> Option<&'static str> {
+    NO_BROWSER_CHOICE
+        .iter()
+        .find(|(e, w, v, _)| *e == entry && *w == widget && *v == value)
+        .map(|(_, _, _, why)| *why)
+}
+
 /// Which of `needed` webR cannot provide, with the reason for each.
 pub fn no_browser_build(needed: &[&str]) -> Vec<(&'static str, &'static str)> {
     NO_BROWSER_BUILD

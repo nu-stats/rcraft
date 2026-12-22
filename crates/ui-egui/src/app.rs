@@ -401,6 +401,10 @@ pub struct App {
     theme: egui::ThemePreference,
     focus_command: bool,
     needs_restart: bool,
+    /// When (egui time, seconds) RCraft last started R by itself after it
+    /// stopped: three in a minute is the most, so an R that cannot start
+    /// does not loop.
+    auto_restarts: Vec<f64>,
     message: Option<String>,
     view: View,
     /// The Graph tab: plots R has drawn, and which one is shown.
@@ -569,6 +573,7 @@ impl App {
             theme,
             focus_command: true,
             needs_restart: false,
+            auto_restarts: Vec::new(),
             message: None,
             view: View::Results,
             graph: GraphView::default(),
@@ -954,6 +959,7 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(33));
             }
         }
+        self.restart_stopped_r(ctx);
         if self.portable.poll(ctx) {
             // the portable R is in place: find it and start it
             self.engine =
@@ -961,6 +967,36 @@ impl App {
         }
         self.poll_parked(ctx);
         self.follow_datasets();
+    }
+
+    /// R stopped (a `q()`, a crash, a worker the browser ended): starts a new
+    /// one at once, with a note in Results, so nothing waits for a click on
+    /// Restart R. Three times a minute at most; an R that keeps stopping is
+    /// left stopped, with the usual message.
+    fn restart_stopped_r(&mut self, ctx: &egui::Context) {
+        let EngineState::Ready(engine) = &mut self.engine else {
+            return;
+        };
+        if engine.is_running() && !self.needs_restart {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        self.auto_restarts.retain(|t| now - *t < 60.0);
+        if self.auto_restarts.len() >= 3 {
+            self.message = Some("R keeps stopping. Session > Restart R tries again.".into());
+            return;
+        }
+        self.auto_restarts.push(now);
+        // the translator followed an R that is gone
+        self.stata.forget_r();
+        match engine.restart_after_stop() {
+            Ok(()) => {
+                self.needs_restart = false;
+                self.message = None;
+                ctx.request_repaint();
+            }
+            Err(e) => self.message = Some(e.to_string()),
+        }
     }
 
     /// Keeps the chosen data frame valid: picks the first one when none is

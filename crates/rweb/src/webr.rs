@@ -275,6 +275,16 @@ fn base_url() -> String {
     format!("{folder}webr/")
 }
 
+/// How many threads this computer runs at once, as the browser says
+/// (`navigator.hardwareConcurrency`); R cannot ask the system in a browser.
+pub(crate) fn hardware_threads() -> Option<u32> {
+    let navigator = Reflect::get(&js_sys::global(), &JsValue::from_str("navigator")).ok()?;
+    let n = Reflect::get(&navigator, &JsValue::from_str("hardwareConcurrency"))
+        .ok()?
+        .as_f64()?;
+    (1.0..4096.0).contains(&n).then_some(n as u32)
+}
+
 /// Whether Stop can interrupt R: only with webR's fast channel, which needs
 /// the page to be cross-origin isolated (the site's two headers).
 pub(crate) fn cross_origin_isolated() -> bool {

@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use rcraft_catalog::{all_specs, no_browser_build};
+use rcraft_catalog::{all_specs, no_browser_build, NO_BROWSER_CHOICE};
 
 use crate::{root, Result};
 
@@ -173,6 +173,15 @@ fn dialog_row(spec: &rcraft_rcodegen::dialog::Spec) -> (Kind, String) {
         }
     }
     if blocked_styles == 0 {
+        if let Some((_, widget, value, why)) = NO_BROWSER_CHOICE
+            .iter()
+            .find(|(entry, ..)| *entry == spec.entry)
+        {
+            return (
+                Kind::Limited,
+                format!("the choice {widget} = {value} does not run in the browser: {why}"),
+            );
+        }
         (Kind::Same, String::new())
     } else if blocked_styles == spec.styles.len() {
         (Kind::Desktop, why)

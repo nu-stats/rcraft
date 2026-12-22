@@ -74,7 +74,6 @@ installs them) and are kept in the browser's storage for the next visit, put bac
 | Packages: Other sources, Bioconductor, GitHub, a file on this computer | builds from source | a "Desktop only" note with the reason | Desktop only | The browser's R cannot build a package from source |
 | Packages: From another R | packages kept for another R version | a "Desktop only" card with the reason | Desktop only | A browser has one R |
 | A dialog that needs a package webR lacks (Feather needs `arrow`; Bayesian models need `rstanarm`; the glmmTMB mixed model needs a newer `TMB` than webR has) | the dialog offers to install it | the dialog shows "Desktop only" and the reason; Run stays off | Desktop only | The list is `NO_BROWSER_BUILD` in `crates/catalog/src/lib.rs`; a test keeps it in step with the dialogs |
-| Machine learning: Random forest | `ranger` | the forest stops with an error in the browser | Limited | `ranger` installs from webR's site but fails when it runs (found in Phase 6, also with one thread). The dialog's hint says so; the other models there run. On hold until a webR build that works |
 | Help > Search R help, `?name` | R's own help pages for the installed packages | the same pages, from webR's R; See also links and Run examples work | Works | Checked with `lm`: 117 pages found, the page opens |
 
 ## R helpers (Phase 5a)
@@ -105,6 +104,8 @@ linked, and hold no files of the user's except the data of the job.
 | Preferences (Edit > Preferences) | a file in RCraft's own folder | the browser's own storage for the page (`localStorage`) | Same | Kept between visits on the same computer and browser; clearing the site's data or a private window forgets them |
 | Autosave and restore (script, plan) | none: the desktop asks before closing a script that is not saved | the script and plan are kept in the browser's storage two seconds after a change; the next visit offers to restore them | Browser only | Data frames and results are not kept yet; run the script again. Needs a browser that allows storage (not a private window) |
 | Help window: Save as PDF (the manual, a volume, a package's reference manual) | the system's save dialog; fonts compiled in | nothing yet; the four PDF fonts are fetched from the site's own `fonts/` folder on the first ask, then kept | Same | The PDF is made in the page and downloaded. The first press fetches the fonts ("Preparing the PDF…"), then it saves by itself; one press is enough. The program is 0.8 MB smaller compressed. The whole manual and each volume fetch the manual's pictures first ("Fetching the manual's pictures…"); checked in the browser: the whole manual saved as `RCraft-manual.pdf`, 673 pages, 7.1 MB, all 26 pictures in it; one volume ([U]) saved as `RCraft-manual-U.pdf`, 93 pages, 5.5 MB, 23 pictures, with one press |
+| R stops by itself (`q()`, a crash, a worker the browser ended) | R's process ends; the status bar said "R stopped. Session > Restart R" and nothing ran until a click | webR cannot end its process, so `q()` leaves R stuck in the middle of quitting; a worker can also vanish without a word | Same | Now on both: RCraft starts a new R by itself, says so in Results ("R has stopped", then "RCraft started a new R by itself"; script, results and history are kept, the objects are gone). In the browser `q()` and `quit()` are replaced in R's start-up (a `QUIT` frame; the page ends the worker), Stop ends a worker that does not answer after 10 s, and a command R has not begun after 60 s ends it too. At most three restarts a minute; an R that keeps stopping stays stopped with "R keeps stopping" |
+| Quotes and `detectCores()` | R on Windows prints straight quotes; `detectCores()` asks the system | webR's R printed curly quotes, and `detectCores()` gave NA (so `mclapply(mc.cores = detectCores())` stopped) | Same | The browser's R is set to straight quotes (as the Windows desktop) and answers `detectCores()` from the browser's thread count. A Mac or Linux desktop prints curly quotes, which the browser does not |
 
 ## Big files, measured
 
@@ -139,7 +140,7 @@ Written by `cargo xtask parity` (ci checks that it is current). **Same**: the sa
 | Menu items (40) | 18 | 16 | 6 |
 | Windows (13) | 7 | 5 | 1 |
 | Panes (8) | 5 | 3 | 0 |
-| Dialogs (142) | 136 | 0 | 6 |
+| Dialogs (142) | 135 | 1 | 6 |
 
 ### Menu items
 
@@ -312,7 +313,7 @@ One row for every dialog of the catalog. A dialog is **Desktop only** when every
 | Statistics > Linear models > Factorial ANOVA | Same |  |
 | Statistics > Linear models > Linear model | Same |  |
 | Statistics > Linear models > One-way ANOVA | Same |  |
-| Statistics > Machine learning model | Same |  |
+| Statistics > Machine learning model | Limited | the choice model = forest does not run in the browser: ranger installs in the browser but stops when it runs (webR's build has no threads for it), so a random forest runs only in the desktop app. The other models here run in the browser. |
 | Statistics > Meta-analysis | Same |  |
 | Statistics > Multilevel models > Linear mixed model | Same |  |
 | Statistics > Multilevel models > Logistic or Poisson mixed model | Same |  |
