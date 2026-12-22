@@ -34,12 +34,31 @@ Guide {
              (their stars are regressions').",
         ),
         p(
+            "Regressions",
+            "asdoc in front of regress, logit, logistic, probit, poisson or nbreg runs the \
+             model as usual, then stata_ad_cmd makes StatCraft's table from e(b), e(V) and \
+             the statistics in stata_e. Alone, the detailed table: coefficient, standard \
+             error, t or z, p, the interval at the command's level() (noci leaves it out) \
+             and stars (nostars leaves them out, setstars() sets them), then the mean and \
+             standard deviation of the dependent variable, R-squared, the model test and \
+             AIC and BIC. With nest, each model is a column of one table: cnames() names \
+             it, add() adds rows of text, keep() and drop() pick the coefficients, stat() \
+             adds statistics from e(), rep(se|t|p|ci) says what goes under each \
+             coefficient, reset starts a new table, notes() adds a note; under bysort each \
+             group is a column. With wide, each model is a row: t() or se() (below or \
+             side) adds t values or standard errors, stars, bracket, notse and nor2 change \
+             the cells, stat() adds columns, cnames() names them, add() names the row, \
+             newtable starts a new table and end adds the notes. asdoc names the constant \
+             Constant and asdocx Intercept.",
+        ),
+        p(
             "Not yet",
-            "asdoc in front of a regression (P2C.17c) or of other commands; page setup \
+            "asdoc in front of other models, factor variables, eform and keeprow() \
+             (P2C.17h) or of other commands; page setup \
              (landscape, portrait, paper(), dfont(), pagebreak, table_layout(), \
              table_align(), title_bold(), title_italic(), fs_title()), column formats \
              (c#_dec(), format(), dect()), headings (title, h1 to h9) and linebreak, rules \
-             (hlines() and the rest), keeprow(), and asdocx setdefaults, resetfmt and \
+             (hlines() and the rest), and asdocx setdefaults, resetfmt and \
              collect. A line that uses them is not translated.",
         ),
     ],

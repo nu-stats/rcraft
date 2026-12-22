@@ -977,8 +977,13 @@ stata_ad_target <- function(save) {
   list(file = file, format = format)
 }
 stata_ad_check <- function(save) invisible(stata_ad_target(save))
-# the document a line adds to: a new one with `replace` or for a new file
+# the document a line adds to: a new one with `replace` or for a new file;
+# `replace` also closes the nested or wide table open in that file
 stata_ad_doc <- function(asdocx, file, replace) {
+  if (replace) {
+    if (identical(stata_ad$nest$file, file)) stata_ad$nest <- NULL
+    if (identical(stata_ad$wide$file, file)) stata_ad$wide <- NULL
+  }
   if (replace || is.null(stata_ad$docs[[file]])) stata_ad_new_doc(asdocx) else stata_ad$docs[[file]]
 }
 # one asdoc line: blocks are the paragraphs and tables it adds; `font` is
@@ -1483,6 +1488,496 @@ stata_ad_row_into <- function(doc, spec, title, cx, fs) {
   doc
 }
 
+# ---- regression tables (P2C.17c): a port of StatCraft's regress.rs and
+# fit.rs (statcraft@17188c5). The coefficients come from e(b) and e(V) in
+# stata_e, as Stata names them (`b:x1`, `/:lnalpha`); the statistics from
+# the scalars beside them.
+
+# a scalar of e(): NULL when e() has none (NA when it holds a missing value)
+stata_ad_e_has <- function(e, n) {
+  x <- e[[n]]
+  if (is.null(x) || length(x) != 1 || !(is.numeric(x) || is.logical(x))) NULL else as.numeric(x)
+}
+# a scalar e() holds and is not missing
+stata_ad_e_num <- function(e, n) {
+  x <- stata_ad_e_has(e, n)
+  if (is.null(x) || is.na(x)) NULL else x
+}
+stata_ad_e_text <- function(e, n) {
+  x <- e[[n]]
+  if (is.character(x) && length(x) == 1 && !is.na(x) && nzchar(x)) x else NULL
+}
+# "x1, _cons" or "x1 _cons": the words
+stata_ad_words <- function(s) {
+  if (is.null(s)) return(character(0))
+  w <- strsplit(s, "[ ,]")[[1]]
+  w[nzchar(w)]
+}
+# a term's flags: a base level (`1b.g`, not `1bn.g`) and left out (`o.x`)
+stata_ad_flags <- function(term) {
+  base <- FALSE
+  omitted <- FALSE
+  for (part in strsplit(term, "#", fixed = TRUE)[[1]]) {
+    k <- regexpr(".", part, fixed = TRUE)
+    if (k < 1) next
+    letters <- sub("^[0-9]*", "", substring(part, 1, k - 1))
+    if (grepl("o", letters, fixed = TRUE)) omitted <- TRUE
+    if (grepl("b", letters, fixed = TRUE) && !grepl("bn", letters, fixed = TRUE)) base <- TRUE
+  }
+  c(base = base, omitted = omitted)
+}
+# the model's coefficients from e(b) and e(V), with t (or z), p and the
+# interval at `level`
+stata_ad_fit <- function(e, level) {
+  b <- e$b
+  V <- e$V
+  if (is.null(b) || is.null(V) || is.null(colnames(b))) stop("last estimates not found (Stata: r(301))", call. = FALSE)
+  V <- as.matrix(V)
+  nm <- colnames(b)
+  df <- stata_ad_e_num(e, "df_r")
+  if (is.null(level)) level <- stata_ad_e_num(e, "level")
+  if (is.null(level)) level <- 95
+  alpha <- (100 - level) / 200
+  crit <- if (!is.null(df)) stats::qt(alpha, df, lower.tail = FALSE) else stats::qnorm(1 - alpha)
+  has_eq <- grepl(":", nm, fixed = TRUE)
+  eq <- ifelse(has_eq, sub(":.*$", "", nm), "")
+  term <- ifelse(has_eq, sub("^[^:]*:", "", nm), nm)
+  many <- length(unique(eq)) > 1
+  coefs <- lapply(seq_along(nm), function(j) {
+    coef <- as.numeric(b[1, j])
+    se <- sqrt(max(as.numeric(V[j, j]), 0))
+    t <- coef / se
+    p <- if (!is.null(df)) 2 * stats::pt(abs(t), df, lower.tail = FALSE) else 2 * stats::pnorm(-abs(t))
+    fl <- stata_ad_flags(term[j])
+    list(eq = if (many) eq[j] else "", term = term[j], b = coef, se = se, t = t, p = p,
+         ll = coef - crit * se, ul = coef + crit * se, base = fl[["base"]], omitted = fl[["omitted"]])
+  })
+  list(coefs = coefs, linear = !is.null(df), level = level, title = stata_ad_e_text(e, "title"),
+       vcetype = stata_ad_e_text(e, "vcetype"), cmd = if (is.null(stata_ad_e_text(e, "cmd"))) "" else e$cmd)
+}
+stata_ad_key <- function(c) if (nzchar(c$eq)) paste0(c$eq, ":", c$term) else c$term
+stata_ad_shown <- function(c) !c$base && !c$omitted
+# a term as a row name: `_cons` as Intercept (asdocx) or Constant, a
+# variable by name or label
+stata_ad_term_name <- function(d, term, cx) {
+  if (term == "_cons") return(if (isTRUE(cx$intercept)) "Intercept" else "Constant")
+  parts <- vapply(strsplit(term, "#", fixed = TRUE)[[1]], function(part) {
+    part <- sub("^o\\.", "", part)
+    var <- sub("^(c|co)\\.", "", part)
+    stata_ad_name(d, var, cx)
+  }, "")
+  paste(parts, collapse = " \u00d7 ")
+}
+# setstars(***@.01, **@.05, *@.1), or the default levels
+stata_ad_star_levels <- function(spec) {
+  out <- list()
+  if (!is.null(spec)) {
+    for (part in strsplit(spec, ",", fixed = TRUE)[[1]]) {
+      k <- regexpr("@", part, fixed = TRUE)
+      if (k < 1) next
+      v <- stata_ad_parse(stata_ad_trim(substring(part, k + 1)))
+      if (isTRUE(v$ok)) out[[length(out) + 1L]] <- list(sym = stata_ad_trim(substring(part, 1, k - 1)), level = v$value)
+    }
+  }
+  if (!length(out)) out <- list(list(sym = "***", level = 0.01), list(sym = "**", level = 0.05), list(sym = "*", level = 0.1))
+  out
+}
+# the most stars whose level the p value meets
+stata_ad_stars <- function(p, levels) {
+  if (length(p) != 1 || is.na(p)) return("")
+  best <- NULL
+  for (l in levels) if (p <= l$level && (is.null(best) || l$level < best$level)) best <- l
+  if (is.null(best)) "" else best$sym
+}
+stata_ad_star_note <- function(levels) {
+  lv <- vapply(levels, function(l) l$level, 0)
+  levels <- levels[order(lv, method = "radix")]
+  paste(vapply(levels, function(l) paste0(l$sym, " p<", sub("^0+", "", stata_ad_number(l$level, 3, FALSE))), ""), collapse = ", ")
+}
+stata_ad_vce_words <- function(v) if (is.null(v)) NULL else paste(v, "standard errors")
+# an e() statistic as shown: counts whole, the rest to three places
+stata_ad_stat_text <- function(name, v) {
+  if (name == "N" || startsWith(name, "N_") || startsWith(name, "df") || name == "rank") stata_ad_count(v) else stata_ad_number(v, 3, TRUE)
+}
+stata_ad_heading_row <- function(name, cells) stata_ad_named(name, rep("", cells))
+
+# the statistics under a detailed table: those e() holds, two to a row
+stata_ad_model_statistics <- function(d, e) {
+  out <- list()
+  put <- function(label, value) out[[length(out) + 1L]] <<- c(label, value)
+  three <- function(x) stata_ad_number(x, 3, TRUE)
+  dv <- stata_ad_e_text(e, "depvar")
+  if (!is.null(dv) && !is.null(d[[dv]])) {
+    rows <- if (exists("stata_esample") && is.logical(stata_esample) && length(stata_esample) == nrow(d)) which(stata_esample) else seq_len(nrow(d))
+    st <- stata_ad_stats(stata_ad_values(d, dv, rows))
+    if (is.finite(st$mean)) {
+      put("Mean dependent var", three(st$mean))
+      put("SD dependent var", three(st$sd))
+    }
+  }
+  has <- function(n) stata_ad_e_num(e, n)
+  if (!is.null(has("r2"))) put("R-squared", three(has("r2"))) else if (!is.null(has("r2_p"))) put("Pseudo r-squared", three(has("r2_p")))
+  if (!is.null(has("N"))) put("Number of obs", stata_ad_count(has("N")))
+  for (k in c("r2_w", "r2_b", "r2_o", "r2_a")) {
+    words <- c(r2_w = "R-squared within", r2_b = "R-squared between", r2_o = "R-squared overall", r2_a = "Adjusted R-squared")[[k]]
+    if (!is.null(has(k))) put(words, three(has(k)))
+  }
+  df_m <- if (is.null(has("df_m"))) NaN else has("df_m")
+  if (!is.null(has("F"))) {
+    df_r <- if (is.null(has("df_r"))) NaN else has("df_r")
+    p <- if (!is.null(has("p"))) has("p") else suppressWarnings(stats::pf(has("F"), df_m, df_r, lower.tail = FALSE))
+    put("F-test", three(has("F")))
+    put("Prob > F", three(p))
+  } else if (!is.null(has("chi2"))) {
+    p <- if (!is.null(has("p"))) has("p") else suppressWarnings(stats::pchisq(has("chi2"), df_m, lower.tail = FALSE))
+    put("Chi-square", three(has("chi2")))
+    put("Prob > chi2", three(p))
+  }
+  for (k in c("N_g", "sigma_u", "sigma_e", "rho")) {
+    if (!is.null(has(k))) put(if (k == "N_g") "Number of groups" else k, if (k == "N_g") stata_ad_count(has(k)) else three(has(k)))
+  }
+  if (!is.null(has("ll"))) {
+    ll <- has("ll")
+    n <- if (is.null(has("N"))) NaN else has("N")
+    k <- if (!is.null(has("df_m"))) has("df_m") + 1 else if (!is.null(has("rank"))) has("rank") else NaN
+    put("Akaike crit. (AIC)", three(-2 * ll + 2 * k))
+    put("Bayesian crit. (BIC)", three(-2 * ll + k * log(n)))
+  }
+  out
+}
+# statistics two to a row: name, value, name, value
+stata_ad_statistics_rows <- function(pairs, cols) {
+  left <- max(cols - 2, 0) %/% 2
+  right <- max(cols - 2, 0) - left
+  rows <- list()
+  for (i in seq_len(ceiling(length(pairs) / 2)) * 2 - 1) {
+    cells <- list()
+    for (k in 0:1) {
+      pair <- if (i + k <= length(pairs)) pairs[[i + k]] else NULL
+      if (is.null(pair)) next
+      cells[[length(cells) + 1L]] <- stata_ad_cell(pair[1], "left", if (k == 0) 1L else max(left, 1L))
+      cells[[length(cells) + 1L]] <- stata_ad_cell(pair[2], "center", if (k == 0) 1L else max(right, 1L))
+    }
+    rows[[length(rows) + 1L]] <- stata_ad_row(cells)
+  }
+  rows
+}
+
+# the detailed table of one model: a row per coefficient with its standard
+# error, t or z, p, interval and stars, equations under heading rows, then
+# the model's statistics
+stata_ad_t_regress <- function(d, e, spec, cx) {
+  f <- stata_ad_fit(e, spec$level)
+  noci <- isTRUE(spec$noci)
+  nostars <- isTRUE(spec$nostars)
+  levels <- stata_ad_star_levels(spec$setstars)
+  dv <- stata_ad_e_text(e, "depvar")
+  head <- list(stata_ad_cell(stata_ad_name(d, if (is.null(dv)) "" else dv, cx), "left"), stata_ad_cell("Coef."),
+               stata_ad_cell("St.Err."), stata_ad_cell(if (f$linear) "t-value" else "z-value"), stata_ad_cell("p-value"))
+  if (!noci) head <- c(head, list(stata_ad_cell(paste0("[", stata_ad_number(f$level, 2, FALSE), "% Conf")), stata_ad_cell("Interval]")))
+  if (!nostars) head <- c(head, list(stata_ad_cell("Sig")))
+  cols <- length(head)
+  title <- if (f$cmd == "regress") "Linear regression" else if (!is.null(f$title)) f$title else if (nzchar(f$cmd)) paste(f$cmd, "regression") else "Estimation results"
+  t <- stata_ad_new_table(title, 1L, "regression")
+  rows <- list(stata_ad_row(head))
+  eq_now <- ""
+  for (c in f$coefs) {
+    if (c$eq != eq_now) {
+      eq_now <- c$eq
+      if (nzchar(c$eq) && c$eq != "/") rows[[length(rows) + 1L]] <- stata_ad_heading_row(stata_ad_name(d, c$eq, cx), cols - 1L)
+    }
+    if (c$base) next
+    name <- stata_ad_term_name(d, c$term, cx)
+    if (c$eq == "/") name <- paste0("/", name)
+    if (c$omitted) {
+      rows[[length(rows) + 1L]] <- stata_ad_named(paste(name, "(omitted)"), rep("", cols - 1L))
+      next
+    }
+    cells <- c(stata_ad_cnum(c$b, cx), stata_ad_cnum(c$se, cx), stata_ad_number(c$t, 2, TRUE), stata_ad_number(c$p, 3, TRUE))
+    if (!noci) cells <- c(cells, stata_ad_cnum(c$ll, cx), stata_ad_cnum(c$ul, cx))
+    if (!nostars) cells <- c(cells, stata_ad_stars(c$p, levels))
+    rows[[length(rows) + 1L]] <- stata_ad_named(name, cells)
+  }
+  rows[[length(rows)]]$rule_below <- TRUE
+  t$rows <- c(rows, stata_ad_statistics_rows(stata_ad_model_statistics(d, e), cols))
+  t$notes <- c(stata_ad_vce_words(f$vcetype), if (!nostars) stata_ad_star_note(levels))
+  t
+}
+
+# the table an open nested or wide table is replaced by keeps the look
+# earlier lines gave it
+stata_ad_keep_look <- function(t, old) {
+  for (n in c("font", "align", "layout", "title_bold", "title_italic", "title_size", "borders")) t[n] <- list(old[[n]])
+  t
+}
+stata_ad_open <- function(st, doc, file, kind) {
+  !is.null(st) && identical(st$file, file) && st$block <= length(doc$blocks) &&
+    identical(doc$blocks[[st$block]]$type, "t") && identical(doc$blocks[[st$block]]$kind, kind)
+}
+
+# `asdoc reg ..., nest`: the model is added as a column to the open nested
+# table, or starts one; list(doc, block)
+stata_ad_nest <- function(doc, file, d, e, spec, cx, title, notes, column, replace) {
+  f <- stata_ad_fit(e, spec$level)
+  fresh <- replace || isTRUE(spec$reset) || !stata_ad_open(stata_ad$nest, doc, file, "nest")
+  keep <- stata_ad_words(spec$keep)
+  drop <- stata_ad_words(spec$drop)
+  listed <- function(l, c) any(l == c$term | l == stata_ad_key(c))
+  coefs <- Filter(function(c) (!length(keep) || listed(keep, c)) && !listed(drop, c), f$coefs)
+  n_obs <- stata_ad_e_has(e, "N")
+  stats <- list(c("Observations", stata_ad_count(if (is.null(n_obs)) NaN else n_obs)))
+  r2 <- stata_ad_e_has(e, "r2")
+  r2_p <- stata_ad_e_has(e, "r2_p")
+  if (!is.null(r2)) {
+    stats[[2]] <- c("R-squared", stata_ad_number(r2, 3, TRUE))
+  } else if (!is.null(r2_p)) {
+    stats[[2]] <- c("Pseudo R2", stata_ad_number(r2_p, 3, TRUE))
+  }
+  for (s in stata_ad_words(spec$stat)) {
+    v <- stata_ad_e_has(e, s)
+    stats[[length(stats) + 1L]] <- c(s, stata_ad_stat_text(s, if (is.null(v)) NaN else v))
+  }
+  adds <- list()
+  if (!is.null(spec$add)) {
+    parts <- vapply(strsplit(paste0(spec$add, ",."), ",", fixed = TRUE)[[1]], stata_ad_trim, "")
+    parts <- parts[-length(parts)]
+    for (i in seq_len(ceiling(length(parts) / 2)) * 2 - 1) {
+      adds[[length(adds) + 1L]] <- c(parts[i], if (i + 1 <= length(parts)) parts[i + 1] else "")
+    }
+  }
+  name <- if (!is.null(spec$cnames)) spec$cnames else if (!is.null(column)) column else { dv <- stata_ad_e_text(e, "depvar"); if (is.null(dv)) "" else dv }
+  model <- list(name = name, coefs = coefs, stats = stats, adds = adds, vcetype = f$vcetype, level = f$level)
+  if (fresh) {
+    rep <- if (is.null(spec$rep)) "se" else stata_ad_trim(spec$rep)
+    if (!(rep %in% c("se", "t", "p", "ci"))) {
+      stop(sprintf("rep(%s) not allowed; use rep(se), rep(t), rep(p) or rep(ci) (Stata: r(198))", rep), call. = FALSE)
+    }
+    block <- length(doc$blocks) + 1L
+    placeholder <- stata_ad_table()
+    placeholder$kind <- "nest"
+    doc$blocks[[block]] <- placeholder
+    st <- list(file = file, block = block, models = list(), rep = rep,
+               title = if (is.null(title)) "Regression results" else title,
+               stars = stata_ad_star_levels(spec$setstars), dec = cx$dec, tzok = cx$tzok,
+               label = isTRUE(cx$label), notes = character(0))
+  } else {
+    st <- stata_ad$nest
+    if (!is.null(title)) st$title <- title
+  }
+  if (!is.null(notes)) st$notes <- c(st$notes, notes)
+  st$models[[length(st$models) + 1L]] <- model
+  t <- stata_ad_keep_look(stata_ad_nested_table(d, st, cx), doc$blocks[[st$block]])
+  doc$blocks[[st$block]] <- t
+  stata_ad$nest <- st
+  list(doc = doc, block = st$block)
+}
+
+stata_ad_nested_table <- function(d, n, cx) {
+  # each coefficient where it first appears, the constants of one-equation
+  # models last
+  order <- list()
+  keys <- character(0)
+  for (m in n$models) for (c in m$coefs) {
+    k <- stata_ad_key(c)
+    if (!(k %in% keys)) {
+      keys <- c(keys, k)
+      order[[length(order) + 1L]] <- c
+    }
+  }
+  cons <- vapply(order, function(c) !nzchar(c$eq) && c$term == "_cons", TRUE)
+  order <- c(order[!cons], order[cons])
+  cn <- list(dec = n$dec, tzok = n$tzok, label = n$label, abb = cx$abb, intercept = cx$intercept)
+  num <- function(x) stata_ad_number(x, n$dec, n$tzok)
+  t <- stata_ad_new_table(n$title, 2L, "nest")
+  width <- length(n$models)
+  rows <- list(stata_ad_row(c(list(stata_ad_cell("")), lapply(seq_len(width), function(k) stata_ad_cell(paste0("(", k, ")"))))),
+               stata_ad_row(c(list(stata_ad_cell("")), lapply(n$models, function(m) stata_ad_cell(stata_ad_name(d, m$name, cn))))))
+  found <- function(m, key) {
+    for (c in m$coefs) if (stata_ad_key(c) == key) return(c)
+    NULL
+  }
+  eq_now <- ""
+  for (c in order) {
+    key <- stata_ad_key(c)
+    if (c$eq != eq_now) {
+      eq_now <- c$eq
+      if (nzchar(c$eq) && c$eq != "/") rows[[length(rows) + 1L]] <- stata_ad_heading_row(stata_ad_name(d, c$eq, cn), width)
+    }
+    if (!any(vapply(n$models, function(m) { x <- found(m, key); !is.null(x) && stata_ad_shown(x) }, TRUE))) next
+    coef_row <- character(0)
+    below_row <- character(0)
+    for (m in n$models) {
+      x <- found(m, key)
+      if (!is.null(x) && stata_ad_shown(x)) {
+        coef_row <- c(coef_row, paste0(num(x$b), stata_ad_stars(x$p, n$stars)))
+        below_row <- c(below_row, switch(n$rep,
+          se = paste0("(", num(x$se), ")"), t = paste0("(", num(x$t), ")"),
+          p = paste0("(", stata_ad_number(x$p, 3, TRUE), ")"), ci = paste0("[", num(x$ll), ", ", num(x$ul), "]")))
+      } else {
+        coef_row <- c(coef_row, "")
+        below_row <- c(below_row, "")
+      }
+    }
+    name <- stata_ad_term_name(d, c$term, cn)
+    if (c$eq == "/") name <- paste0("/", name)
+    rows[[length(rows) + 1L]] <- stata_ad_named(name, coef_row)
+    rows[[length(rows) + 1L]] <- stata_ad_named("", below_row)
+  }
+  rows[[length(rows)]]$rule_below <- TRUE
+  for (what in c("stats", "adds")) {
+    names <- character(0)
+    for (m in n$models) for (s in m[[what]]) if (!(s[1] %in% names)) names <- c(names, s[1])
+    for (s in names) {
+      cells <- vapply(n$models, function(m) {
+        for (x in m[[what]]) if (x[1] == s) return(x[2])
+        ""
+      }, "")
+      rows[[length(rows) + 1L]] <- stata_ad_named(s, cells)
+    }
+  }
+  t$rows <- rows
+  first <- if (length(n$models)) n$models[[1]] else NULL
+  t$notes <- c(switch(n$rep,
+    se = {
+      same <- all(vapply(n$models, function(m) identical(m$vcetype, first$vcetype), TRUE))
+      words <- if (same) stata_ad_vce_words(first$vcetype) else NULL
+      if (is.null(words)) "Standard errors are in parentheses" else paste(words, "are in parentheses")
+    },
+    t = "t-values are in parentheses", p = "p-values are in parentheses",
+    ci = sprintf("Confidence intervals are reported in brackets at %s%%", stata_ad_number(if (is.null(first)) 95 else first$level, 2, FALSE))),
+    stata_ad_star_note(n$stars), n$notes)
+  t
+}
+
+# the coefficients a wide table shows: the first equation's, without base
+# levels, terms left out or auxiliary parameters; list(name, b, se, p, t)
+stata_ad_wide_coefs <- function(e) {
+  b <- e$b
+  V <- e$V
+  if (is.null(b) || is.null(V) || is.null(colnames(b))) return(list())
+  V <- as.matrix(V)
+  nm <- colnames(b)
+  df <- stata_ad_e_has(e, "df_r")
+  eq_of <- function(n) if (grepl(":", n, fixed = TRUE)) sub(":.*$", "", n) else NA_character_
+  first_eq <- eq_of(nm[1])
+  out <- list()
+  for (j in seq_along(nm)) {
+    eq <- eq_of(nm[j])
+    name <- if (is.na(eq)) nm[j] else sub("^[^:]*:", "", nm[j])
+    if (!identical(eq, first_eq) || identical(eq, "/")) next
+    fl <- stata_ad_flags(name)
+    if (fl[["base"]] || fl[["omitted"]]) next
+    if (j > 1 && nm[j] %in% nm[seq_len(j - 1)]) next
+    if (startsWith(name, "lnalpha") || startsWith(name, "/")) next
+    coef <- as.numeric(b[1, j])
+    se <- suppressWarnings(sqrt(as.numeric(V[j, j])))
+    t <- coef / se
+    p <- if (!is.null(df)) 2 * stats::pt(abs(t), df, lower.tail = FALSE) else 2 * (1 - stats::pnorm(abs(t)))
+    out[[length(out) + 1L]] <- list(name = name, b = coef, se = se, p = p, t = t)
+  }
+  out
+}
+
+# `asdoc reg ..., wide`: one model per row, the coefficients side by side;
+# list(doc, block)
+stata_ad_wide <- function(doc, file, d, e, spec, cx, title, row, replace) {
+  if (is.null(e$b)) stop("last estimates not found (Stata: r(301))", call. = FALSE)
+  fresh <- replace || isTRUE(spec$newtable) || !stata_ad_open(stata_ad$wide, doc, file, "wide")
+  stat_list <- stata_ad_words(spec$stat)
+  if (fresh) {
+    block <- length(doc$blocks) + 1L
+    placeholder <- stata_ad_table()
+    placeholder$kind <- "wide"
+    doc$blocks[[block]] <- placeholder
+    st <- list(file = file, block = block, rows = list(), under = spec$under, stars = isTRUE(spec$stars),
+               bracket = isTRUE(spec$bracket), notse = isTRUE(spec$notse), r2 = !isTRUE(spec$nor2),
+               stats = stat_list[stat_list != "r2"],
+               cnames = if (is.null(spec$cnames)) NULL else {
+                 w <- strsplit(stata_ad_trim(spec$cnames), "[[:space:]]+")[[1]]
+                 w[nzchar(w)]
+               },
+               dec = cx$dec, tzok = cx$tzok, title = if (is.null(title)) "Regression results" else title)
+  } else {
+    st <- stata_ad$wide
+  }
+  for (s in stat_list) if (s != "r2" && !(s %in% st$stats)) st$stats <- c(st$stats, s)
+  linear <- !is.null(stata_ad_e_has(e, "df_r"))
+  r2 <- stata_ad_e_has(e, if (linear) "r2" else "r2_p")
+  stats <- lapply(st$stats, function(s) {
+    v <- stata_ad_e_has(e, s)
+    list(name = s, value = if (is.null(v)) NaN else v)
+  })
+  name <- if (!is.null(spec$add)) spec$add else if (!is.null(row)) row else { dv <- stata_ad_e_text(e, "depvar"); if (is.null(dv)) "" else dv }
+  st$rows[[length(st$rows) + 1L]] <- list(name = name, coefs = stata_ad_wide_coefs(e), r2 = if (is.null(r2)) NaN else r2, stats = stats)
+  t <- stata_ad_wide_table(d, st, cx)
+  if (isTRUE(spec$end)) {
+    if (!is.null(st$under)) t$notes <- c(t$notes, if (st$under[["t"]]) "t-statistics are in parentheses" else "Standard errors are in parentheses")
+    if (st$stars) t$notes <- c(t$notes, stata_ad_star_note(stata_ad_star_levels(spec$setstars)))
+  }
+  doc$blocks[[st$block]] <- stata_ad_keep_look(t, doc$blocks[[st$block]])
+  stata_ad$wide <- st
+  list(doc = doc, block = st$block)
+}
+
+stata_ad_wide_table <- function(d, w, cx) {
+  cw <- list(dec = w$dec, tzok = w$tzok, label = cx$label, abb = cx$abb, intercept = cx$intercept)
+  num <- function(x) stata_ad_number(x, w$dec, w$tzok)
+  order <- character(0)
+  for (r in w$rows) for (c in r$coefs) if (c$name != "_cons" && !(c$name %in% order)) order <- c(order, c$name)
+  if (any(vapply(w$rows, function(r) any(vapply(r$coefs, function(c) c$name == "_cons", TRUE)), TRUE))) order <- c(order, "_cons")
+  side <- !is.null(w$under) && w$under[["side"]]
+  below <- !is.null(w$under) && !w$under[["side"]]
+  label <- if (!is.null(w$under) && w$under[["t"]]) "t" else "se"
+  wrap <- function(x) if (w$bracket) paste0("[", num(x), "]") else paste0("(", num(x), ")")
+  head <- list(stata_ad_cell("", "left"))
+  for (k in seq_along(order)) {
+    shown <- if (!is.null(w$cnames) && k <= length(w$cnames)) w$cnames[k] else stata_ad_term_name(d, order[k], cw)
+    head[[length(head) + 1L]] <- stata_ad_cell(shown)
+    if (side) head[[length(head) + 1L]] <- stata_ad_cell(if (w$notse) "" else label)
+  }
+  if (w$r2) head[[length(head) + 1L]] <- stata_ad_cell("R2")
+  for (s in w$stats) head[[length(head) + 1L]] <- stata_ad_cell(s)
+  t <- stata_ad_new_table(w$title, 1L, "wide")
+  rows <- list(stata_ad_row(head))
+  levels <- stata_ad_star_levels(NULL)
+  for (r in w$rows) {
+    main <- character(0)
+    second <- character(0)
+    for (var in order) {
+      c <- NULL
+      for (x in r$coefs) if (x$name == var) {
+        c <- x
+        break
+      }
+      if (!is.null(c)) {
+        main <- c(main, paste0(num(c$b), if (w$stars) stata_ad_stars(c$p, levels) else ""))
+        extra <- wrap(if (label == "t") c$t else c$se)
+        if (side) main <- c(main, extra) else second <- c(second, extra)
+      } else {
+        main <- c(main, "")
+        if (side) main <- c(main, "") else second <- c(second, "")
+      }
+    }
+    if (w$r2) {
+      main <- c(main, stata_ad_number(r$r2, 3, TRUE))
+      second <- c(second, "")
+    }
+    for (s in w$stats) {
+      v <- NULL
+      for (x in r$stats) if (x$name == s) {
+        v <- x$value
+        break
+      }
+      main <- c(main, if (is.null(v)) "" else stata_ad_stat_text(s, v))
+      second <- c(second, "")
+    }
+    rows[[length(rows) + 1L]] <- stata_ad_named(r$name, main)
+    if (below) rows[[length(rows) + 1L]] <- stata_ad_named(if (w$notse) "" else label, second)
+  }
+  t$rows <- rows
+  t
+}
+
 # the table as text, for the Results
 stata_ad_show <- function(t) {
   rows <- lapply(t$rows, function(r) {
@@ -1519,15 +2014,18 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
                           title = NULL, fs = NULL, font = NULL, dec = NULL, tzok = NULL, label = FALSE,
                           abb = NULL, fhc = c(bold = FALSE, italic = FALSE), fhr = c(bold = FALSE, italic = FALSE),
                           notes = NULL, rowappend = FALSE, by = NULL, row = NULL, row_title = NULL,
-                          show = FALSE, quiet = FALSE) {
+                          show = FALSE, quiet = FALSE, fit = NULL) {
   o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok))
-  cx <- list(dec = if (is.null(o$dec)) 3 else o$dec, tzok = isTRUE(o$tzok), label = label, abb = abb)
+  cx <- list(dec = if (is.null(o$dec)) 3 else o$dec, tzok = isTRUE(o$tzok), label = label, abb = abb,
+             intercept = asdocx)
   if (!is.null(by)) {
     replace <- replace && isTRUE(stata_ad$by_first)
     stata_ad$by_first <- FALSE
   }
   tg <- stata_ad_target(save)
   tables <- if (is.null(build)) list() else build(cx)
+  # a regression: its detailed table, or a model for the nested or wide one
+  if (!is.null(fit) && fit$mode == "detail") tables <- list(stata_ad_t_regress(fit$data, stata_e, fit, cx))
   doc <- stata_ad_doc(asdocx, tg$file, replace)
   if (!asdocx && !is.null(o$font)) doc$font <- o$font
   start <- length(doc$blocks) + 1L
@@ -1539,6 +2037,17 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
     if (length(doc$blocks) == start - 1L) touched <- start - 1L
   }
   if (!is.null(cmd)) add(stata_ad_paragraph(stata_ad_runs(cmd), size = o$fs))
+  if (!is.null(fit) && fit$mode %in% c("nest", "wide")) {
+    group <- if (is.null(by)) NULL else stata_ad_group_value(by)
+    done <- if (fit$mode == "nest") {
+      stata_ad_nest(doc, tg$file, fit$data, stata_e, fit, cx, title, notes, group, replace)
+    } else {
+      stata_ad_wide(doc, tg$file, fit$data, stata_e, fit, cx, title, group, replace)
+    }
+    doc <- done$doc
+    if (done$block < start) touched <- done$block
+    return(stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet))
+  }
   if (length(tables)) {
     # tab1: each table but the last as it is
     for (t in tables[-length(tables)]) add(t)
