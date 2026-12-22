@@ -220,13 +220,19 @@ fn save(path: &Path, notes: &[Note]) -> Result<(), String> {
     std::fs::write(path, render(notes)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Adds a note dated `date` and saves the file; the note as kept.
-pub fn add(path: &Path, kind: Kind, place: &str, text: &str, date: &str) -> Result<Note, String> {
+/// Adds a note dated `date` to `notes`; the note as kept. The browser edition
+/// keeps its notes in the page's storage, so this does not touch a file.
+pub fn add_to(
+    notes: &mut Vec<Note>,
+    kind: Kind,
+    place: &str,
+    text: &str,
+    date: &str,
+) -> Result<Note, String> {
     let text: String = text.trim().chars().take(MAX_NOTE).collect();
     if text.is_empty() {
         return Err("The note is empty.".into());
     }
-    let mut notes = load_checked(path)?;
     let id = notes
         .iter()
         .map(|n| n.id)
@@ -241,18 +247,31 @@ pub fn add(path: &Path, kind: Kind, place: &str, text: &str, date: &str) -> Resu
         text,
     };
     notes.push(note.clone());
+    Ok(note)
+}
+
+/// Adds a note dated `date` and saves the file; the note as kept.
+pub fn add(path: &Path, kind: Kind, place: &str, text: &str, date: &str) -> Result<Note, String> {
+    let mut notes = load_checked(path)?;
+    let note = add_to(&mut notes, kind, place, text, date)?;
     save(path, &notes)?;
     Ok(note)
 }
 
-/// Takes a note out of the file.
-pub fn remove(path: &Path, id: u32) -> Result<(), String> {
-    let mut notes = load_checked(path)?;
+/// Takes the note `id` out of `notes`.
+pub fn remove_from(notes: &mut Vec<Note>, id: u32) -> Result<(), String> {
     let before = notes.len();
     notes.retain(|n| n.id != id);
     if notes.len() == before {
         return Err(format!("There is no note {id}."));
     }
+    Ok(())
+}
+
+/// Takes a note out of the file.
+pub fn remove(path: &Path, id: u32) -> Result<(), String> {
+    let mut notes = load_checked(path)?;
+    remove_from(&mut notes, id)?;
     save(path, &notes)
 }
 
@@ -386,5 +405,23 @@ mod tests {
         assert!(is_command("rc feedback"));
         assert!(!is_command("feedback <- 3"));
         assert!(!is_command("print(feedback)"));
+    }
+
+    #[test]
+    fn notes_kept_without_a_file_number_render_and_come_back() {
+        // the browser edition keeps the notes' text in the page's storage
+        let mut notes = Vec::new();
+        let a = add_to(&mut notes, Kind::Missing, "Help", "  first  ", "2026-12-21").unwrap();
+        let b = add_to(&mut notes, Kind::NotWorking, "", "second", "2026-12-21").unwrap();
+        assert_eq!((a.id, b.id), (1, 2));
+        assert!(add_to(&mut notes, Kind::Missing, "", "   ", "2026-12-21").is_err());
+        let back = parse(&render(&notes));
+        assert_eq!(back, notes);
+        remove_from(&mut notes, 1).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(remove_from(&mut notes, 1).is_err());
+        // the next number goes past the highest, so a removed one is not reused
+        let c = add_to(&mut notes, Kind::Improvement, "", "third", "2026-12-21").unwrap();
+        assert_eq!(c.id, 3);
     }
 }

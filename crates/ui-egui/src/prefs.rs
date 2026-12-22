@@ -469,43 +469,47 @@ impl PrefsWindow {
                 changed |= decimals_slider(ui, prefs);
                 ui.end_row();
 
-                ui.label("Package snapshot");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.snapshot_text)
-                            .hint_text("YYYY-MM-DD")
-                            .desired_width(110.0),
-                    );
-                    if ui.button("Use").clicked() {
-                        match self.snapshot_text.trim() {
-                            "" => {
-                                prefs.snapshot = None;
-                                self.note = None;
-                                changed = true;
-                            }
-                            date => match snapshot_mirror(date) {
-                                Ok(_) => {
-                                    prefs.snapshot = Some(date.to_string());
+                // a browser installs from webR's package site, which has no dated snapshots
+                if crate::platform::installs_from_cran() {
+                    ui.label("Package snapshot");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.snapshot_text)
+                                .hint_text("YYYY-MM-DD")
+                                .desired_width(110.0),
+                        );
+                        if ui.button("Use").clicked() {
+                            match self.snapshot_text.trim() {
+                                "" => {
+                                    prefs.snapshot = None;
                                     self.note = None;
                                     changed = true;
                                 }
-                                Err(why) => self.note = Some(why),
-                            },
+                                date => match snapshot_mirror(date) {
+                                    Ok(_) => {
+                                        prefs.snapshot = Some(date.to_string());
+                                        self.note = None;
+                                        changed = true;
+                                    }
+                                    Err(why) => self.note = Some(why),
+                                },
+                            }
                         }
-                    }
-                });
-                ui.end_row();
+                    });
+                    ui.end_row();
+                }
             });
-        ui.label(
-            RichText::new(
-                "The code style is where each dialog starts; a dialog that has only one style \
-                 keeps it, and the Code style box in a dialog still changes it for that run. \
-                 A package snapshot makes installs come from CRAN as it was on that date \
-                 (Posit Package Manager); leave it empty to use the mirror chosen in Packages.",
-            )
-            .small()
-            .weak(),
+        let mut about = String::from(
+            "The code style is where each dialog starts; a dialog that has only one style \
+             keeps it, and the Code style box in a dialog still changes it for that run.",
         );
+        if crate::platform::installs_from_cran() {
+            about.push_str(
+                " A package snapshot makes installs come from CRAN as it was on that date \
+                 (Posit Package Manager); leave it empty to use the mirror chosen in Packages.",
+            );
+        }
+        ui.label(RichText::new(about).small().weak());
         if let Some(date) = prefs.snapshot_repository() {
             ui.label(RichText::new(format!("Installing from {date}")).small());
         }

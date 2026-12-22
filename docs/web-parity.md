@@ -1,15 +1,13 @@
-| File > Save project, Open project | a folder with the project file, script, log, saved objects, package list and plan | the same files in one `.zip`, downloaded and chosen back | Same | Open asks for a zip; a project folder zipped by hand opens too. A script with unsaved changes asks first (Save, Don't save, Cancel), as on the desktop |
-| Kept workspace (data and objects) | none | R saves every object after commands; the bytes are kept in the browser's database and offered back with the script | Browser only | Up to 400 MB; the Results pane's past text is not kept (rerun the script). Needs a browser that allows storage |
-| Preferences (Edit > Preferences) | a file in RCraft's own folder | the browser's own storage for the page (`localStorage`) | Same | Kept between visits on the same computer and browser; clearing the site's data or a private window forgets them |
-| Autosave and restore (script, plan) | none: the desktop asks before closing a script that is not saved | the script and plan are kept in the browser's storage two seconds after a change; the next visit offers to restore them | Browser only | Data frames and results are not kept yet; run the script again. Needs a browser that allows storage (not a private window) |
-| Help window: Save as PDF (the manual, a volume, a package's reference manual) | the system's save dialog; fonts compiled in | nothing yet; the four PDF fonts are fetched from the site's own `fonts/` folder on the first ask, then kept | Same | The PDF is made in the page and downloaded. The first press fetches the fonts ("Preparing the PDF…"), then it saves by itself; one press is enough. The program is 0.8 MB smaller compressed. The whole manual and each volume fetch the manual's pictures first ("Fetching the manual's pictures…"); checked in the browser: the whole manual saved as `RCraft-manual.pdf`, 673 pages, 7.1 MB, all 26 pictures in it; one volume ([U]) saved as `RCraft-manual-U.pdf`, 93 pages, 5.5 MB, 23 pictures, with one press |
 # What the browser edition does, next to the desktop app
 
 Each row says whether a feature works the same in the browser edition, works with a limit (and
-what to do instead), or is desktop only (and why). The rest of the file, one row per menu item,
-window and catalog entry, and the `cargo xtask parity` check that keeps it complete, come with
-Phase 6 of `plan/web-edition.md`. This first part covers opening data files (P8.5.3, step 8 of
-`plan/web-data-formats.md`).
+what to do instead), or is desktop only (and why).
+
+The file has two kinds of part. The tables up to "Big files, measured" are written by hand, one
+topic at a time, with what was checked in the browser. The last part, "Every menu item, window and
+dialog", is written by `cargo xtask parity` from the window's own source and the catalog (one row for
+every menu item, window, pane and dialog); ci fails when it is out of date, or when a menu item or
+window has no row, or a "limited" or "desktop only" row has no reason (`xtask/src/parity.rs`).
 
 **Same** means the same R code runs and gives the same result. In the browser, R packages come
 from webR's own package site the first time a file needs them (the "needs the R package" card
@@ -75,7 +73,8 @@ installs them) and are kept in the browser's storage for the next visit, put bac
 | Packages: Other sources, r-universe | builds from source | looks a universe up in its browser-built list (`<universe>.r-universe.dev/bin/emscripten/contrib/4.6/PACKAGES.gz`) and installs with `webr::install`, after the user says yes | Works (badgen installed from the "jeroen" universe in the browser) | Only packages the universe has built for the browser are shown |
 | Packages: Other sources, Bioconductor, GitHub, a file on this computer | builds from source | a "Desktop only" note with the reason | Desktop only | The browser's R cannot build a package from source |
 | Packages: From another R | packages kept for another R version | a "Desktop only" card with the reason | Desktop only | A browser has one R |
-| A dialog that needs a package webR lacks (Feather needs `arrow`; Bayesian models need `rstanarm`) | the dialog offers to install it | the dialog shows "Desktop only" and the reason; Run stays off | Desktop only | The list is `NO_BROWSER_BUILD` in `spec_dialog.rs`; a test keeps it in step with the dialogs |
+| A dialog that needs a package webR lacks (Feather needs `arrow`; Bayesian models need `rstanarm`; the glmmTMB mixed model needs a newer `TMB` than webR has) | the dialog offers to install it | the dialog shows "Desktop only" and the reason; Run stays off | Desktop only | The list is `NO_BROWSER_BUILD` in `crates/catalog/src/lib.rs`; a test keeps it in step with the dialogs |
+| Machine learning: Random forest | `ranger` | the forest stops with an error in the browser | Limited | `ranger` installs from webR's site but fails when it runs (found in Phase 6, also with one thread). The dialog's hint says so; the other models there run. On hold until a webR build that works |
 | Help > Search R help, `?name` | R's own help pages for the installed packages | the same pages, from webR's R; See also links and Run examples work | Works | Checked with `lm`: 117 pages found, the page opens |
 
 ## R helpers (Phase 5a)
@@ -96,6 +95,16 @@ linked, and hold no files of the user's except the data of the job.
 | Stata mode `permute` and `simulate` | one R | one R | Same | The translated commands run in a loop that carries state between rounds; not shared |
 | Stata mode, the first command (`sum`, `regress`, ...) | the tidyverse packages are in the R installation | R in the browser starts without `dplyr`, which the Stata helpers use; the first Stata line stops with "The R package dplyr is not installed" and a card with "Install dplyr and run again" (one click: it downloads dplyr and what it needs from webR's package site, then sends the same Stata line again) | Same after one click, once per browser | Nothing is downloaded until the button is pressed. The packages are kept in the browser's storage and put back at the next visit (a Results line says so); a Stata line of several commands, or one that was not translated, gets "Install dplyr" only. Checked in the browser: `sum mpg` on `mtcars` gave the table after the one click |
 | Cross-origin isolation | not needed | needed (the page waits for R at its console while the helpers work); without it everything runs in the one R | Same | The page address `?helpers=N` sets the number of helpers (0 to 8), for trying the pool out |
+
+## Projects, settings and the Help window
+
+| What | Desktop | Browser | Status | Notes |
+|---|---|---|---|---|
+| File > Save project, Open project | a folder with the project file, script, log, saved objects, package list and plan | the same files in one `.zip`, downloaded and chosen back | Same | Open asks for a zip; a project folder zipped by hand opens too. A script with unsaved changes asks first (Save, Don't save, Cancel), as on the desktop |
+| Kept workspace (data and objects) | none | R saves every object after commands; the bytes are kept in the browser's database and offered back with the script | Browser only | Up to 400 MB; the Results pane's past text is not kept (rerun the script). Needs a browser that allows storage |
+| Preferences (Edit > Preferences) | a file in RCraft's own folder | the browser's own storage for the page (`localStorage`) | Same | Kept between visits on the same computer and browser; clearing the site's data or a private window forgets them |
+| Autosave and restore (script, plan) | none: the desktop asks before closing a script that is not saved | the script and plan are kept in the browser's storage two seconds after a change; the next visit offers to restore them | Browser only | Data frames and results are not kept yet; run the script again. Needs a browser that allows storage (not a private window) |
+| Help window: Save as PDF (the manual, a volume, a package's reference manual) | the system's save dialog; fonts compiled in | nothing yet; the four PDF fonts are fetched from the site's own `fonts/` folder on the first ask, then kept | Same | The PDF is made in the page and downloaded. The first press fetches the fonts ("Preparing the PDF…"), then it saves by itself; one press is enough. The program is 0.8 MB smaller compressed. The whole manual and each volume fetch the manual's pictures first ("Fetching the manual's pictures…"); checked in the browser: the whole manual saved as `RCraft-manual.pdf`, 673 pages, 7.1 MB, all 26 pictures in it; one volume ([U]) saved as `RCraft-manual-U.pdf`, 93 pages, 5.5 MB, 23 pictures, with one press |
 
 ## Big files, measured
 
@@ -118,3 +127,243 @@ File > Use my file and imported, in a fresh page each time:
   in R. It is on hold as a later improvement.
 - The note in the dialog (above 200 MB: "This is a large file…") stays where it is: below
   300 MB everything worked, and above it the time grows quickly.
+
+<!-- parity:begin: written by `cargo xtask parity`, edit xtask/src/parity.rs -->
+
+## Every menu item, window and dialog
+
+Written by `cargo xtask parity` (ci checks that it is current). **Same**: the same code runs and gives the same result. **Limited**: it works, with the limit and the equivalent given. **Desktop only**: the browser cannot do it, and says so with the reason.
+
+| | Same | Limited | Desktop only |
+|---|---:|---:|---:|
+| Menu items (40) | 18 | 16 | 6 |
+| Windows (13) | 7 | 5 | 1 |
+| Panes (8) | 5 | 3 | 0 |
+| Dialogs (142) | 136 | 0 | 6 |
+
+### Menu items
+
+| Menu item | Status | In the browser |
+|---|---|---|
+| File > Use my file… | Limited | Pick a file and answer the questions on the next step (a browser cannot open a file by itself). Feather needs `arrow`, which webR lacks; a packed file over 64 MB must be unpacked first. See "Opening data files" |
+| File > Example data… | Same |  |
+| File > Practice data… | Same |  |
+| File > Run do-file… | Limited | Pick the do-file and the files it reads together, or a folder or a zip. A data file over 64 MB inside a folder is not found beside the do-file |
+| File > Open a folder… | Limited | Browser only: a folder cannot be looked into, so its files are all given to R, keeping their layout, and its do-file opens |
+| File > Open script… | Limited | Pick a file; it is read into the Script pane |
+| File > Save script | Limited | Downloads a fresh copy under the script's name (`script.R` if new): a browser cannot ask where to save |
+| File > Save script as… | Limited | Downloads under the name typed |
+| File > Save session as… | Limited | Downloads the R script, Quarto or R Markdown file |
+| File > Open project… | Same | A project is one `.zip` in the browser; a folder zipped by hand opens too |
+| File > Open recent project | Desktop only | Projects are not folders in a browser, so there is no list of them; open the `.zip` again. The item is not shown |
+| File > Save project… | Same | Downloads one `.zip` with the project's script, objects, log, package list and plan |
+| File > Save session as Quarto project… | Same | Downloads one `.zip` with `_quarto.yml` and the document |
+| File > Quit | Desktop only | A page cannot close itself; close the tab. The item is not shown |
+| Edit > Clear results | Same |  |
+| Edit > Copy session log | Limited | Needs the browser to allow the clipboard; if it refuses, the text is selected so it can be copied by hand |
+| Edit > Copy session as script | Limited | Same as Copy session log |
+| Edit > Preferences… | Limited | Kept in the browser's storage for the page. The package snapshot row (a dated CRAN snapshot) is not shown, since webR has none |
+| Edit > Accent | Same |  |
+| Edit > Appearance | Same |  |
+| Statistics > Plan my analysis… | Same | The plan is worked out in the page; nothing is sent |
+| Graphs > Export plot… | Limited | Downloads the PNG, SVG or PDF |
+| Packages > Find and install… | Limited | Searches webR's own list (names and versions, no titles), fetched when the user presses Download; install asks first |
+| Packages > Installed packages… | Limited | Lists what webR's R has, with what this page installed. There is no Update all: each visit fetches a package fresh from webR's site |
+| Packages > Project package list… | Limited | Kept in the project's `.zip`; installs come from webR's package site, and last until the page is closed or reloaded |
+| Packages > Packages from another R version… | Desktop only | A browser has one R, so there is no other version to copy from |
+| Packages > Plugins… | Desktop only | A plugin is a `.toml` file in a folder of RCraft's own, which a page does not have. The item is not shown. On hold: keeping plugins in the browser's storage |
+| Packages > Reload plugins | Desktop only | As Plugins. The item is not shown |
+| Session > Stop the running command | Same | Interrupts R as on desktop when the host sends the two cross-origin headers; without them it restarts R |
+| Session > Restart R | Same | Starts a fresh R in a new worker; objects kept in the browser's storage are offered back |
+| Session > Working folder… | Desktop only | R in a browser has one folder of its own (`/home/web_user`). The item is not shown, and the folder in the status bar is not clickable |
+| Session > New R session | Same | Each session is its own copy of webR (about 70 MB each) |
+| Session > Rename this session… | Same |  |
+| Session > Close this session… | Same |  |
+| Help > RCraft manual | Same | The pictures are fetched from the site the first time a page shows one |
+| Help > Search R help… | Same | The help pages of webR's R |
+| Help > Vignettes and package manuals… | Same | Package manuals are saved as PDF in the page |
+| Help > Find data… | Limited | Links open in a new tab, only on a click |
+| Help > Stata and R: what differs… | Same |  |
+| Help > Feedback and ideas… | Limited | Notes are kept in this browser, for this page only (clearing the site's data forgets them); Copy all puts them on the clipboard |
+
+### Windows
+
+| Window | Status | In the browser |
+|---|---|---|
+| Restore your last session? | Same | Browser only: offered after a reload or a closed tab, from the browser's storage |
+| Save the script? | Same |  |
+| Close session | Same |  |
+| Rename session | Same |  |
+| Feedback and ideas | Limited | Notes are kept in this browser; see the menu row |
+| Help | Same | The manual, R help and package manuals; Save as PDF is made in the page |
+| Use my file | Limited | Two steps: pick the file, then answer. See "Opening data files" |
+| Packages | Limited | Four tabs and a task-views card: Find, Installed, Project list and Other sources; Task views, Bioconductor, GitHub and "From another R" say desktop only, with why |
+| Plan my analysis | Same |  |
+| Plugins | Desktop only | See the menu row. Not reachable in the browser |
+| Numbers in Results | Same | Asked on a first visit |
+| Preferences | Limited | See the menu row |
+| Find data | Limited | Links open in a new tab, only on a click |
+
+### Panes
+
+| Pane | Status | In the browser |
+|---|---|---|
+| Dialogs (one for every catalog entry) | Same | One window code and one list of dialogs serve both editions; a dialog that needs a package webR lacks says desktop only (the dialog table below) |
+| Script pane, Command window, History | Same | Stata mode and Tab completion included |
+| Variables and Objects tabs | Same |  |
+| Data tab (the data view and editor) | Limited | Same table, with R's memory for the whole table at about 4 times its size in the page; above 300 MB a table stays in R and the view says so |
+| Results pane, model cards, the Visualizations shelf, Compare models | Same |  |
+| Graph tab | Limited | Save, Export and Copy download or use the clipboard; see "Results" |
+| Run do-file window | Limited | Same window; the files it reads come in with it (several files, a folder or a zip) |
+| Stata mode (translator and corpus) | Same | Runs through R; the first Stata line asks for `dplyr` once per page |
+
+### Dialogs
+
+One row for every dialog of the catalog. A dialog is **Desktop only** when every style it can write needs an R package webR has no build of (`NO_BROWSER_BUILD` in `crates/catalog/src/lib.rs`), and **Limited** when only some styles do.
+
+| Dialog | Status | In the browser |
+|---|---|---|
+| Data > Combine > Aggregate | Same |  |
+| Data > Combine > Append | Same |  |
+| Data > Combine > Join | Same |  |
+| Data > Convert type | Same |  |
+| Data > Date > Date part | Same |  |
+| Data > Date > Text to date | Same |  |
+| Data > Factor > Combine levels | Same |  |
+| Data > Factor > Reference level | Same |  |
+| Data > Factor > Reorder levels | Same |  |
+| Data > Filter rows | Same |  |
+| Data > Labelled to factor | Same |  |
+| Data > New variable | Same |  |
+| Data > Recode variable | Same |  |
+| Data > Rename variable | Same |  |
+| Data > Reshape > Long to wide | Same |  |
+| Data > Reshape > Wide to long | Same |  |
+| Data > Rows > Drop missing values | Same |  |
+| Data > Rows > Duplicates | Same |  |
+| Data > Rows > Random sample | Same |  |
+| Data > Sort rows | Same |  |
+| Data > Text > Case and spaces | Same |  |
+| Data > Text > Extract part | Same |  |
+| Data > Text > Find and replace | Same |  |
+| Data > Value labels | Same |  |
+| Data > Variable label | Same |  |
+| File > Example data | Same |  |
+| File > Practice data | Same |  |
+| File > Save data as > Excel workbook | Same |  |
+| File > Save data as > Feather | Desktop only | needs arrow: webR has no build of it, so Feather files cannot be read or written in the browser. Save as Parquet, CSV, Excel or Stata instead, or use the desktop app. |
+| File > Save data as > Parquet | Same |  |
+| File > Save data as > R data | Same |  |
+| File > Save data as > Stata, SPSS or SAS | Same |  |
+| File > Save data as > Text file | Same |  |
+| File > Save workspace | Same |  |
+| Graphs > Export plot | Same |  |
+| Graphs > One variable > Bar chart | Same |  |
+| Graphs > One variable > Box plot | Same |  |
+| Graphs > One variable > Density plot | Same |  |
+| Graphs > One variable > Histogram | Same |  |
+| Graphs > One variable > Normal Q-Q plot | Same |  |
+| Graphs > Plot builder | Same |  |
+| Graphs > Several variables > Heatmap | Same |  |
+| Graphs > Several variables > Scatter plot matrix | Same |  |
+| Graphs > Two variables > Line plot | Same |  |
+| Graphs > Two variables > Scatter plot | Same |  |
+| Help > Find data | Same |  |
+| Objects > Add table to report | Same |  |
+| Objects > Export table | Same |  |
+| Objects > Model > Average marginal effects | Same |  |
+| Objects > Model > Compare Bayesian models (loo) | Desktop only | needs rstanarm: webR has no build of it (it needs a C++ compiler and a large runtime), so Bayesian models of this kind run only in the desktop app. |
+| Objects > Model > Compare models | Same |  |
+| Objects > Model > Custom contrasts | Same |  |
+| Objects > Model > Diagnostic plots | Same |  |
+| Objects > Model > Diagnostics | Same |  |
+| Objects > Model > Fit statistics | Same |  |
+| Objects > Model > Forecast | Same |  |
+| Objects > Model > Intraclass correlation | Same |  |
+| Objects > Model > Model table | Same |  |
+| Objects > Model > Posterior predictions | Desktop only | needs rstanarm: webR has no build of it (it needs a C++ compiler and a large runtime), so Bayesian models of this kind run only in the desktop app. |
+| Objects > Model > Predicted values and residuals | Same |  |
+| Objects > Model > Robust standard errors | Same |  |
+| Objects > Model > Sums of squares (Type II/III) | Same |  |
+| Objects > Model > Test terms | Same |  |
+| Objects > Model > Trace plots and predictive checks | Desktop only | needs rstanarm: webR has no build of it (it needs a C++ compiler and a large runtime), so Bayesian models of this kind run only in the desktop app. |
+| Objects > Remove | Same |  |
+| Objects > Rename | Same |  |
+| Objects > Save | Same |  |
+| Reports > Add plot to report | Same |  |
+| Reports > Add text to report | Same |  |
+| Reports > Clear report | Same |  |
+| Reports > Report contents | Same |  |
+| Reports > Save report | Same |  |
+| Statistics > Bayesian regression | Desktop only | needs rstanarm: webR has no build of it (it needs a C++ compiler and a large runtime), so Bayesian models of this kind run only in the desktop app. |
+| Statistics > Descriptives > Correlation | Same |  |
+| Statistics > Descriptives > Cross-tabulation | Same |  |
+| Statistics > Descriptives > Frequency table | Same |  |
+| Statistics > Descriptives > Missing-data patterns | Same |  |
+| Statistics > Descriptives > Normality test | Same |  |
+| Statistics > Descriptives > Summary statistics | Same |  |
+| Statistics > Generalized models > Logistic model | Same |  |
+| Statistics > Generalized models > Multinomial model | Same |  |
+| Statistics > Generalized models > Negative binomial model | Same |  |
+| Statistics > Generalized models > Ordinal model | Same |  |
+| Statistics > Generalized models > Poisson model | Same |  |
+| Statistics > Instrumental variables > IV probit or tobit | Same |  |
+| Statistics > Instrumental variables > Two-stage least squares | Same |  |
+| Statistics > Linear models > Factorial ANOVA | Same |  |
+| Statistics > Linear models > Linear model | Same |  |
+| Statistics > Linear models > One-way ANOVA | Same |  |
+| Statistics > Machine learning model | Same |  |
+| Statistics > Meta-analysis | Same |  |
+| Statistics > Multilevel models > Linear mixed model | Same |  |
+| Statistics > Multilevel models > Logistic or Poisson mixed model | Same |  |
+| Statistics > Multilevel models > Mixed model (glmmTMB) | Desktop only | needs glmmTMB: webR's copy of its helper package TMB is older than glmmTMB needs, so it cannot load in the browser. Use lme4 (Mixed model) instead, or the desktop app. |
+| Statistics > Multivariate > Cluster analysis | Same |  |
+| Statistics > Multivariate > Discriminant analysis | Same |  |
+| Statistics > Multivariate > Factor analysis | Same |  |
+| Statistics > Multivariate > Principal components | Same |  |
+| Statistics > Multivariate meta-analysis | Same |  |
+| Statistics > Panel models > Dynamic panel model (GMM) | Same |  |
+| Statistics > Panel models > Fixed-effects count or binary model | Same |  |
+| Statistics > Panel models > Fixed-effects regression | Same |  |
+| Statistics > Panel models > Hausman test (fixed or random effects) | Same |  |
+| Statistics > Panel models > Panel instrumental variables | Same |  |
+| Statistics > Panel models > Panel model | Same |  |
+| Statistics > Panel models > Panel serial-correlation test | Same |  |
+| Statistics > Panel models > Panel unit-root test | Same |  |
+| Statistics > Resampling > Bootstrap | Same |  |
+| Statistics > Resampling > Permutation test | Same |  |
+| Statistics > Selection models > Heckman selection model | Same |  |
+| Statistics > Structural equation model | Same |  |
+| Statistics > Survey data > Means and totals | Same |  |
+| Statistics > Survey data > Proportions and tables | Same |  |
+| Statistics > Survey data > Quantiles | Same |  |
+| Statistics > Survey data > Ratios | Same |  |
+| Statistics > Survey data > Regression | Same |  |
+| Statistics > Survival > Competing-risks model | Same |  |
+| Statistics > Survival > Cox proportional hazards model | Same |  |
+| Statistics > Survival > Kaplan-Meier survival curves | Same |  |
+| Statistics > Survival > Log-rank test | Same |  |
+| Statistics > Survival > Parametric survival model | Same |  |
+| Statistics > Survival > Survival curves from a Cox model | Same |  |
+| Statistics > Tests and intervals > Agreement (kappa) | Same |  |
+| Statistics > Tests and intervals > Agreement of several raters | Same |  |
+| Statistics > Tests and intervals > Exact binomial test | Same |  |
+| Statistics > Tests and intervals > Fisher's exact test | Same |  |
+| Statistics > Tests and intervals > Kruskal-Wallis test | Same |  |
+| Statistics > Tests and intervals > Mann-Whitney test | Same |  |
+| Statistics > Tests and intervals > One-sample t-test | Same |  |
+| Statistics > Tests and intervals > Paired t-test | Same |  |
+| Statistics > Tests and intervals > Reliability (intraclass correlation) | Same |  |
+| Statistics > Tests and intervals > Test of proportions | Same |  |
+| Statistics > Tests and intervals > Two-sample t-test | Same |  |
+| Statistics > Tests and intervals > Variance test | Same |  |
+| Statistics > Tests and intervals > Wilcoxon signed-rank test | Same |  |
+| Statistics > Time series > ARIMA model | Same |  |
+| Statistics > Time series > Autocorrelations | Same |  |
+| Statistics > Time series > Exponential smoothing | Same |  |
+| Statistics > Time series > Time-series plot | Same |  |
+| Statistics > Time series > Unit-root test | Same |  |
+| Statistics > Time series > Vector autoregression | Same |  |
+| Statistics > Treatment effects > Treatment effects | Same |  |
+
+<!-- parity:end -->

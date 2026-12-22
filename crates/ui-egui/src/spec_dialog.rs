@@ -5,6 +5,7 @@ use eframe::egui::{self, RichText};
 use rcraft_engine::Engine;
 use std::sync::Arc;
 
+use rcraft_catalog::no_browser_build;
 use rcraft_catalog::plugin::PluginSpec;
 use rcraft_rcodegen::dialog::{Context, Dialog, Frame, Spec, Style, TextRule, Values, Widget};
 use rcraft_rdata::Table;
@@ -708,32 +709,11 @@ fn widget_row(
     ui.end_row();
 }
 
-/// The R packages that webR has no browser build of, with why: a dialog that
-/// needs one is desktop only in the browser edition (found in Gate 1, P8.5).
-const NO_BROWSER_BUILD: &[(&str, &str)] = &[
-    (
-        "arrow",
-        "webR has no build of it, so Feather files cannot be read or written in the browser. Save as Parquet, CSV, Excel or Stata instead, or use the desktop app.",
-    ),
-    (
-        "rstanarm",
-        "webR has no build of it (it needs a C++ compiler and a large runtime), so Bayesian models of this kind run only in the desktop app.",
-    ),
-];
-
-/// Which of `needed` webR cannot provide, with the reason for each.
-fn no_browser_build(needed: &[&str]) -> Vec<(&'static str, &'static str)> {
-    NO_BROWSER_BUILD
-        .iter()
-        .filter(|(p, _)| needed.contains(p))
-        .copied()
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use rcraft_catalog::data::SORT;
+    use rcraft_catalog::{no_browser_build, NO_BROWSER_BUILD};
 
     #[test]
     fn a_package_webr_lacks_marks_its_dialogs_desktop_only() {

@@ -30,9 +30,10 @@ mod web;
 use web::Browser as Current;
 
 pub(crate) use files::{
-    download, exists, give_to_r, installs_from_cran, is_file, is_large, open_folder_later,
-    open_packed, opens_folders, read_file, reads_feather, receive_dropped, saves_as_download,
-    sending, sniff, take_out, take_received, unpack_limit, write_file, FileDialog, PickLater,
+    can_choose_folder, can_quit, download, exists, give_to_r, installs_from_cran, is_file,
+    is_large, keeps_plugins, open_folder_later, open_packed, opens_folders, read_file,
+    reads_feather, receive_dropped, saves_as_download, sending, sniff, take_out, take_received,
+    unpack_limit, write_file, FileDialog, PickLater,
 };
 
 /// The entry points each shell calls: `run` and `run_software` for the

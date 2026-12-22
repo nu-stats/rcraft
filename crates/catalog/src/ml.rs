@@ -398,7 +398,8 @@ pub const ML: Spec = Spec {
             options: MODELS,
             default: "linear",
             hint: "The random forest uses the ranger package; when it is missing the dialog \
-                   stops and says so.",
+                   stops and says so. In the browser ranger does not run yet, so use the desktop \
+                   app for a forest.",
         },
         Widget::Text {
             id: "proportion",

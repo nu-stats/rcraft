@@ -4132,6 +4132,7 @@ name = "xtask"
 version = "0.0.1"
 dependencies = [
  "rcraft-catalog",
+ "rcraft-rcodegen",
  "rcraft-statatr",
  "sha2",
 ]

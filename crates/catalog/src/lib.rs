@@ -73,6 +73,32 @@ impl Area {
     }
 }
 
+/// The R packages that webR has no browser build of, with why: a dialog that
+/// needs one is desktop only in the browser edition (found in Gate 1, P8.5). `cargo xtask parity` reads it too.
+pub const NO_BROWSER_BUILD: &[(&str, &str)] = &[
+    (
+        "arrow",
+        "webR has no build of it, so Feather files cannot be read or written in the browser. Save as Parquet, CSV, Excel or Stata instead, or use the desktop app.",
+    ),
+    (
+        "rstanarm",
+        "webR has no build of it (it needs a C++ compiler and a large runtime), so Bayesian models of this kind run only in the desktop app.",
+    ),
+    (
+        "glmmTMB",
+        "webR's copy of its helper package TMB is older than glmmTMB needs, so it cannot load in the browser. Use lme4 (Mixed model) instead, or the desktop app.",
+    ),
+];
+
+/// Which of `needed` webR cannot provide, with the reason for each.
+pub fn no_browser_build(needed: &[&str]) -> Vec<(&'static str, &'static str)> {
+    NO_BROWSER_BUILD
+        .iter()
+        .filter(|(p, _)| needed.contains(p))
+        .copied()
+        .collect()
+}
+
 /// How far an entry has got. `Verified` means its generated R, run in the
 /// pinned R, gives the expected result (AGENTS.md section 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
