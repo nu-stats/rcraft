@@ -18,6 +18,8 @@ redistribution. Prefer art drawn in code over image files.
 | `assets/fonts/inter/OFL.txt` | The Inter Project Authors | the licence that comes with the fonts | SIL Open Font License 1.1 |
 | `assets/fonts/cascadia/CascadiaMono-Regular.ttf` | Microsoft Corporation | github.com/microsoft/cascadia-code release v2407.24 (`ttf/static`), unmodified | SIL Open Font License 1.1 (`assets/fonts/cascadia/OFL.txt`) |
 | `assets/fonts/cascadia/OFL.txt` | Microsoft Corporation | the licence in the cascadia-code repository at v2407.24 | SIL Open Font License 1.1 |
+| `assets/web/coi-serviceworker.js` | Guido Zuidhof and contributors | github.com/gzuidhof/coi-serviceworker v0.1.7 (commit 7b1d2a09), unmodified | MIT (`assets/web/coi-serviceworker.LICENSE`) |
+| `assets/web/coi-serviceworker.LICENSE` | Guido Zuidhof | the LICENSE file of that repository at the same commit | MIT |
 
 ## Rust libraries for compressed data files
 
@@ -58,3 +60,13 @@ Code and R's output use Cascadia Mono Regular, also compiled in whole and
 unchanged, so the desktop and the browser edition show the same fixed-width
 font. The licence text is `assets/fonts/cascadia/OFL.txt`. The owner said yes
 to bundling it on 2026-12-11.
+
+## The browser edition's header helper
+
+`assets/web/coi-serviceworker.js` is the one handwritten JavaScript file in the
+project (AGENTS.md, section 3: the owner approved it on 2026-12-21). GitHub
+Pages cannot send the two headers webR needs for its interrupting channel
+(Stop); this small service worker adds them on the visitor's own browser. It is
+MIT-licensed, copied unmodified from the project named above, and
+`cargo xtask web` puts it, with its licence text, at the root of the site. It
+holds no RCraft code and sends nothing anywhere.

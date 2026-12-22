@@ -121,7 +121,11 @@ layer. `cargo xtask layers` enforces this from `[package.metadata.rcraft]`.
 - Nothing below L6 may depend on `egui`, `eframe`, `winit`, `wgpu` or `rfd`.
 - Rust only for the app. No handwritten JavaScript or TypeScript. (R code
   generated for the user and small R helper scripts shipped as assets are
-  fine.)
+  fine.) One exception, the owner's yes of 2026-12-21: `assets/web/coi-serviceworker.js`,
+  the MIT-licensed header helper (a service worker, copied unmodified from
+  gzuidhof/coi-serviceworker, licence beside it) that lets the browser edition's
+  Stop interrupt R on a host that cannot send COOP and COEP, GitHub Pages. See
+  `ATTRIBUTION.md`. It is the only handwritten JavaScript in the project.
 - **Every user-visible action is an entry in the catalog**
   (`crates/catalog`). A menu item is a declarative dialog spec: widgets,
   variable-type filters, defaults and a code template. One spec renders the

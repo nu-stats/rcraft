@@ -148,6 +148,17 @@ Hosting decides whether Stop can interrupt R. **Recommended: a host that sends t
 them: there, webR switches itself to the plain channel, and Stop could only restart R. If the
 headers ever go missing, the site still starts.
 
+**Decided 2026-12-21 (the owner's words: "i want rcraftweb hosted on git with other websites"; Private
+repo, unlisted page).** The site is a private repository of the owner's, served by GitHub Pages from
+`main` like the owner's other web apps, and linked nowhere (its name and address are kept out of this public
+repository, so the page stays unlisted; `cargo xtask web-publish` reads the repository from `RCRAFT_WEB_REPO`). Stop works there through a small MIT service
+worker (`assets/web/coi-serviceworker.js`, unmodified from gzuidhof/coi-serviceworker, licence beside it)
+that adds the two headers in the visitor's own browser (P8.5.15). webR is not copied into the repository:
+the page loads 0.6.1 from webR's own public site, `webr.r-wasm.org/v0.6.1/`, which sends the CORS and
+cross-origin headers a page needs (`cargo xtask web --remote-webr`). `cargo xtask web-publish <release-tag>`
+builds and pushes it. If that site ever stops serving 0.6.1, the fallback is to copy webR's files in
+(`cargo xtask web` without the flag), with R's and webR's notices and a source link beside them.
+
 `docs/network.md` then gets a **Browser edition** section, in its own commit when the site
 exists: the site itself; `repo.r-wasm.org` and r-universe only when the user opens Packages or
 says yes to an install; links that open a new tab only on a click. Rows a browser cannot use
@@ -171,7 +182,7 @@ and comes back to the owner** rather than rolling on.
 | **5a. R helpers** (done 2026-12-19, PRs #202 to #204) | one helper for background questions (a typed command is never refused); the pool for bootstraps and for the regression-coefficient permutation test, started on first use, one fewer than the cores, at most 8; results the same for any number of helpers; the bootstrap within 2× desktop R (1.4× measured). The other permutation statistics are answered a block of shuffles at a time on one R (at or under desktop's time for means and medians, about 2× for correlation and strata). Cross-validation (glmnet, under a second on desktop) and simulations stay on one R, which measured 2 to 5× desktop; a `parallel` back end for hand-written parallel code was judged not worth building. Measure on a quiet computer: the first figures here were taken under load and were wrong | 2 to 3 | 1 to 2 | low: measured on a trial page (section 3) |
 | **5b. asdoc and the Feedback menu** (owner yes 2026-12-18) | built only after the desktop versions land, since both are shared code. Stata mode's asdoc tables (clean-room, from asdocx's public pages only) save as browser downloads. The Feedback menu (after Help) collects every feedback note into one list to review, edit or delete; Submit downloads the list for the Craft comments review and opens a pre-filled email (email can be turned off; the address is a setting, never in the code). The GitHub-issue Submit is on hold | 1 to 2 | 1 | low: the browser adds only its downloads and a check |
 | **6. Parity, speed and reliability pass** | every menu, dialog and window walked in the browser; `xtask parity` and `docs/web-parity.md`; every section 2 target met | 6 to 8 | 4 to 5 | medium: slow fits or a package gap found late |
-| **7. Site and release** | the site live with the two headers; deploy from the release tag; `docs/network.md`; the owner opens it and runs a command (P8.5's "done") | 2 to 3 | 1 to 2 | the host needs the owner's account |
+| **7. Site and release** (built 2026-12-21, P8.5.15: private repository, GitHub Pages, header helper; see section 5) | the site live with the two headers; deploy from the release tag; `docs/network.md`; the owner opens it and runs a command (P8.5's "done") | 2 to 3 | 1 to 2 | the host needs the owner's account |
 | **Total** | | **27 to 39** | **18 to 26, about 3½ to 5 weeks** | |
 
 ## 7. Decisions for the owner

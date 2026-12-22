@@ -23,7 +23,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
+use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -260,9 +260,34 @@ fn js_text(e: &JsValue) -> String {
         .unwrap_or_else(|| format!("{e:?}"))
 }
 
-/// Where webR's files are: the `webr/` folder next to the page, as a full
-/// address (webR's worker resolves its own files against it).
+/// webR's address named by the page itself, in
+/// `<meta name="rcraft-webr" content="https://...">`: the site published on
+/// GitHub Pages loads webR from webR's own public site, so none of R's files
+/// are copied into it (P8.5.15). `None` when the page has no such tag.
+fn configured_base() -> Option<String> {
+    let global = js_sys::global();
+    let document = Reflect::get(&global, &JsValue::from_str("document")).ok()?;
+    let query: Function = Reflect::get(&document, &JsValue::from_str("querySelector"))
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    let tag = query
+        .call1(&document, &JsValue::from_str("meta[name=rcraft-webr]"))
+        .ok()?;
+    let content = Reflect::get(&tag, &JsValue::from_str("content"))
+        .ok()?
+        .as_string()?;
+    let content = content.trim();
+    (content.starts_with("https://") && content.ends_with('/')).then(|| content.to_string())
+}
+
+/// Where webR's files are: the address the page names, else the `webr/`
+/// folder next to the page, as a full address (webR's worker resolves its own
+/// files against it).
 fn base_url() -> String {
+    if let Some(base) = configured_base() {
+        return base;
+    }
     let href = Reflect::get(&js_sys::global(), &JsValue::from_str("location"))
         .and_then(|l| Reflect::get(&l, &JsValue::from_str("href")))
         .ok()
@@ -282,6 +307,77 @@ pub(crate) fn cross_origin_isolated() -> bool {
         .ok()
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
+}
+
+/// Reads `path` (one or two property names) from the page's global object.
+fn global_path(names: &[&str]) -> Option<JsValue> {
+    let mut at = js_sys::global().into();
+    for name in names {
+        at = Reflect::get(&at, &JsValue::from_str(name)).ok()?;
+        if at.is_undefined() || at.is_null() {
+            return None;
+        }
+    }
+    Some(at)
+}
+
+/// The header helper (a service worker, P8.5.15) takes control of the page
+/// only after its first visit has finished installing it, and the one reload
+/// it asks for can come too early. If the page is not isolated, no worker
+/// controls it, and one is installed and active, reload once so it does:
+/// Stop then works on the first visit too. The tab remembers it did this, so
+/// a browser that never isolates the page is not reloaded again.
+async fn reload_for_headers() -> bool {
+    const FLAG: &str = "rcraft-header-reload";
+    if cross_origin_isolated() {
+        return false;
+    }
+    let Some(workers) = global_path(&["navigator", "serviceWorker"]) else {
+        return false;
+    };
+    if global_path(&["navigator", "serviceWorker", "controller"]).is_some() {
+        return false;
+    }
+    let Some(storage) = global_path(&["sessionStorage"]) else {
+        return false;
+    };
+    let call = |target: &JsValue, name: &str, args: &[JsValue]| -> Option<JsValue> {
+        let f: Function = Reflect::get(target, &JsValue::from_str(name))
+            .ok()?
+            .dyn_into()
+            .ok()?;
+        match args {
+            [] => f.call0(target).ok(),
+            [a] => f.call1(target, a).ok(),
+            [a, b] => f.call2(target, a, b).ok(),
+            _ => None,
+        }
+    };
+    let seen = call(&storage, "getItem", &[JsValue::from_str(FLAG)]);
+    if seen.is_some_and(|v| !v.is_null()) {
+        return false;
+    }
+    let Some(promise) = call(&workers, "getRegistration", &[]) else {
+        return false;
+    };
+    let Ok(registration) = JsFuture::from(Promise::from(promise)).await else {
+        return false;
+    };
+    let active = Reflect::get(&registration, &JsValue::from_str("active"))
+        .ok()
+        .is_some_and(|a| !a.is_undefined() && !a.is_null());
+    if !active {
+        return false;
+    }
+    let _ = call(
+        &storage,
+        "setItem",
+        &[JsValue::from_str(FLAG), JsValue::from_str("1")],
+    );
+    let Some(location) = global_path(&["location"]) else {
+        return false;
+    };
+    call(&location, "reload", &[]).is_some()
 }
 
 /// A new webR, and the promise that it has started.
@@ -309,6 +405,10 @@ impl Handle {
     /// Starts webR and waits until R is up. This is the user's R: the files
     /// the user gave are put in it, and file calls of the page go to it.
     pub(crate) async fn start() -> Result<Handle, String> {
+        if reload_for_headers().await {
+            // the page is reloading: nothing more to start in this one
+            std::future::pending::<()>().await;
+        }
         let (webr, promise) = create()?;
         started(promise).await?;
         upload_again(&webr).await;
