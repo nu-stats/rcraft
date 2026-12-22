@@ -10,6 +10,10 @@
 //!   tabstat, correlate and pwcorr, tabulate and tab1, ttest, list, wmat,
 //!   asdoc's table and row(), under bysort and under asdocx; every file
 //!   must equal `stata_asdoc/data/`.
+//! - `reg.do` (P2C.17c) makes regression tables in each format: detailed,
+//!   nested and wide, after regress, logit, logistic, probit, poisson and
+//!   nbreg, under bysort and under asdocx; every file must equal
+//!   `stata_asdoc/reg/`.
 //! - The writers' own table options (`tables.do`, page setup and rules of
 //!   later phases) are checked on a document built here in R, cell by
 //!   cell, and written in all six formats, which must equal
@@ -272,6 +276,36 @@ fn data_tables_are_statcrafts_byte_for_byte() {
             if printed.contains("Variable |") || !printed.contains("Click to Open File:  h.md") {
                 wrong.push(format!("hide printed the command's table:\n{printed}"));
             }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn regression_tables_are_statcrafts_byte_for_byte() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("reg.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/reg.do is missing");
+    let (work, folder) = work_folder("reg");
+    let mut wrong = Vec::new();
+    match run_dofile(&mut e, &folder, &dofile) {
+        Err(why) => wrong.push(format!("reg.do: {why}")),
+        Ok(printed) => {
+            // one line per asdoc line, and one more per extra group under bysort
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            let groups = dofile.lines().filter(|l| l.starts_with("bysort")).count();
+            if opened != lines + groups {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {} expected:\n{printed}",
+                    lines + groups
+                ));
+            }
+            compare_folder("reg", &work, 7, &mut wrong);
         }
     }
     let _ = std::fs::remove_dir_all(&work);

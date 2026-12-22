@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Tables</title>
+<style>
+body{font-family:Garamond,serif;font-size:10pt;margin:2em}
+table{border-collapse:collapse;margin:0.4em auto 0.2em}
+td{padding:2px 9px}
+.t{border-top:1px solid #000}
+.b{border-bottom:1px solid #000}
+.l{text-align:left}.c{text-align:center}.r{text-align:right}
+.title{text-align:center;margin-top:1.2em}
+.note{text-align:center;font-size:0.9em;margin:0.1em 0 1.2em}
+</style></head><body>
+<div class="title">Regression results</div>
+<table>
+<tr><td class="c t"></td><td class="c t">(1)</td><td class="c t">(2)</td><td class="c t">(3)</td></tr>
+<tr><td class="c b"></td><td class="c b">Low</td><td class="c b">High</td><td class="c b">y</td></tr>
+<tr><td class="l">x1</td><td class="c">0.836***</td><td class="c">0.707***</td><td class="c">0.786***</td></tr>
+<tr><td class="l"></td><td class="c">(0.164)</td><td class="c">(0.199)</td><td class="c">(0.169)</td></tr>
+<tr><td class="l">x2</td><td class="c">-0.531**</td><td class="c">-0.911***</td><td class="c"></td></tr>
+<tr><td class="l"></td><td class="c">(0.214)</td><td class="c">(0.189)</td><td class="c"></td></tr>
+<tr><td class="l">Constant</td><td class="c">2.616</td><td class="c">6.783***</td><td class="c">0.917</td></tr>
+<tr><td class="l b"></td><td class="c b">(1.713)</td><td class="c b">(1.348)</td><td class="c b">(0.934)</td></tr>
+<tr><td class="l">Observations</td><td class="c">18</td><td class="c">18</td><td class="c">36</td></tr>
+<tr><td class="l b">R-squared</td><td class="c b">0.757</td><td class="c b">0.698</td><td class="c b">0.388</td></tr>
+</table>
+<div class="note"><em>Standard errors are in parentheses</em></div>
+<div class="note"><em>*** p&lt;.01, ** p&lt;.05, * p&lt;.1</em></div>
+<div class="title">Regression results</div>
+<table>
+<tr><td class="l t b"></td><td class="c t b">x1</td><td class="c t b">x2</td><td class="c t b">Constant</td><td class="c t b">R2</td></tr>
+<tr><td class="l">Low</td><td class="c">0.836***</td><td class="c">-0.531**</td><td class="c">2.616</td><td class="c">0.757</td></tr>
+<tr><td class="l">se</td><td class="c">(0.164)</td><td class="c">(0.214)</td><td class="c">(1.713)</td><td class="c"></td></tr>
+<tr><td class="l">High</td><td class="c">0.707***</td><td class="c">-0.911***</td><td class="c">6.783***</td><td class="c">0.698</td></tr>
+<tr><td class="l b">se</td><td class="c b">(0.199)</td><td class="c b">(0.189)</td><td class="c b">(1.348)</td><td class="c b"></td></tr>
+</table>
+<div class="note"><em>Standard errors are in parentheses</em></div>
+<div class="note"><em>*** p&lt;.01, ** p&lt;.05, * p&lt;.1</em></div>
+</body></html>

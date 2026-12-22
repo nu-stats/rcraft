@@ -25,9 +25,21 @@
 //! `label`, `abb()`, `title()`, `notes()`, `fhc()`, `fhr()`, `hide` and
 //! `cmd`. The command is translated as usual and runs first; the helper
 //! then makes the table from the data and from what the command left in
-//! `stata_r`. Regressions come in P2C.17c; page setup, headings, saved
-//! defaults and the rest in later phases, so those lines are not
-//! translated yet.
+//! `stata_r`.
+//!
+//! P2C.17c: `asdoc` in front of `regress`, `logit`, `logistic`, `probit`,
+//! `poisson` or `nbreg` writes its regression table (StatCraft's
+//! `regress.rs` and `fit.rs`, ported to the helper): the detailed table
+//! (coefficients, standard errors, t or z, p, the interval at the
+//! command's `level()`, stars, and the model's statistics), `nest` (one
+//! model per column, with `cnames()`, `add()`, `keep()`, `drop()`,
+//! `stat()`, `rep(se|t|p|ci)`, `reset`, `notes()`, one column per group
+//! under `bysort`) and `wide` (one model per row, with `t()`, `se()`,
+//! `stars`, `bracket`, `notse`, `nor2`, `stat()`, `cnames()`, `add()`,
+//! `newtable`, `end`); `noci`, `nostars` and `setstars()`. The numbers come
+//! from `stata_e`. Factor variables, other models, `eform` and `keeprow()`
+//! come in P2C.17h; page setup, headings, saved defaults and the rest in
+//! later phases, so those lines are not translated yet.
 
 use super::{no, Command, Out, Session, Untranslated};
 use crate::expr_r::{r_number, r_text};
@@ -150,9 +162,10 @@ impl Session {
                 .map(|k| k.name.clone())
                 .unwrap_or_else(|| word.to_string()),
         };
-        if !TABLES.contains(&name.as_str()) {
+        let regression = REGRESSIONS.contains(&name.as_str());
+        if !TABLES.contains(&name.as_str()) && !regression {
             let phase = if super::MODELS.contains(&name.as_str()) {
-                " (P2C.17c)"
+                " (P2C.17h)"
             } else {
                 ""
             };
@@ -161,7 +174,9 @@ impl Session {
             )));
         }
         let all = options(opt_text);
-        let (mine, mut theirs): (Vec<Opt>, Vec<Opt>) = all.into_iter().partition(|o| own(o, &name));
+        let wide = all.iter().any(|o| o.is("wide", 4));
+        let (mine, mut theirs): (Vec<Opt>, Vec<Opt>) =
+            all.into_iter().partition(|o| own(o, &name, wide));
         let g = Given(&mine);
         refuse_later(&g, &name, cmd)?;
         // tabstat gets its statistics too, all but asdoc's extra tstat
@@ -212,6 +227,12 @@ impl Session {
         if inner.parts.weight.is_some() {
             return Err(no(format!("{cmd} with weights is not translated yet")));
         }
+        // factor variables and interactions: their rows come with P2C.17h
+        if regression && inner.parts.main.contains(['.', '#']) {
+            return Err(no(format!(
+                "{cmd} {name} with factor variables is not translated yet (P2C.17h)"
+            )));
+        }
         self.helpers.insert("stata_asdoc");
         // a file asdoc cannot write stops the line before the command runs
         if let Some(save) = g.arg("save", 4) {
@@ -225,9 +246,13 @@ impl Session {
             self.dispatch(&inner, out)?;
         }
         let cmd_opts = Given(&theirs);
-        let build = self.asdoc_build(&name, &inner, main, &g, &cmd_opts, tabstat_stats, out)?;
         let mut args = common.args;
-        args.push(format!("build = function(cx) {build}"));
+        if regression {
+            args.push(format!("fit = {}", self.asdoc_fit(&g, &cmd_opts, wide)?));
+        } else {
+            let build = self.asdoc_build(&name, &inner, main, &g, &cmd_opts, tabstat_stats, out)?;
+            args.push(format!("build = function(cx) {build}"));
+        }
         if g.has("cmd", 3) {
             args.push(format!(
                 "cmd = {}",
@@ -281,6 +306,87 @@ impl Session {
             args.join(", ")
         ));
         Ok(())
+    }
+
+    /// What the helper needs for a regression's table (StatCraft's
+    /// `regress.rs`): detailed, nested (`nest`) or wide, and the options
+    /// that shape it. The numbers come from `stata_e`.
+    fn asdoc_fit(
+        &mut self,
+        g: &Given,
+        cmd_opts: &Given,
+        wide: bool,
+    ) -> Result<String, Untranslated> {
+        let d = self.data()?;
+        let mode = if g.has("nested", 4) {
+            "nest"
+        } else if wide {
+            "wide"
+        } else {
+            "detail"
+        };
+        let mut parts = vec![format!("mode = {}", r_text(mode)), format!("data = {d}")];
+        // level(): the command's, 10 to 99.99 (StatCraft's level_option)
+        if let Some(l) = cmd_opts
+            .arg("level", 1)
+            .and_then(|a| a.trim().parse::<f64>().ok())
+            .filter(|l| (10.0..=99.99).contains(l))
+        {
+            parts.push(format!("level = {}", r_number(l)));
+        }
+        for (opt, min) in [
+            ("noci", 4),
+            ("nostars", 7),
+            ("reset", 5),
+            ("newtable", 8),
+            ("end", 3),
+        ] {
+            if g.has(opt, min) {
+                parts.push(format!("{opt} = TRUE"));
+            }
+        }
+        for (opt, min) in [("stars", 5), ("bracket", 7), ("notse", 5), ("nor2", 4)] {
+            if g.has(opt, min) {
+                parts.push(format!("{opt} = TRUE"));
+            }
+        }
+        let texts = [
+            ("setstars", "setstars", 8),
+            ("rep", "rep", 3),
+            ("keep", "keep", 4),
+            ("drop", "drop", 4),
+            ("add", "add", 3),
+            ("cnames", "cnames", 6),
+        ];
+        for (arg, opt, min) in texts {
+            if let Some(a) = g.arg(opt, min) {
+                parts.push(format!("{arg} = {}", r_text(&a)));
+            }
+        }
+        if let Some(a) = g.stat_arg() {
+            parts.push(format!("stat = {}", r_text(&a)));
+        }
+        // wide: `t(below)`, `se(side)`; a bare t or se is below
+        if wide {
+            let under = |name: &str| {
+                g.0.iter()
+                    .find(|o| o.name == name)
+                    .map(|o| o.arg.as_deref().unwrap_or("below").trim().starts_with('s'))
+            };
+            let under = match (under("t"), under("se")) {
+                (Some(side), _) => Some((true, side)),
+                (None, Some(side)) => Some((false, side)),
+                _ => None,
+            };
+            if let Some((t, side)) = under {
+                parts.push(format!(
+                    "under = c(t = {}, side = {})",
+                    r_bool(t),
+                    r_bool(side)
+                ));
+            }
+        }
+        Ok(format!("list({})", parts.join(", ")))
     }
 
     /// The helper's call that makes the table of command `name`.
@@ -458,6 +564,28 @@ const TABLES: &[&str] = &[
     "table",
 ];
 
+/// The estimation commands asdoc makes a regression table of (P2C.17c):
+/// StatCraft's base six. Tables of any other model come with P2C.17h.
+const REGRESSIONS: &[&str] = &["regress", "logit", "logistic", "probit", "poisson", "nbreg"];
+
+/// asdoc's options for regression tables alone (nested and wide).
+const REGRESSION_OWN: &[(&str, usize)] = &[
+    ("nested", 4),
+    ("reset", 5),
+    ("rep", 3),
+    ("add", 3),
+    ("keep", 4),
+    ("drop", 4),
+    ("noci", 4),
+    ("wide", 4),
+    ("newtable", 8),
+    ("end", 3),
+    ("stars", 5),
+    ("nor2", 4),
+    ("notse", 5),
+    ("bracket", 7),
+];
+
 /// The options asdoc reads itself (StatCraft's `OWN`); everything else
 /// goes to the command.
 const OWN: &[(&str, usize)] = &[
@@ -522,20 +650,6 @@ const OWN: &[(&str, usize)] = &[
 /// asdoc's options of later phases, with the phase that brings them.
 const LATER_OWN: &[(&str, usize, &str)] = &[
     ("dect", 4, "P2C.17e"),
-    ("nested", 4, "P2C.17c"),
-    ("reset", 5, "P2C.17c"),
-    ("rep", 3, "P2C.17c"),
-    ("add", 3, "P2C.17c"),
-    ("keep", 4, "P2C.17c"),
-    ("drop", 4, "P2C.17c"),
-    ("noci", 4, "P2C.17c"),
-    ("wide", 4, "P2C.17c"),
-    ("newtable", 8, "P2C.17c"),
-    ("end", 3, "P2C.17c"),
-    ("stars", 5, "P2C.17c"),
-    ("nor2", 4, "P2C.17c"),
-    ("notse", 5, "P2C.17c"),
-    ("bracket", 7, "P2C.17c"),
     ("keeprow", 7, "P2C.17h"),
     ("eform", 5, "P2C.17h"),
     ("landscape", 9, "P2C.17d"),
@@ -557,10 +671,14 @@ const LATER_OWN: &[(&str, usize, &str)] = &[
 
 /// Whether asdoc reads option `o` itself when running command `name`:
 /// `by()` is asdoc's for `summarize` (and `table`), the command's for
-/// `ttest` and `tabstat`; every option of `table` is asdoc's.
-fn own(o: &Opt, name: &str) -> bool {
+/// `ttest` and `tabstat`; every option of `table` is asdoc's; `t()` and
+/// `se()` are asdoc's only with `wide`.
+fn own(o: &Opt, name: &str, wide: bool) -> bool {
     if o.is("by", 2) {
         return name == "summarize" || name == "table";
+    }
+    if wide && (o.name == "t" || o.name == "se") {
+        return true;
     }
     if name == "table" {
         return true;
@@ -601,8 +719,6 @@ fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
             Some("P2C.17e")
         } else if is_style(o) {
             Some("P2C.17f")
-        } else if (o.is("cnames", 6) || o.is("rnames", 6)) && name != "wmat" {
-            Some("P2C.17c")
         } else {
             LATER_OWN
                 .iter()
@@ -612,6 +728,18 @@ fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
         if let Some(phase) = phase {
             return Err(no(format!(
                 "{cmd} with the option {} is not translated yet ({phase})",
+                o.name
+            )));
+        }
+        // a regression's options with another command, and rnames() or
+        // cnames() where neither a matrix nor a regression takes them
+        let regression = REGRESSIONS.contains(&name);
+        let misplaced = (!regression && REGRESSION_OWN.iter().any(|(full, min)| o.is(full, *min)))
+            || (o.is("rnames", 6) && name != "wmat")
+            || (o.is("cnames", 6) && name != "wmat" && !regression);
+        if misplaced {
+            return Err(no(format!(
+                "{cmd} {name} with the option {} is not translated",
                 o.name
             )));
         }
@@ -960,7 +1088,11 @@ asdocx sum x, keeprow(2)");
             "{out:?}"
         );
         assert!(
-            at(9).starts_with("NOT: ") && at(9).contains("P2C.17c"),
+            at(9).contains("stata_regress(") || at(9).contains("lm("),
+            "{out:?}"
+        );
+        assert!(
+            at(9).contains("fit = list(mode = \"nest\", data = d)"),
             "{out:?}"
         );
         assert!(at(10).contains("(P2C.17d)"), "{out:?}");
@@ -970,16 +1102,93 @@ asdocx sum x, keeprow(2)");
         assert!(at(14).contains("(P2C.17h)"), "{out:?}");
     }
 
+    /// A regression runs as typed, then the helper reads `stata_e`: the
+    /// detailed, nested or wide table with its options; factor variables,
+    /// other models and the options of later phases are refused.
+    #[test]
+    fn regressions_go_to_the_helper() {
+        let out = r("use d
+asdoc reg y x1 x2, vce(robust) noci nostars setstars(*@.05) level(90) dec(2) save(r.docx) replace
+asdoc logit b x1, nest reset rep(ci) keep(x1 _cons) drop(x2) stat(ll df_m) add(A, Yes) cnames(M1) title(T) notes(N)
+asdoc reg y x1, wide newtable t(side) stars bracket notse nor2 end cnames(a b) add(Row)
+asdoc reg y x1, wide se
+bysort g: asdoc poisson k x1, nest
+asdoc reg y i.g x1
+asdoc reg y x1, eform
+asdoc sum x1, nest
+asdoc reg y x1, rnames(a)
+asdoc ologit y x1
+asdoc reg y x1, nest keeprow(2)");
+        let at = |k: usize| out.get(k).cloned().unwrap_or_default();
+        assert!(
+            at(1).contains("vce = \"robust\"") || at(1).contains("robust"),
+            "{out:?}"
+        );
+        assert!(
+            at(1).contains(
+                "fit = list(mode = \"detail\", data = d, level = 90, noci = TRUE, nostars = TRUE, setstars = \"*@.05\")"
+            ) && at(1).contains("dec = 2"),
+            "{out:?}"
+        );
+        assert!(
+            at(2).contains(
+                "fit = list(mode = \"nest\", data = d, reset = TRUE, rep = \"ci\", keep = \"x1 _cons\", drop = \"x2\", add = \"A, Yes\", cnames = \"M1\", stat = \"ll df_m\")"
+            ) && at(2).contains("title = \"T\"")
+                && at(2).contains("notes = \"N\""),
+            "{out:?}"
+        );
+        // t() and se() are asdoc's with wide, not the command's
+        assert!(
+            at(3).contains("mode = \"wide\"")
+                && at(3).contains("newtable = TRUE, end = TRUE, stars = TRUE, bracket = TRUE, notse = TRUE, nor2 = TRUE")
+                && at(3).contains("under = c(t = TRUE, side = TRUE)")
+                && at(3).contains("add = \"Row\", cnames = \"a b\""),
+            "{out:?}"
+        );
+        assert!(
+            at(4).contains("under = c(t = FALSE, side = FALSE)"),
+            "{out:?}"
+        );
+        assert!(
+            at(5).contains("stata_ad_by_start()") && at(5).contains("by = stata_g$label"),
+            "{out:?}"
+        );
+        assert!(
+            at(6).contains("NOT: ") && at(6).contains("(P2C.17h)"),
+            "{out:?}"
+        );
+        assert!(
+            at(7).contains("NOT: ") && at(7).contains("(P2C.17h)"),
+            "{out:?}"
+        );
+        assert!(
+            at(8).starts_with("NOT: ") && at(8).contains("option nest"),
+            "{out:?}"
+        );
+        assert!(
+            at(9).starts_with("NOT: ") && at(9).contains("option rnames"),
+            "{out:?}"
+        );
+        assert!(
+            at(10).starts_with("NOT: ") && at(10).contains("(P2C.17h)"),
+            "{out:?}"
+        );
+        assert!(
+            at(11).starts_with("NOT: ") && at(11).contains("(P2C.17h)"),
+            "{out:?}"
+        );
+    }
+
     #[test]
     fn reads_options_as_statcraft_does() {
         let o = options("by(g) save(a) stat(mean) star(.05) sig notes(n) eform eform(OR) c3_dec(2) format(%9.2f) format");
-        let summarize: Vec<bool> = o.iter().map(|x| own(x, "summarize")).collect();
+        let summarize: Vec<bool> = o.iter().map(|x| own(x, "summarize", false)).collect();
         assert_eq!(
             summarize,
             vec![true, true, true, false, false, true, true, false, true, true, false]
         );
-        assert!(!own(&o[0], "ttest"));
-        assert!(o.iter().all(|x| own(x, "table")));
+        assert!(!own(&o[0], "ttest", false));
+        assert!(o.iter().all(|x| own(x, "table", false)));
         assert!(column_option("c12_tzok") && !column_option("c0_dec") && !column_option("cnames"));
     }
 
