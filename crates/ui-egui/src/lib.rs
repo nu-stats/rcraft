@@ -8,6 +8,7 @@
 //! CPU with no window and no graphics driver ([`run_headless`]).
 
 mod app;
+mod asdoc_link;
 mod autosave;
 mod data_view;
 mod dofile_window;
