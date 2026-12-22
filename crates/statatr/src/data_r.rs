@@ -2052,6 +2052,9 @@ struct Session {
     /// The command being translated asked whether it is quiet, so it hides
     /// its own output.
     quiet_asked: std::cell::Cell<bool>,
+    /// An `asdoc` line is being translated for each group of a `by` prefix
+    /// (its table's title names the group).
+    asdoc_by: bool,
     /// xi: the levels R gave for the line about to be translated, and the variables xi made.
     xi_plan: Option<String>,
     xi_made: Vec<String>,

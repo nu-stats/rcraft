@@ -390,6 +390,7 @@ const GRAPHS: &[&str] = &[
 const PROGRAMS: &[&str] = &[
     "ado",
     "args",
+    "asdoc",
     "distinct",
     "end",
     "estout",

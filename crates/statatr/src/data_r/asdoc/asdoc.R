@@ -965,20 +965,43 @@ stata_ad_file <- function(save) {
   if (is.na(stata_ad_ext(path))) path <- paste0(path, ".docx")
   path
 }
-# one asdoc line: blocks are the paragraphs and tables it adds; `font` is
-# asdoc's document font (asdoc) or the added paragraphs' (asdocx)
-stata_ad_add <- function(asdocx, save = NULL, replace = FALSE, blocks = list(), font = NULL, quiet = FALSE) {
+# the file a line writes and its format; a file asdoc cannot write is
+# Stata's error, checked before the command runs
+stata_ad_target <- function(save) {
   file <- stata_ad_file(save)
   ext <- stata_ad_ext(file)
   format <- stata_ad_format(file)
   if (is.na(format)) {
     stop(sprintf("asdoc cannot write .%s files; use .docx, .doc, .rtf, .xlsx, .html, .tex or .md (Stata: r(198))", ext), call. = FALSE)
   }
-  doc <- if (replace || is.null(stata_ad$docs[[file]])) stata_ad_new_doc(asdocx) else stata_ad$docs[[file]]
+  list(file = file, format = format)
+}
+stata_ad_check <- function(save) invisible(stata_ad_target(save))
+# the document a line adds to: a new one with `replace` or for a new file
+stata_ad_doc <- function(asdocx, file, replace) {
+  if (replace || is.null(stata_ad$docs[[file]])) stata_ad_new_doc(asdocx) else stata_ad$docs[[file]]
+}
+# one asdoc line: blocks are the paragraphs and tables it adds; `font` is
+# asdoc's document font (asdoc) or the added paragraphs' (asdocx)
+stata_ad_add <- function(asdocx, save = NULL, replace = FALSE, blocks = list(), font = NULL, quiet = FALSE) {
+  tg <- stata_ad_target(save)
+  doc <- stata_ad_doc(asdocx, tg$file, replace)
   if (!asdocx && !is.null(font)) doc$font <- font
-  for (b in blocks) {
-    if (asdocx && !is.null(font) && b$type == "p") b$font <- font
-    doc$blocks[[length(doc$blocks) + 1L]] <- b
+  start <- length(doc$blocks) + 1L
+  doc$blocks <- c(doc$blocks, blocks)
+  stata_ad_finish(asdocx, tg, doc, start, NULL, font, quiet)
+}
+# writes the document and keeps it: under asdocx, font() goes to the
+# paragraphs and tables this line added (from block `start`) or added to
+# (`touched`)
+stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL, quiet = FALSE) {
+  file <- tg$file
+  format <- tg$format
+  if (asdocx && !is.null(font)) {
+    k <- seq_along(doc$blocks)
+    for (i in unique(c(k[k >= start], touched[touched < start]))) {
+      if (doc$blocks[[i]]$type %in% c("p", "t")) doc$blocks[[i]]$font <- font
+    }
   }
   # asdocx sets table titles in bold unless title_bold(0) said not
   if (asdocx) {
@@ -997,17 +1020,544 @@ stata_ad_add <- function(asdocx, save = NULL, replace = FALSE, blocks = list(), 
   stata_ad$current <- file
   invisible(NULL)
 }
-# `asdoc, text(...)`: fs and font are NULL when not typed, NA when typed
-# without a value that reads. Under asdocx they last for the session: one
-# typed replaces the lasting one, one not typed takes it.
-stata_ad_text_line <- function(asdocx, save = NULL, replace = FALSE, text = NULL, fs = NULL, font = NULL) {
+# the options that last for the session under asdocx (StatCraft's
+# sticky.rs, owner's Q2): fs, font, dec and tzok. NULL when not typed, NA
+# when typed without a value that reads: one typed replaces the lasting
+# one, one not typed takes it. Under asdoc every line starts afresh.
+stata_ad_lasting <- function(asdocx, o) {
   if (asdocx) {
     if (is.null(stata_ad$sticky)) stata_ad$sticky <- list()
-    if (is.null(fs)) fs <- stata_ad$sticky$fs else stata_ad$sticky["fs"] <- list(fs)
-    if (is.null(font)) font <- stata_ad$sticky$font else stata_ad$sticky["font"] <- list(font)
+    for (n in names(o)) {
+      if (is.null(o[[n]])) o[n] <- list(stata_ad$sticky[[n]]) else stata_ad$sticky[n] <- list(o[[n]])
+    }
   }
-  if (!is.null(fs) && is.na(fs)) fs <- NULL
-  if (!is.null(font) && is.na(font)) font <- NULL
-  blocks <- if (is.null(text)) list() else list(stata_ad_paragraph(stata_ad_runs(text), size = fs))
-  stata_ad_add(asdocx, save, replace, blocks, font)
+  for (n in names(o)) if (!is.null(o[[n]]) && anyNA(o[[n]])) o[n] <- list(NULL)
+  o
+}
+# `asdoc, text(...)`
+stata_ad_text_line <- function(asdocx, save = NULL, replace = FALSE, text = NULL, fs = NULL, font = NULL,
+                               dec = NULL, tzok = NULL) {
+  o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok))
+  blocks <- if (is.null(text)) list() else list(stata_ad_paragraph(stata_ad_runs(text), size = o$fs))
+  stata_ad_add(asdocx, save, replace, blocks, o$font)
+}
+
+# ---- tables of data (P2C.17b): a port of StatCraft's tables.rs and
+# stats.rs (statcraft@17188c5). The numbers are R's, from the data and
+# from what the command left in stata_r; they are shown by StatCraft's
+# rules, so the cells are the same text.
+
+# a number to `dec` places, trailing zeros dropped unless tzok; missing "."
+stata_ad_number <- function(x, dec, tzok) {
+  if (length(x) != 1 || is.na(x) || !is.finite(x)) return(".")
+  s <- sprintf(paste0("%.", dec, "f"), x)
+  if (!tzok && grepl(".", s, fixed = TRUE)) {
+    s <- sub("0+$", "", s)
+    s <- sub("\\.$", "", s)
+  }
+  if (s == "-0") s <- "0"
+  s
+}
+stata_ad_count <- function(x) if (length(x) != 1 || is.na(x)) "." else if (!is.finite(x)) "0" else sprintf("%.0f", stata_ad_round(x))
+stata_ad_cnum <- function(x, cx) stata_ad_number(x, cx$dec, cx$tzok)
+# a number as Rust's f64 parse reads it: list(ok, value)
+stata_ad_parse <- function(s) {
+  if (grepl("^[+-]?(inf|infinity|nan)$", s, ignore.case = TRUE)) {
+    v <- if (grepl("nan", s, ignore.case = TRUE)) NaN else if (startsWith(s, "-")) -Inf else Inf
+    return(list(ok = TRUE, value = v))
+  }
+  if (grepl("^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?$", s)) {
+    return(list(ok = TRUE, value = as.numeric(s)))
+  }
+  list(ok = FALSE, value = NA_real_)
+}
+
+# a column's values without classes or labels
+stata_ad_col <- function(d, v) {
+  x <- d[[v]]
+  if (is.null(x)) stop(sprintf("variable %s not found (Stata: r(111))", v), call. = FALSE)
+  if (is.factor(x)) x <- as.character(x)
+  u <- unclass(x)
+  attributes(u) <- NULL
+  if (is.character(u)) u[is.na(u)] <- ""
+  u
+}
+stata_ad_is_num <- function(d, v) is.numeric(stata_ad_col(d, v)) || is.logical(stata_ad_col(d, v))
+stata_ad_values <- function(d, v, rows) {
+  x <- stata_ad_col(d, v)
+  if (!(is.numeric(x) || is.logical(x))) return(numeric(0))
+  x <- as.numeric(x[rows])
+  x[!is.na(x)]
+}
+# a value as a level's name: its value label, "." when missing, else the
+# number to six places
+stata_ad_level_text <- function(col, u) {
+  if (is.character(u)) return(u)
+  if (is.na(u)) return(".")
+  l <- attr(col, "labels")
+  if (!is.null(l) && u == trunc(u) && any(l == u)) return(names(l)[match(u, l)])
+  stata_ad_number(u, 6, FALSE)
+}
+stata_ad_sort_levels <- function(u) {
+  u <- unique(u)
+  if (is.character(u)) sort(u, method = "radix") else sort(u, na.last = TRUE, method = "radix")
+}
+stata_ad_same <- function(u, l) if (is.na(l)) is.na(u) else !is.na(u) & u == l
+# the rows of each group of variable v, in order, named "v = level"
+stata_ad_groups <- function(d, v, rows) {
+  col <- d[[v]]
+  u <- stata_ad_col(d, v)[rows]
+  lapply(stata_ad_sort_levels(u), function(l) {
+    list(label = paste(v, "=", stata_ad_level_text(col, l)), rows = rows[stata_ad_same(u, l)])
+  })
+}
+# "g = Low" gives "Low"
+stata_ad_group_value <- function(label) {
+  k <- gregexpr(" = ", label, fixed = TRUE)[[1]]
+  if (k[1] < 0) return(stata_ad_trim(label))
+  stata_ad_trim(substring(label, max(k) + 3))
+}
+# a variable's name in a table: its label with `label`, shortened by abb()
+stata_ad_name <- function(d, v, cx) {
+  if (isTRUE(cx$label)) {
+    l <- attr(d[[v]], "label")
+    if (is.character(l) && length(l) == 1 && !is.na(l) && nzchar(l)) return(l)
+  }
+  if (!is.null(cx$abb) && cx$abb > 0 && stata_ad_nchar(v) > cx$abb) return(paste(stata_ad_chars(v)[seq_len(cx$abb)], collapse = ""))
+  v
+}
+stata_ad_numeric_vars <- function(d, vars) vars[vapply(vars, function(v) stata_ad_is_num(d, v), TRUE)]
+stata_ad_named <- function(name, values) stata_ad_row(c(list(stata_ad_cell(name, "left")), lapply(unname(values), stata_ad_cell)))
+stata_ad_new_table <- function(title, header, kind) {
+  t <- stata_ad_table(stata_ad_runs(title), header)
+  t$kind <- kind
+  t
+}
+
+# summary statistics as summarize, detail computes them
+stata_ad_stats <- function(v) {
+  v <- sort(v)
+  n <- length(v)
+  s <- sum(v)
+  mean <- if (n > 0) s / n else NaN
+  m2 <- sum((v - mean)^2)
+  m3 <- sum((v - mean)^3)
+  m4 <- sum((v - mean)^4)
+  list(n = n, mean = mean, sd = if (n > 1) sqrt(m2 / (n - 1)) else NaN,
+       min = if (n) v[1] else NaN, max = if (n) v[n] else NaN, sum = s,
+       skew = (m3 / n) / (m2 / n)^1.5, kurt = (m4 / n) / ((m2 / n) * (m2 / n)), sorted = v)
+}
+stata_ad_pct <- function(s, p) {
+  n <- length(s$sorted)
+  if (!n) return(NaN)
+  at <- n * p / 100
+  i <- max(floor(at), 0)
+  get <- function(k) s$sorted[max(min(k, n), 1)]
+  if (abs(at - floor(at)) < 1e-12) {
+    if (i == 0) return(get(1))
+    if (i >= n) return(get(n))
+    (get(i) + get(i + 1)) / 2
+  } else get(i + 1)
+}
+stata_ad_stat <- function(s, key) {
+  switch(key, n = , count = , obs = s$n, mean = s$mean, sd = s$sd, semean = , se = s$sd / sqrt(s$n),
+         sum = s$sum, range = s$max - s$min, min = s$min, max = s$max, var = , variance = s$sd * s$sd,
+         cv = s$sd / s$mean, skewness = , skew = s$skew, kurtosis = , kurt = s$kurt,
+         iqr = stata_ad_pct(s, 75) - stata_ad_pct(s, 25), median = , p50 = stata_ad_pct(s, 50),
+         tstat = s$mean / (s$sd / sqrt(s$n)), {
+           p <- if (startsWith(key, "p")) stata_ad_parse(substring(key, 2)) else list(ok = FALSE)
+           if (isTRUE(p$ok)) stata_ad_pct(s, p$value) else NaN
+         })
+}
+stata_ad_stat_heading <- function(k) {
+  switch(k, n = , count = , obs = "Obs", mean = "Mean", sd = "Std. Dev.", semean = , se = "Std. Err.",
+         sum = "Sum", range = "Range", min = "Min", max = "Max", var = , variance = "Variance", cv = "CV",
+         skewness = , skew = "Skew.", kurtosis = , kurt = "Kurt.", iqr = "IQR", median = , p50 = "Median",
+         tstat = "t-stat", k)
+}
+stata_ad_stat_cell <- function(s, k, cx) {
+  x <- stata_ad_stat(s, if (k == "count") "n" else k)
+  if (k %in% c("n", "count", "obs")) stata_ad_count(x) else stata_ad_cnum(x, cx)
+}
+
+stata_ad_t_summarize <- function(d, rows, vars, keys, detail, by, cx) {
+  if (is.null(rows)) rows <- seq_len(nrow(d))
+  vars <- stata_ad_numeric_vars(d, vars)
+  if (is.null(keys)) {
+    keys <- if (detail) c("n", "mean", "sd", "min", "max", "p1", "p99", "skewness", "kurtosis") else c("n", "mean", "sd", "min", "max")
+  }
+  t <- stata_ad_new_table("Descriptive Statistics", 1L, "summarize")
+  out <- list(stata_ad_row(c(list(stata_ad_cell("Variable", "left")), lapply(keys, function(k) stata_ad_cell(stata_ad_stat_heading(k))))))
+  groups <- if (is.null(by)) list(list(label = "", rows = rows)) else stata_ad_groups(d, by, rows)
+  for (g in groups) {
+    if (nzchar(g$label)) out[[length(out) + 1L]] <- stata_ad_row(list(stata_ad_cell(g$label, "left", length(keys) + 1L)))
+    for (v in vars) {
+      s <- stata_ad_stats(stata_ad_values(d, v, g$rows))
+      cells <- vapply(keys, function(k) {
+        x <- stata_ad_stat(s, k)
+        if (k %in% c("n", "count", "obs")) stata_ad_count(x) else stata_ad_cnum(x, cx)
+      }, "")
+      out[[length(out) + 1L]] <- stata_ad_named(stata_ad_name(d, v, cx), cells)
+    }
+  }
+  t$rows <- out
+  t
+}
+
+# variables down the side and statistics across when there are no more
+# statistics than variables (or with by()), the other way round otherwise
+stata_ad_t_tabstat <- function(d, rows, vars, stats, by, by_text, cx) {
+  if (is.null(rows)) rows <- seq_len(nrow(d))
+  vars <- stata_ad_numeric_vars(d, vars)
+  value <- function(rs, v, k) stata_ad_stat_cell(stata_ad_stats(stata_ad_values(d, v, rs)), k, cx)
+  stat_name <- function(k) if (k %in% c("n", "count")) "N" else if (k == "tstat") "t-stat" else stata_ad_stat_heading(k)
+  t <- stata_ad_new_table("Summary statistics", 1L, "tabstat")
+  groups <- if (!is.null(by)) c(stata_ad_groups(d, by, rows), list(list(label = "Total", rows = rows))) else list(list(label = "", rows = rows))
+  names <- vapply(vars, function(v) stata_ad_name(d, v, cx), "")
+  out <- list()
+  add <- function(r) out[[length(out) + 1L]] <<- r
+  if (!is.null(by) && length(stats) == 1) {
+    add(stata_ad_row(c(list(stata_ad_cell(by_text, "left")), lapply(unname(names), stata_ad_cell))))
+    for (g in groups) add(stata_ad_named(stata_ad_group_value(g$label), vapply(vars, function(v) value(g$rows, v, stats[1]), "")))
+  } else if (length(stats) <= length(vars) || !is.null(by)) {
+    add(stata_ad_row(c(list(stata_ad_cell("Variable", "left")), lapply(stats, function(k) stata_ad_cell(stat_name(k))))))
+    for (g in groups) {
+      if (nzchar(g$label)) add(stata_ad_row(list(stata_ad_cell(g$label, "left", length(stats) + 1L))))
+      for (v in vars) add(stata_ad_named(names[[v]], vapply(stats, function(k) value(g$rows, v, k), "")))
+    }
+  } else {
+    add(stata_ad_row(c(list(stata_ad_cell("Stats", "left")), lapply(unname(names), stata_ad_cell))))
+    for (k in stats) add(stata_ad_named(stat_name(k), vapply(vars, function(v) value(rows, v, k), "")))
+  }
+  t$rows <- out
+  t
+}
+
+# correlations: casewise (correlate) or pairwise (pwcorr), with star()
+# and sig as pwcorr takes them
+stata_ad_t_correlate <- function(d, rows, vars, pairwise, star, sig, nonum, cx) {
+  if (is.null(rows)) rows <- seq_len(nrow(d))
+  vars <- stata_ad_numeric_vars(d, vars)
+  cols <- lapply(vars, function(v) as.numeric(stata_ad_col(d, v))[rows])
+  complete <- Reduce(`&`, lapply(cols, function(x) !is.na(x)), rep(TRUE, length(rows)))
+  r_of <- function(a, b) {
+    ok <- !is.na(a) & !is.na(b) & (pairwise | complete)
+    x <- a[ok]
+    y <- b[ok]
+    n <- length(x)
+    mx <- sum(x) / n
+    my <- sum(y) / n
+    list(r = sum((x - mx) * (y - my)) / sqrt(sum((x - mx)^2) * sum((y - my)^2)), n = n)
+  }
+  t <- stata_ad_new_table("Matrix of correlations", 1L, "correlate")
+  names <- vapply(vars, function(v) stata_ad_name(d, v, cx), "")
+  heads <- if (nonum) unname(names) else paste0("(", seq_along(vars), ")")
+  out <- list(stata_ad_row(c(list(stata_ad_cell("Variables", "left")), lapply(heads, stata_ad_cell))))
+  any_star <- FALSE
+  for (i in seq_along(cols)) {
+    cells <- character(0)
+    sigs <- character(0)
+    for (j in seq_along(cols)) {
+      if (j > i) {
+        cells <- c(cells, "")
+        sigs <- c(sigs, "")
+        next
+      }
+      rn <- r_of(cols[[i]], cols[[j]])
+      p <- if (i == j || rn$n < 3) NaN else {
+        tt <- rn$r * sqrt((rn$n - 2) / (1 - rn$r * rn$r))
+        2 * stats::pt(abs(tt), rn$n - 2, lower.tail = FALSE)
+      }
+      text <- stata_ad_number(rn$r, cx$dec, TRUE)
+      if (!is.null(star) && is.finite(p) && p <= star) {
+        text <- paste0(text, "*")
+        any_star <- TRUE
+      }
+      cells <- c(cells, text)
+      sigs <- c(sigs, if (i == j || !is.finite(p)) "" else paste0("(", stata_ad_number(p, cx$dec, TRUE), ")"))
+    }
+    out[[length(out) + 1L]] <- stata_ad_named(if (nonum) names[[i]] else paste0("(", i, ") ", names[[i]]), cells)
+    if (sig && any(nzchar(sigs))) out[[length(out) + 1L]] <- stata_ad_named("", sigs)
+  }
+  t$rows <- out
+  if (any_star && !is.null(star)) t$notes <- c(t$notes, sprintf("* shows significance at the %s level", stata_ad_number(star, 3, FALSE)))
+  if (sig) t$notes <- c(t$notes, "p-values are in parentheses")
+  t
+}
+
+# tabulate: one-way tables (one per variable for tab1), or two-way
+stata_ad_t_tabulate <- function(d, rows, vars, missing, nocf, each) {
+  if (is.null(rows)) rows <- seq_len(nrow(d))
+  keep <- function(u) missing | (if (is.character(u)) nzchar(u) else !is.na(u))
+  one_way <- function(v) {
+    col <- d[[v]]
+    u <- stata_ad_col(d, v)[rows]
+    used <- u[keep(u)]
+    n <- length(used)
+    l <- attr(col, "label")
+    heading <- if (is.character(l) && length(l) == 1 && !is.na(l) && nzchar(l)) l else v
+    t <- stata_ad_new_table(heading, 1L, "tabulate")
+    out <- list(stata_ad_row(c(list(stata_ad_cell(v, "left")), lapply(c("Freq.", "Percent", if (!nocf) "Cum."), stata_ad_cell))))
+    cum <- 0
+    for (lv in stata_ad_sort_levels(used)) {
+      k <- sum(stata_ad_same(used, lv))
+      cum <- cum + k
+      cells <- c(sprintf("%d", as.integer(k)), stata_ad_number(100 * k / n, 2, TRUE))
+      if (!nocf) cells <- c(cells, stata_ad_number(100 * cum / n, 2, TRUE))
+      out[[length(out) + 1L]] <- stata_ad_named(stata_ad_level_text(col, lv), cells)
+    }
+    out[[length(out)]]$rule_below <- TRUE
+    out[[length(out) + 1L]] <- stata_ad_named("Total", c(sprintf("%d", as.integer(n)), "100.00", if (!nocf) ""))
+    t$rows <- out
+    t
+  }
+  if (each || length(vars) == 1) return(lapply(vars, one_way))
+  if (length(vars) < 2) stop("varlist required (Stata: r(100))", call. = FALSE)
+  rv <- vars[1]
+  cv <- vars[2]
+  rcol <- d[[rv]]
+  ccol <- d[[cv]]
+  ur <- stata_ad_col(d, rv)[rows]
+  uc <- stata_ad_col(d, cv)[rows]
+  ok <- keep(ur) & keep(uc)
+  ur <- ur[ok]
+  uc <- uc[ok]
+  rl <- stata_ad_sort_levels(ur)
+  cl <- stata_ad_sort_levels(uc)
+  t <- stata_ad_new_table(paste(rv, "by", cv), 2L, "tabulate2")
+  out <- list(stata_ad_row(list(stata_ad_cell("", "left"), stata_ad_cell(cv, "center", max(length(cl), 1L)), stata_ad_cell(""))),
+              stata_ad_row(c(list(stata_ad_cell(rv, "left")), lapply(c(vapply(cl, function(l) stata_ad_level_text(ccol, l), ""), "Total"), stata_ad_cell))))
+  totals <- rep(0L, length(cl))
+  for (a in rl) {
+    ra <- stata_ad_same(ur, a)
+    ks <- vapply(cl, function(b) sum(ra & stata_ad_same(uc, b)), 0L)
+    totals <- totals + ks
+    out[[length(out) + 1L]] <- stata_ad_named(stata_ad_level_text(rcol, a), c(sprintf("%d", ks), sprintf("%d", sum(ks))))
+  }
+  out[[length(out)]]$rule_below <- TRUE
+  out[[length(out) + 1L]] <- stata_ad_named("Total", c(sprintf("%d", as.integer(totals)), sprintf("%d", length(ur))))
+  t$rows <- out
+  list(t)
+}
+
+# ttest from what it left in r()
+stata_ad_t_ttest <- function(r, label, keys, cx) {
+  get <- function(n) {
+    x <- r[[n]]
+    if (is.null(x) || length(x) != 1 || !is.numeric(x)) NaN else as.numeric(x)
+  }
+  two <- is.finite(get("N_2"))
+  if (is.null(keys)) keys <- if (two) c("obs", "mean", "dif", "se", "t", "p") else c("obs", "mean", "se", "t", "p")
+  head <- character(0)
+  cells <- character(0)
+  put <- function(h, v) {
+    head <<- c(head, h)
+    cells <<- c(cells, v)
+  }
+  for (k in keys) {
+    if (k %in% c("obs", "n")) {
+      if (two) put(c("Obs1", "Obs2"), c(stata_ad_count(get("N_1")), stata_ad_count(get("N_2")))) else put("Obs", stata_ad_count(get("N_1")))
+    } else if (k == "mean") {
+      if (two) put(c("Mean1", "Mean2"), c(stata_ad_cnum(get("mu_1"), cx), stata_ad_cnum(get("mu_2"), cx))) else put("Mean", stata_ad_cnum(get("mu_1"), cx))
+    } else if (k == "dif") {
+      put("dif", stata_ad_cnum(get("mu_1") - get("mu_2"), cx))
+    } else if (k == "se") {
+      put("St Err", stata_ad_cnum(get("se"), cx))
+    } else if (k == "sd") {
+      if (two) put(c("SD1", "SD2"), c(stata_ad_cnum(get("sd_1"), cx), stata_ad_cnum(get("sd_2"), cx))) else put("SD", stata_ad_cnum(get("sd_1"), cx))
+    } else if (k == "df") {
+      put("df", stata_ad_cnum(get("df_t"), cx))
+    } else if (k == "t") {
+      put("t value", stata_ad_cnum(get("t"), cx))
+    } else if (k == "p") {
+      put("p value", stata_ad_cnum(get("p"), cx))
+    }
+  }
+  t <- stata_ad_new_table(if (two) "Two-sample t test" else "One-sample t test", 1L, paste0("ttest:", paste(keys, collapse = " ")))
+  t$rows <- list(stata_ad_row(c(list(stata_ad_cell("Variable", "left")), lapply(head, stata_ad_cell))), stata_ad_named(label, cells))
+  t
+}
+
+# list: the rows as numbered in the data, value labels shown
+stata_ad_t_list <- function(d, rows, vars, cx) {
+  if (is.null(rows)) rows <- seq_len(nrow(d))
+  t <- stata_ad_new_table("Data", 1L, "list")
+  out <- list(stata_ad_row(c(list(stata_ad_cell("")), lapply(vars, stata_ad_cell))))
+  cols <- lapply(vars, function(v) stata_ad_col(d, v))
+  for (r in rows) {
+    cells <- list(stata_ad_cell(sprintf("%d", as.integer(r)), "left"))
+    for (k in seq_along(vars)) {
+      col <- d[[vars[k]]]
+      u <- cols[[k]][r]
+      text <- if (is.character(u)) u else if (!is.null(attr(col, "labels")) || is.na(u) || u == trunc(u)) stata_ad_level_text(col, u) else stata_ad_cnum(u, cx)
+      cells[[length(cells) + 1L]] <- stata_ad_cell(text)
+    }
+    out[[length(out) + 1L]] <- stata_ad_row(cells)
+  }
+  t$rows <- out
+  t
+}
+
+# wmat, matrix(name): a matrix, with rnames() and cnames()
+stata_ad_t_wmat <- function(m, name, rnames, cnames, cx) {
+  m <- as.matrix(m)
+  rn <- if (is.null(rnames)) rownames(m) else rnames
+  cn <- if (is.null(cnames)) colnames(m) else cnames
+  pick <- function(names, k, prefix) if (k <= length(names) && !is.na(names[k])) names[k] else paste0(prefix, k)
+  t <- stata_ad_new_table(name, 1L, "wmat")
+  out <- list(stata_ad_row(c(list(stata_ad_cell("")), lapply(seq_len(ncol(m)), function(k) stata_ad_cell(pick(cn, k, "c"))))))
+  for (r in seq_len(nrow(m))) {
+    out[[length(out) + 1L]] <- stata_ad_named(pick(rn, r, "r"), vapply(seq_len(ncol(m)), function(k) stata_ad_cnum(m[r, k], cx), ""))
+  }
+  t$rows <- out
+  t
+}
+
+# asdoc's own table rowvar [colvar], contents(): frequencies or the
+# statistics named, by group, with row and col totals
+stata_ad_t_table <- function(d, rows, rv, cv, items, row_total, col_total, cx) {
+  if (is.null(rows)) rows <- seq_len(nrow(d))
+  cell <- function(rs) {
+    vapply(items, function(it) {
+      if (it[1] == "freq") return(sprintf("%d", length(rs)))
+      stata_ad_stat_cell(stata_ad_stats(stata_ad_values(d, it[2], rs)), it[1], cx)
+    }, "")
+  }
+  item_name <- function(it) if (it[1] == "freq") "Freq." else paste0(it[1], "(", it[2], ")")
+  row_groups <- stata_ad_groups(d, rv, rows)
+  t <- stata_ad_new_table(paste("Table of", rv), 1L, "table")
+  out <- list()
+  add <- function(r) out[[length(out) + 1L]] <<- r
+  if (is.null(cv)) {
+    add(stata_ad_row(c(list(stata_ad_cell(rv, "left")), lapply(items, function(it) stata_ad_cell(item_name(it))))))
+    for (g in row_groups) add(stata_ad_named(stata_ad_group_value(g$label), cell(g$rows)))
+    if (col_total) {
+      out[[length(out)]]$rule_below <- TRUE
+      add(stata_ad_named("Total", cell(rows)))
+    }
+  } else {
+    col_groups <- stata_ad_groups(d, cv, rows)
+    t$header <- 2L
+    add(stata_ad_row(list(stata_ad_cell("", "left"), stata_ad_cell(cv, "center", max(length(col_groups) + row_total, 1L)))))
+    add(stata_ad_row(c(list(stata_ad_cell(rv, "left")), lapply(c(vapply(col_groups, function(g) stata_ad_group_value(g$label), ""), if (row_total) "Total"), stata_ad_cell))))
+    line <- function(name, rs) {
+      for (k in seq_along(items)) {
+        cells <- vapply(col_groups, function(cg) cell(rs[rs %in% cg$rows])[k], "")
+        if (row_total) cells <- c(cells, cell(rs)[k])
+        add(stata_ad_named(if (k == 1) name else "", cells))
+      }
+    }
+    for (g in row_groups) line(stata_ad_group_value(g$label), g$rows)
+    if (col_total) {
+      line("Total", rows)
+      at <- max(length(out) - (length(items) + 1), 0) + 1
+      if (at <= length(out)) out[[at]]$rule_below <- TRUE
+    }
+  }
+  t$rows <- out
+  t
+}
+
+# asdoc, row(a, b, c): a row added to the table of rows above, or the
+# first row (the headings) of a new one
+stata_ad_row_into <- function(doc, spec, title, cx, fs) {
+  parts <- strsplit(paste0(spec, ",."), ",", fixed = TRUE)[[1]]
+  parts <- parts[-length(parts)]
+  cells <- vapply(parts, function(p) {
+    p <- stata_ad_trim(p)
+    x <- stata_ad_parse(p)
+    if (nzchar(p) && x$ok) stata_ad_cnum(x$value, cx) else p
+  }, "")
+  cells <- unname(cells)
+  row <- stata_ad_named(cells[1], cells[-1])
+  n <- length(doc$blocks)
+  last <- if (n) doc$blocks[[n]] else NULL
+  if (!is.null(last) && last$type == "t" && identical(last$kind, "row") && is.null(title)) {
+    doc$blocks[[n]]$rows <- c(last$rows, list(row))
+    return(doc)
+  }
+  t <- stata_ad_new_table(if (is.null(title)) "" else title, 1L, "row")
+  t$size <- fs
+  t$rows <- list(row)
+  doc$blocks[[n + 1L]] <- t
+  doc
+}
+
+# the table as text, for the Results
+stata_ad_show <- function(t) {
+  rows <- lapply(t$rows, function(r) {
+    out <- character(0)
+    for (cl in r$cells) out <- c(out, cl$text, rep("", max(cl$span - 1, 0)))
+    out
+  })
+  cols <- max(vapply(rows, length, 0L), 1L)
+  rows <- lapply(rows, function(r) c(r, rep("", cols - length(r))))
+  w <- vapply(seq_len(cols), function(k) max(vapply(rows, function(r) stata_ad_nchar(r[k]), 0)), 0)
+  pad <- function(s, k) {
+    gap <- strrep(" ", w[k] - stata_ad_nchar(s))
+    if (k == 1) paste0(s, gap) else paste0(gap, s)
+  }
+  line <- function(r) sub(" +$", "", paste(vapply(seq_len(cols), function(k) pad(r[k], k), ""), collapse = "  "))
+  rule <- strrep("-", sum(w) + 2 * (cols - 1))
+  cat("\n", paste(vapply(t$title, `[[`, "", "text"), collapse = ""), "\n", rule, "\n", sep = "")
+  for (i in seq_along(rows)) {
+    cat(line(rows[[i]]), "\n", sep = "")
+    if (i == t$header || isTRUE(t$rows[[i]]$rule_below)) cat(rule, "\n", sep = "")
+  }
+  cat(rule, "\n", sep = "")
+}
+
+# under by: the first group's line alone replaces the file
+stata_ad_by_start <- function() {
+  stata_ad$by_first <- TRUE
+  invisible(NULL)
+}
+
+# one asdoc line with a command (or row()): `build(cx)` makes its tables
+# from what the command left; the options are asdoc's
+stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, text = NULL, cmd = NULL,
+                          title = NULL, fs = NULL, font = NULL, dec = NULL, tzok = NULL, label = FALSE,
+                          abb = NULL, fhc = c(bold = FALSE, italic = FALSE), fhr = c(bold = FALSE, italic = FALSE),
+                          notes = NULL, rowappend = FALSE, by = NULL, row = NULL, row_title = NULL,
+                          show = FALSE, quiet = FALSE) {
+  o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok))
+  cx <- list(dec = if (is.null(o$dec)) 3 else o$dec, tzok = isTRUE(o$tzok), label = label, abb = abb)
+  if (!is.null(by)) {
+    replace <- replace && isTRUE(stata_ad$by_first)
+    stata_ad$by_first <- FALSE
+  }
+  tg <- stata_ad_target(save)
+  tables <- if (is.null(build)) list() else build(cx)
+  doc <- stata_ad_doc(asdocx, tg$file, replace)
+  if (!asdocx && !is.null(o$font)) doc$font <- o$font
+  start <- length(doc$blocks) + 1L
+  touched <- NULL
+  add <- function(b) doc$blocks[[length(doc$blocks) + 1L]] <<- b
+  if (!is.null(text)) add(stata_ad_paragraph(stata_ad_runs(text), size = o$fs))
+  if (!is.null(row)) {
+    doc <- stata_ad_row_into(doc, row, row_title, cx, o$fs)
+    if (length(doc$blocks) == start - 1L) touched <- start - 1L
+  }
+  if (!is.null(cmd)) add(stata_ad_paragraph(stata_ad_runs(cmd), size = o$fs))
+  if (length(tables)) {
+    # tab1: each table but the last as it is
+    for (t in tables[-length(tables)]) add(t)
+    t <- tables[[length(tables)]]
+    n <- length(doc$blocks)
+    last <- if (n) doc$blocks[[n]] else NULL
+    if (rowappend && !is.null(last) && last$type == "t" && identical(last$kind, t$kind)) {
+      doc$blocks[[n]]$rows <- c(last$rows, t$rows[-seq_len(t$header)])
+      touched <- start - 1L
+    } else {
+      if (!is.null(title)) t$title <- stata_ad_runs(title)
+      if (!is.null(by)) t$title <- c(t$title, list(stata_ad_run(paste0(": ", by))))
+      if (!is.null(o$fs)) t$size <- o$fs
+      t$heading_style <- fhc
+      t$stub_style <- fhr
+      if (!is.null(notes)) t$notes <- c(t$notes, notes)
+      add(t)
+    }
+    if (show && !quiet) stata_ad_show(t)
+  }
+  stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet)
 }
