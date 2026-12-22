@@ -797,6 +797,19 @@ impl Engine {
         Ok(())
     }
 
+    /// A new R after the old one stopped (it quit, died or was ended): as
+    /// [`Engine::restart`], with a plain note of what happened and what is kept.
+    pub fn restart_after_stop(&mut self) -> Result<(), SessionError> {
+        self.restart()?;
+        let note = "RCraft started a new R by itself. Your script, results and history are kept; \
+                    the objects in R are gone.";
+        match self.last_command {
+            Some(command) => self.add(command, Item::Notice(note.into())),
+            None => self.transcript.item(&Item::Notice(note.into())),
+        }
+        Ok(())
+    }
+
     /// P8.5.5b: History and Results as bytes for the browser edition to keep
     /// (see [`crate::results_keep`]). `png` gives a plot's bytes by its path.
     pub fn keep_results(&self, png: &dyn Fn(&std::path::Path) -> Option<Vec<u8>>) -> Vec<u8> {
@@ -840,8 +853,8 @@ impl Engine {
     fn apply(&mut self, event: Event) -> Option<CommandId> {
         if let Event::Exited { code } = &event {
             let note = match code {
-                Some(c) => format!("R has stopped (exit code {c}); restart the session"),
-                None => "R has stopped; restart the session".to_string(),
+                Some(c) => format!("R has stopped (exit code {c})"),
+                None => "R has stopped".to_string(),
             };
             if let Some(command) = self.current.map(|c| c.1).or(self.last_command) {
                 self.add(command, Item::Notice(note));

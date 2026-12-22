@@ -255,6 +255,14 @@ pub fn parse_pool_request(token: &str, line: &str) -> Option<PoolRequest> {
     Some(PoolRequest { job, chunks })
 }
 
+/// Whether `line` is the `QUIT` frame: R, in a browser, was asked to quit
+/// (`q()`), which webR cannot do, so the host ends that R's worker itself.
+pub fn is_quit_request(token: &str, line: &str) -> bool {
+    line.trim_end_matches(['\n', '\r'])
+        .strip_prefix(frame_marker(token).as_str())
+        == Some("QUIT")
+}
+
 /// The file the user's R wrote for job `job`.
 pub fn pool_job_file(job: u32) -> String {
     format!("{POOL_DIR}/job-{job}.rds")
@@ -672,5 +680,17 @@ mod tests {
         // the pool's frame goes out through the bootstrap's own emit()
         assert!(POOL_R.contains("emit(\"POOL\""));
         assert!(BOOTSTRAP_R.contains("assign(\".rcraft_emit\", emit"));
+    }
+
+    #[test]
+    fn a_quit_frame_is_read_only_with_the_token() {
+        assert!(is_quit_request(T, &format!("{}QUIT", frame_marker(T))));
+        assert!(is_quit_request(T, &format!("{}QUIT\r\n", frame_marker(T))));
+        assert!(!is_quit_request(
+            "other",
+            &format!("{}QUIT", frame_marker(T))
+        ));
+        assert!(!is_quit_request(T, "QUIT"));
+        assert!(!is_quit_request(T, &format!("{}QUITS", frame_marker(T))));
     }
 }

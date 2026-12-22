@@ -5,8 +5,8 @@ use eframe::egui::{self, RichText};
 use rcraft_engine::Engine;
 use std::sync::Arc;
 
-use rcraft_catalog::no_browser_build;
 use rcraft_catalog::plugin::PluginSpec;
+use rcraft_catalog::{no_browser_build, no_browser_choice};
 use rcraft_rcodegen::dialog::{Context, Dialog, Frame, Spec, Style, TextRule, Values, Widget};
 use rcraft_rdata::Table;
 
@@ -313,12 +313,30 @@ impl SpecDialog {
                     ui.label(RichText::new("Desktop only").strong().color(pal.warning));
                     ui.label(RichText::new(format!("{package}: {why}")).color(pal.dim));
                 }
+                // a choice in the dialog that the browser's R cannot run (ranger's forest)
+                let choice_blocked = if rcraft_core::platform::IN_BROWSER {
+                    open.spec.widgets().iter().find_map(|w| match w {
+                        Widget::Choice { id, .. } => {
+                            no_browser_choice(open.spec.entry(), id, open.values.text(id))
+                        }
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+                if let Some(why) = choice_blocked {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Desktop only").strong().color(pal.warning));
+                    ui.label(RichText::new(why).color(pal.dim));
+                }
                 if checked && desktop_only.is_empty() {
                     if let Some(code) = packages.panel(ui, pal, &needed, cran) {
                         install = Some(code);
                     }
                 }
-                let can_run = desktop_only.is_empty() && (!checked || packages.ready(&needed));
+                let can_run = desktop_only.is_empty()
+                    && choice_blocked.is_none()
+                    && (!checked || packages.ready(&needed));
                 ui.add_space(6.0);
                 ui.label(RichText::new("R that will run").strong().color(pal.dim));
                 let code = open.spec.generate(&open.ctx, &open.values, open.style);
@@ -736,6 +754,33 @@ mod tests {
                 }),
                 "no dialog needs {package}"
             );
+        }
+    }
+
+    #[test]
+    fn a_choice_webr_cannot_run_names_a_real_dialog_and_option() {
+        assert!(
+            rcraft_catalog::no_browser_choice("Machine learning model", "model", "forest")
+                .is_some()
+        );
+        assert!(
+            rcraft_catalog::no_browser_choice("Machine learning model", "model", "linear")
+                .is_none()
+        );
+        // each row names a dialog, a choice widget and one of its values, so it cannot go stale
+        for (entry, widget, value, _) in rcraft_catalog::NO_BROWSER_CHOICE {
+            let specs = rcraft_catalog::all_specs();
+            let spec = specs
+                .iter()
+                .find(|s| s.entry == *entry)
+                .expect("a dialog of that name");
+            let found = spec.widgets.iter().any(|w| match w {
+                Widget::Choice { id, options, .. } => {
+                    id == widget && options.iter().any(|o| o.value == *value)
+                }
+                _ => false,
+            });
+            assert!(found, "{entry} has no choice {widget} = {value}");
         }
     }
 
