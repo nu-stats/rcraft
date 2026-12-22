@@ -42,7 +42,7 @@ usage: cargo xtask <task>
                        --program-only leaves webR out; --remote-webr loads it from webR's public site
                        instead, as the published site does) and check the program's size (at most 8 MB brotli)
   web-publish <release-tag> [--untagged]
-                       build the site and publish it to the private repository named in RCRAFT_WEB_REPO (owner/name; GitHub
+                       build the site and publish it to the site repository named in RCRAFT_WEB_REPO (owner/name; GitHub
                        Pages, from main); the tag must exist, --untagged is for a trial
   web-clippy [--if-installed]
                        clippy on the browser edition as built for browsers (ci runs it when the

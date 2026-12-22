@@ -395,7 +395,7 @@ fn brotli_size(file: &Path) -> Result<u64> {
     Ok(out.stdout.len() as u64)
 }
 
-/// The environment variable that names the private repository the site is
+/// The environment variable that names the repository the site is
 /// published to (`owner/name`; GitHub Pages serves it from `main`). It is not
 /// written in this public repository, so the unlisted page stays unlisted.
 const SITE_REPO_VAR: &str = "RCRAFT_WEB_REPO";
@@ -439,7 +439,7 @@ browser tab.
 
 /// `cargo xtask web-publish <release-tag> [--untagged]`: builds the site (with
 /// webR loaded from webR's own public site, so none of R's files are copied)
-/// and publishes it to the private repository named in `RCRAFT_WEB_REPO`, which GitHub Pages
+/// and publishes it to the repository named in `RCRAFT_WEB_REPO`, which GitHub Pages
 /// serves from `main`. The tag must exist in this repository (the site is the
 /// release's, P8.5.15); `--untagged` is for a trial and labels the commit with
 /// this commit's short id instead.

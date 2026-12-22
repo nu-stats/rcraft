@@ -33,7 +33,7 @@ the user.
 
 | Purpose | Host | When |
 |---|---|---|
-| The site itself: the program, fonts, manual pictures and the header helper | GitHub Pages, from a private repository of the owner's (an unlisted page: it works for anyone with the link and is linked nowhere, so its address is not written in this public repository). GitHub sees the usual request log of a website | when the page opens |
+| The site itself: the program, fonts, manual pictures and the header helper | GitHub Pages, from a separate repository of the owner's that holds only the built site (an unlisted page: it works for anyone with the link and is linked nowhere, so its address is not written in this repository). GitHub sees the usual request log of a website | when the page opens |
 | R in the browser: webR's loader, its R program (WebAssembly) and R's base library, version 0.6.1 as pinned in `ENVIRONMENT` | `webr.r-wasm.org/v0.6.1/`, webR's own public site (it sends the CORS and cross-origin headers a page needs). Nothing of webR or R is copied into the site's repository | when the page opens |
 | Packages for R in the browser | `repo.r-wasm.org` (webR's package site), and an r-universe only for a universe the user typed | only when the user opens Packages or says yes to an install |
 | Links to other pages (explanations, manuals, data sources) | open in a new tab | only on a click |
