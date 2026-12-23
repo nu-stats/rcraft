@@ -37,13 +37,19 @@ usage: cargo xtask <task>
   progress [--check] [--today YYYY-MM-DD]
                        the roadmap's % complete from plan/progress.txt and the code, the pace
                        against the planned days, and the tasks left (ci runs --check)
-  web [--debug] [--program-only]
+  web [--debug] [--program-only] [--remote-webr]
                        build the browser edition into target/web/site (fetches the pinned webR once;
-                       --program-only leaves webR out) and check the program's size (at most 8 MB brotli)
+                       --program-only leaves webR out; --remote-webr loads it from webR's public site
+                       instead, as the published site does) and check the program's size (at most 8 MB brotli)
+  web-publish <release-tag> [--untagged]
+                       build the site and publish it to the site repository named in RCRAFT_WEB_REPO (owner/name; GitHub
+                       Pages, from main); the tag must exist, --untagged is for a trial
   web-clippy [--if-installed]
                        clippy on the browser edition as built for browsers (ci runs it when the
                        wasm32 target is installed; the web CI job always does)
-  serve [port]         serve target/web/site on 127.0.0.1 (default 8080) with the cross-origin headers
+  serve [port] [--no-headers]
+                       serve target/web/site on 127.0.0.1 (default 8080) with the cross-origin headers;
+                       --no-headers sends none, as GitHub Pages does, to try the site's header helper
   stata-record       run the Stata corpus on a licensed Stata and keep its results (P2B.10)
   stata-matrix         write the RCraft and StatCraft command table (C:/pinokio/api/stata-matrix.csv; not committed)";
 
@@ -68,6 +74,7 @@ fn main() -> ExitCode {
         Some("web") => web::build(rest),
         Some("web-clippy") => web::clippy(rest),
         Some("serve") => web::serve(rest),
+        Some("web-publish") => web::publish(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

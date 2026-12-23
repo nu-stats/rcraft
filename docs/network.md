@@ -23,3 +23,26 @@ its sites, and a source opens in the user's browser only when clicked.
 
 Help (Phase 2A) works offline from installed packages. Online links open in
 the user's browser only on click.
+
+## Browser edition (P8.5)
+
+The browser edition is a static site. It has no RCraft server, account, cookie or analytics, and R, the data and the
+results stay in the user's browser tab; an "upload" only reads a file into the tab. The one difference from the rule at
+the top: R is the product there, so the page loads webR when it opens, without a click. Everything else still waits for
+the user.
+
+| Purpose | Host | When |
+|---|---|---|
+| The site itself: the program, fonts, manual pictures and the header helper | GitHub Pages, from a separate repository of the owner's that holds only the built site (an unlisted page: it works for anyone with the link and is linked nowhere, so its address is not written in this repository). GitHub sees the usual request log of a website | when the page opens |
+| R in the browser: webR's loader, its R program (WebAssembly) and R's base library, version 0.6.1 as pinned in `ENVIRONMENT` | `webr.r-wasm.org/v0.6.1/`, webR's own public site (it sends the CORS and cross-origin headers a page needs). Nothing of webR or R is copied into the site's repository | when the page opens |
+| Packages for R in the browser | `repo.r-wasm.org` (webR's package site), and an r-universe only for a universe the user typed | only when the user opens Packages or says yes to an install |
+| Links to other pages (explanations, manuals, data sources) | open in a new tab | only on a click |
+
+Only the user's own typing (package names, search text) goes to those hosts; the site sends nothing about the session. The
+header helper (`coi-serviceworker.js`, MIT) runs in the visitor's browser and adds the two headers (COOP and COEP) that let
+Stop interrupt R, because GitHub Pages cannot send them; it contacts nothing. Without it the page still starts, and Stop
+could only restart R.
+
+Rows of the table at the top that a browser cannot use are **desktop only**: the portable R download, the CRAN archive and
+dated snapshots, GitHub installs, Bioconductor through BiocManager, and the package index fetched by RCraft itself
+(`rpkg`). Packages in the browser come from webR's repository, with the "desktop only" marks of `docs/web-parity.md`.

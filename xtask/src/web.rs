@@ -29,15 +29,31 @@ const INDEX_HTML: &str = r#"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>RCraft</title>
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#f4efe6}canvas{width:100%;height:100%;display:block}</style>
+{WEBR_TAG}<style>html,body{margin:0;height:100%;overflow:hidden;background:#f4efe6}canvas{width:100%;height:100%;display:block}</style>
 </head>
 <body>
 <canvas id="rcraft"></canvas>
+<script src="coi-serviceworker.js"></script>
 <script type="module">import init from "./rcraft_web.js"; init();</script>
 </body>
 </html>
 "#;
+
+/// The address of the pinned webR release on webR's own public site (it sends
+/// the CORS and cross-origin headers a page needs to load it), with the
+/// version taken from the pin: `https://webr.r-wasm.org/v0.6.1/`.
+fn remote_base(pin: &Pin) -> Result<String> {
+    let version = pin
+        .url
+        .split('/')
+        .find(|part| {
+            part.starts_with('v') && part.chars().nth(1).is_some_and(|c| c.is_ascii_digit())
+        })
+        .ok_or_else(|| format!("no version (v0.0.0) in the WEBR address {}", pin.url))?;
+    Ok(format!("https://webr.r-wasm.org/{version}/"))
+}
 
 /// webR's pinned release: its address, SHA-256 and size.
 struct Pin {
@@ -210,7 +226,18 @@ const PROGRAM_LIMIT_BYTES: u64 = 8_000_000;
 pub fn build(args: &[String]) -> Result {
     let debug = args.iter().any(|a| a == "--debug");
     let program_only = args.iter().any(|a| a == "--program-only");
-    let archive = if program_only {
+    let remote = args.iter().any(|a| a == "--remote-webr");
+    // `--remote-webr`: the page loads webR from webR's own public site, so the
+    // site holds none of R's files (P8.5.15)
+    let webr_tag = if remote {
+        format!(
+            "<meta name=\"rcraft-webr\" content=\"{}\">\n",
+            remote_base(&pin()?)?
+        )
+    } else {
+        String::new()
+    };
+    let archive = if program_only || remote {
         None
     } else {
         Some(webr_archive(&pin()?)?)
@@ -253,6 +280,21 @@ pub fn build(args: &[String]) -> Result {
         ],
     )?;
 
+    if remote {
+        // the glue `wasm-bindgen` wrote imports webR's loader from the site's
+        // own `webr/` folder; point that one import at webR's public site
+        let glue = site.join("rcraft_web.js");
+        let text =
+            std::fs::read_to_string(&glue).map_err(|e| format!("{}: {e}", glue.display()))?;
+        let from = "./webr/webr.mjs";
+        if !text.contains(from) {
+            return Err(format!("{} has no import of {from}", glue.display()));
+        }
+        let to = format!("{}webr.mjs", remote_base(&pin()?)?);
+        std::fs::write(&glue, text.replace(from, &to))
+            .map_err(|e| format!("{}: {e}", glue.display()))?;
+    }
+
     if let Some(archive) = archive {
         // webR, unpacked as released into its own folder, then copied whole
         let unpacked = target_dir().join("webr").join("unpacked");
@@ -294,8 +336,17 @@ pub fn build(args: &[String]) -> Result {
         std::fs::copy(&from, fonts.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
     }
 
+    // the header helper (P8.5.14): a hosting service that cannot send the two
+    // headers (GitHub Pages) gets them from this MIT service worker, with its
+    // licence beside it; where the host sends them it does nothing
+    for name in ["coi-serviceworker.js", "coi-serviceworker.LICENSE"] {
+        let from = root().join("assets").join("web").join(name);
+        std::fs::copy(&from, site.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
+    }
+
     let index = site.join("index.html");
-    std::fs::write(&index, INDEX_HTML).map_err(|e| format!("{}: {e}", index.display()))?;
+    std::fs::write(&index, INDEX_HTML.replace("{WEBR_TAG}", &webr_tag))
+        .map_err(|e| format!("{}: {e}", index.display()))?;
     let program = site.join("rcraft_web_bg.wasm");
     let size = std::fs::metadata(&program).map(|m| m.len()).unwrap_or(0);
     println!(
@@ -344,9 +395,188 @@ fn brotli_size(file: &Path) -> Result<u64> {
     Ok(out.stdout.len() as u64)
 }
 
-/// `cargo xtask serve [port]`: serves `target/web/site/` on 127.0.0.1.
+/// The environment variable that names the repository the site is
+/// published to (`owner/name`; GitHub Pages serves it from `main`). It is not
+/// written in this public repository, so the unlisted page stays unlisted.
+const SITE_REPO_VAR: &str = "RCRAFT_WEB_REPO";
+
+/// The page's notices, written beside the site: who made what, and where the
+/// source of everything the page loads can be had.
+const SITE_NOTICE: &str = "\
+RCraft in a browser: notices
+
+This folder is the browser edition of RCraft, built from the source in
+https://github.com/nu-stats/rcraft. RCraft is licensed MIT OR Apache-2.0 (the
+two LICENSE files here).
+
+R in the browser. The page loads webR 0.6.1 from webR's own public site,
+https://webr.r-wasm.org/v0.6.1/, at the time you use it. No file of webR or of
+R is kept in this repository. R is free software under the GNU General Public
+License, version 3 or later; webR's loader and scripts are MIT. Sources:
+  R:    https://cran.r-project.org/ (R 4.6.0)
+  webR: https://github.com/r-wasm/webr (release v0.6.1)
+RCraft runs R only as a separate program in a Web Worker and is not linked to it.
+RCraft is not made or endorsed by the R Foundation, Posit or the webR project.
+
+Packages. Only when you open the Packages window or say yes to an install, R in
+your browser fetches packages from webR's package site (https://repo.r-wasm.org)
+or an r-universe you typed. See docs/network.md in the RCraft source.
+
+Header helper. coi-serviceworker.js is a small MIT-licensed service worker by
+Guido Zuidhof and contributors (https://github.com/gzuidhof/coi-serviceworker,
+v0.1.7), unmodified, with its licence in coi-serviceworker.LICENSE. GitHub Pages
+cannot send the two headers (COOP and COEP) that let Stop interrupt R; this file
+adds them in your own browser. It sends nothing anywhere.
+
+Fonts. The window's fonts (Inter, Cascadia Mono) are compiled into the program,
+and the PDF writer's Noto fonts are in fonts/. All are under the SIL Open Font
+License 1.1; the text is in fonts/OFL.txt (Noto) and in the RCraft source
+(assets/fonts/inter/OFL.txt, assets/fonts/cascadia/OFL.txt).
+
+The site has no server, account, cookie or analytics. Your data stays in your
+browser tab.
+";
+
+/// `cargo xtask web-publish <release-tag> [--untagged]`: builds the site (with
+/// webR loaded from webR's own public site, so none of R's files are copied)
+/// and publishes it to the repository named in `RCRAFT_WEB_REPO`, which GitHub Pages
+/// serves from `main`. The tag must exist in this repository (the site is the
+/// release's, P8.5.15); `--untagged` is for a trial and labels the commit with
+/// this commit's short id instead.
+pub fn publish(args: &[String]) -> Result {
+    let repo = std::env::var(SITE_REPO_VAR)
+        .ok()
+        .filter(|r| r.split('/').count() == 2 && !r.contains(char::is_whitespace))
+        .ok_or_else(|| format!("set {SITE_REPO_VAR} to the site's repository, as owner/name"))?;
+    let untagged = args.iter().any(|a| a == "--untagged");
+    let tag = args.iter().find(|a| !a.starts_with("--"));
+    let git_out = |dir: &Path, a: &[&str]| -> Result<String> {
+        let out = Command::new("git")
+            .args(a)
+            .current_dir(dir)
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            Err(format!(
+                "git {} failed: {}",
+                a.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    };
+    let sha = git_out(&root(), &["rev-parse", "--short", "HEAD"])?;
+    let label = match (tag, untagged) {
+        (Some(tag), _) => {
+            git_out(
+                &root(),
+                &["rev-parse", "-q", "--verify", &format!("refs/tags/{tag}")],
+            )
+            .map_err(|_| format!("there is no release tag {tag} in this repository"))?;
+            tag.clone()
+        }
+        (None, true) => format!("untagged-{sha}"),
+        (None, false) => {
+            return Err("usage: cargo xtask web-publish <release-tag> (or --untagged)".into())
+        }
+    };
+
+    build(&["--remote-webr".to_string()])?;
+    let site = target_dir().join("web").join("site");
+
+    // the published repository, cloned once and brought up to date
+    let work = target_dir().join("web").join("publish");
+    if work.join(".git").is_dir() {
+        git_out(&work, &["pull", "--ff-only", "-q"])?;
+    } else {
+        if work.exists() {
+            std::fs::remove_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        }
+        let parent = work.parent().ok_or("no folder for the publish clone")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let work_text = work.to_string_lossy().into_owned();
+        run(
+            "git",
+            &[
+                "clone",
+                "-q",
+                &format!("https://github.com/{repo}.git"),
+                &work_text,
+            ],
+        )?;
+    }
+
+    // replace everything but .git with the new site
+    for entry in std::fs::read_dir(&work).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.file_name().is_some_and(|n| n == ".git") {
+            continue;
+        }
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        } else {
+            std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    copy_dir(&site, &work)?;
+    let write = |name: &str, text: &str| -> Result {
+        let file = work.join(name);
+        std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))
+    };
+    write(".nojekyll", "")?;
+    write("NOTICE.txt", SITE_NOTICE)?;
+    write(
+        "README.md",
+        &format!(
+            "# RCraft in a browser\n\nThe built site of RCraft's browser edition, release `{label}` \
+             (source: <https://github.com/nu-stats/rcraft>, commit `{sha}`). GitHub Pages serves it from \
+             `main`. Do not edit it by hand: `cargo xtask web-publish` rewrites it. See `NOTICE.txt`.\n"
+        ),
+    )?;
+    for name in ["LICENSE-MIT", "LICENSE-APACHE"] {
+        std::fs::copy(root().join(name), work.join(name)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    std::fs::copy(
+        root()
+            .join("assets")
+            .join("fonts")
+            .join("noto")
+            .join("OFL.txt"),
+        work.join("fonts").join("OFL.txt"),
+    )
+    .map_err(|e| format!("fonts/OFL.txt: {e}"))?;
+
+    git_out(&work, &["add", "-A"])?;
+    if git_out(&work, &["status", "--porcelain"])?.is_empty() {
+        println!("web-publish: the site is already as {label} (nothing to publish)");
+        return Ok(());
+    }
+    // a public noreply address, never a personal one
+    git_out(
+        &work,
+        &[
+            "-c",
+            "user.name=nu-stats",
+            "-c",
+            "user.email=nu-stats@users.noreply.github.com",
+            "commit",
+            "-q",
+            "-m",
+            &format!("RCraft {label} (rcraft {sha})"),
+        ],
+    )?;
+    git_out(&work, &["push", "-q", "origin", "HEAD:main"])?;
+    println!("web-publish: published {label}; GitHub Pages updates in a minute or two");
+    Ok(())
+}
+
+/// `cargo xtask serve [port] [--no-headers]`: serves `target/web/site/` on
+/// 127.0.0.1. `--no-headers` sends neither of the two headers, as GitHub Pages
+/// does, to try the site's header helper.
 pub fn serve(args: &[String]) -> Result {
-    let port: u16 = match args.first() {
+    let headers = !args.iter().any(|a| a == "--no-headers");
+    let port: u16 = match args.iter().find(|a| !a.starts_with("--")) {
         Some(p) => p.parse().map_err(|_| format!("{p} is not a port number"))?,
         None => 8080,
     };
@@ -356,13 +586,20 @@ pub fn serve(args: &[String]) -> Result {
     }
     let listener =
         TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("port {port}: {e}"))?;
-    println!("serve: http://127.0.0.1:{port}/ (cross-origin isolated); Ctrl+C stops it");
+    println!(
+        "serve: http://127.0.0.1:{port}/ ({}); Ctrl+C stops it",
+        if headers {
+            "cross-origin isolated"
+        } else {
+            "no isolation headers, like GitHub Pages"
+        }
+    );
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let site = site.clone();
         // one thread per connection, so a slow download does not hold others
         let _ = std::thread::Builder::new().spawn(move || {
-            if let Err(e) = answer(stream, &site) {
+            if let Err(e) = answer(stream, &site, headers) {
                 eprintln!("serve: {e}");
             }
         });
@@ -398,7 +635,7 @@ fn etag(path: &Path) -> Option<String> {
 
 /// Answers one GET (keep-alive, so the browser's many small requests reuse
 /// the connection).
-fn answer(stream: TcpStream, site: &Path) -> Result {
+fn answer(stream: TcpStream, site: &Path, headers: bool) -> Result {
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut out = stream;
     loop {
@@ -448,12 +685,16 @@ fn answer(stream: TcpStream, site: &Path) -> Result {
             }
         };
         let tag_line = tag.map(|t| format!("ETag: {t}\r\n")).unwrap_or_default();
+        let isolation = if headers {
+            "Cross-Origin-Opener-Policy: same-origin\r\n\
+             Cross-Origin-Embedder-Policy: require-corp\r\n\
+             Cross-Origin-Resource-Policy: same-origin\r\n"
+        } else {
+            ""
+        };
         let head = format!(
             "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{tag_line}\
-             Cross-Origin-Opener-Policy: same-origin\r\n\
-             Cross-Origin-Embedder-Policy: require-corp\r\n\
-             Cross-Origin-Resource-Policy: same-origin\r\n\
-             Cache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n",
+             {isolation}Cache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n",
             body.len()
         );
         out.write_all(head.as_bytes())
