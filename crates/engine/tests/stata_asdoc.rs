@@ -91,8 +91,15 @@ impl Files for Disk {
 }
 
 /// Runs a do-file line by line in R, as the do-file window does; what R
-/// printed, or why a line failed.
-fn run_dofile(e: &mut Engine, folder: &str, text: &str) -> Result<String, String> {
+/// printed, or why a line failed. Every piece of R sent after `setwd` (the
+/// helpers, the lines and the translator's questions) is added to `script`,
+/// for the browser check.
+fn run_dofile(
+    e: &mut Engine,
+    folder: &str,
+    text: &str,
+    script: &mut String,
+) -> Result<String, String> {
     let (o, t) = run(e, &format!("setwd(\"{folder}\")"));
     if o != Outcome::Ok {
         return Err(t);
@@ -124,6 +131,8 @@ fn run_dofile(e: &mut Engine, folder: &str, text: &str) -> Result<String, String
                         return Err(format!("not translated: {}\n{why:?}", line.stata));
                     }
                     code.push_str(&line.script());
+                    script.push_str(&code);
+                    script.push('\n');
                     let (o, t) = run(e, &code);
                     printed.push_str(&t);
                     if o != Outcome::Ok {
@@ -134,6 +143,8 @@ fn run_dofile(e: &mut Engine, folder: &str, text: &str) -> Result<String, String
             }
             Event::Ask(v) => {
                 code.push_str(&v.code);
+                script.push_str(&code);
+                script.push('\n');
                 let (o, t) = run(e, &code);
                 r.give(if o == Outcome::Ok { Ok(t) } else { Err(t) });
             }
@@ -206,6 +217,65 @@ fn compare_folder(folder: &str, work: &Path, at_least: usize, wrong: &mut Vec<St
     }
 }
 
+/// P2C.17w: the files are the same in the browser. With
+/// `RCRAFT_WEBR_ASDOC=<folder>`, each test writes `<name>.R` there: the R
+/// Stata mode sent for its do-file (the helpers, every line and the
+/// translator's questions, as the browser sends them too), run in a folder of
+/// its own, then a check of every file against StatCraft's, copied to
+/// `<root>/expected/<name>/`. `<root>` is `/home/web_user` in webR, or
+/// `RCRAFT_ASDOC_ROOT` where it is set. Each line it prints is `same <file>`,
+/// `differs <file>: ...` or `not written <file>`. The script needs a fresh R
+/// session (it carries asdocx's session settings), so webR runs each in a new
+/// one; how is in `plan/status.d/P2C.17w2.md`.
+fn webr_script(name: &str, folder: &str, sent: &str, wrong: &mut Vec<String>) {
+    let Some(out) = std::env::var_os("RCRAFT_WEBR_ASDOC") else {
+        return;
+    };
+    // the script must not depend on where this test ran
+    if sent.contains(folder) {
+        wrong.push(format!("{name}: the R names the test's folder {folder}"));
+        return;
+    }
+    let script = format!(
+        r#"# RCraft P2C.17w: {name} as Stata mode sends it, then a check of each file
+local({{
+  root <- Sys.getenv("RCRAFT_ASDOC_ROOT", "/home/web_user")
+  w <- file.path(root, "asdoc", "{name}")
+  unlink(w, recursive = TRUE)
+  dir.create(w, recursive = TRUE)
+  setwd(w)
+}})
+{sent}
+local({{
+  root <- Sys.getenv("RCRAFT_ASDOC_ROOT", "/home/web_user")
+  want_dir <- file.path(root, "expected", "{name}")
+  bytes <- function(f) readBin(f, "raw", file.info(f)$size)
+  files <- sort(list.files(want_dir))
+  if (length(files) == 0L) cat("not written: no expected files in", want_dir, "
+")
+  for (f in files) {{
+    want <- bytes(file.path(want_dir, f))
+    if (!file.exists(f)) {{ cat("not written", f, "
+"); next }}
+    got <- bytes(f)
+    if (identical(got, want)) {{ cat("same", f, "
+"); next }}
+    n <- min(length(got), length(want))
+    at <- which(got[seq_len(n)] != want[seq_len(n)])[1L]
+    if (is.na(at)) at <- n + 1L
+    cat("differs ", f, ": ", length(got), " bytes, StatCraft's ", length(want),
+        "; first difference at byte ", at - 1L, "
+", sep = "")
+  }}
+}})
+"#
+    );
+    let path = Path::new(&out).join(format!("{name}.R"));
+    if std::fs::create_dir_all(&out).is_err() || std::fs::write(&path, script).is_err() {
+        wrong.push(format!("could not write {}", path.display()));
+    }
+}
+
 #[test]
 fn text_files_are_statcrafts_byte_for_byte() {
     let Some(mut e) = engine() else { return };
@@ -213,7 +283,8 @@ fn text_files_are_statcrafts_byte_for_byte() {
     assert!(!dofile.is_empty(), "stata_asdoc/text.do is missing");
     let (work, folder) = work_folder("text");
     let mut wrong = Vec::new();
-    match run_dofile(&mut e, &folder, &dofile) {
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
         Err(why) => wrong.push(format!("text.do: {why}")),
         Ok(printed) => {
             let opened = printed
@@ -226,6 +297,7 @@ fn text_files_are_statcrafts_byte_for_byte() {
                 ));
             }
             compare_folder("text", &work, 9, &mut wrong);
+            webr_script("text", &folder, &sent, &mut wrong);
         }
     }
     // a file asdoc cannot write: Stata's return code, nothing written
@@ -250,7 +322,8 @@ fn data_tables_are_statcrafts_byte_for_byte() {
     assert!(!dofile.is_empty(), "stata_asdoc/data.do is missing");
     let (work, folder) = work_folder("data");
     let mut wrong = Vec::new();
-    match run_dofile(&mut e, &folder, &dofile) {
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
         Err(why) => wrong.push(format!("data.do: {why}")),
         Ok(printed) => {
             // one line per asdoc line, and one per group under bysort
@@ -266,11 +339,12 @@ fn data_tables_are_statcrafts_byte_for_byte() {
                 ));
             }
             compare_folder("data", &work, 10, &mut wrong);
+            webr_script("data", &folder, &sent, &mut wrong);
         }
     }
     // hide: the command's own output left out, the file's name still shown
     let hidden = "clear\nset obs 3\ngen x = _n\nasdoc sum x, hide save(h.md)\n";
-    match run_dofile(&mut e, &folder, hidden) {
+    match run_dofile(&mut e, &folder, hidden, &mut String::new()) {
         Err(why) => wrong.push(format!("hide: {why}")),
         Ok(printed) => {
             if printed.contains("Variable |") || !printed.contains("Click to Open File:  h.md") {
@@ -289,7 +363,8 @@ fn regression_tables_are_statcrafts_byte_for_byte() {
     assert!(!dofile.is_empty(), "stata_asdoc/reg.do is missing");
     let (work, folder) = work_folder("reg");
     let mut wrong = Vec::new();
-    match run_dofile(&mut e, &folder, &dofile) {
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
         Err(why) => wrong.push(format!("reg.do: {why}")),
         Ok(printed) => {
             // one line per asdoc line, and one more per extra group under bysort
@@ -306,6 +381,7 @@ fn regression_tables_are_statcrafts_byte_for_byte() {
                 ));
             }
             compare_folder("reg", &work, 7, &mut wrong);
+            webr_script("reg", &folder, &sent, &mut wrong);
         }
     }
     let _ = std::fs::remove_dir_all(&work);
@@ -353,13 +429,17 @@ fn table_writers_are_statcrafts_byte_for_byte() {
     let (work, folder) = work_folder("tables");
     // a line of text brings the helper in
     let mut wrong = Vec::new();
-    if let Err(why) = run_dofile(&mut e, &folder, "asdoc, text(start) replace\n") {
+    let mut sent = String::new();
+    if let Err(why) = run_dofile(&mut e, &folder, "asdoc, text(start) replace\n", &mut sent) {
         wrong.push(why);
     }
     let (o, t) = run(&mut e, TABLES_DOC);
     if o != Outcome::Ok {
         wrong.push(format!("the document could not be written: {t}"));
     }
+    sent.push_str(TABLES_DOC);
+    sent.push('\n');
+    webr_script("tables", &folder, &sent, &mut wrong);
     for ext in ["html", "docx", "rtf", "xlsx", "tex", "md"] {
         let name = format!("a.{ext}");
         let want = std::fs::read(here(&format!("tables/{name}"))).unwrap_or_default();
