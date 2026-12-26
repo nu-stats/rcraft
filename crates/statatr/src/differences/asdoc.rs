@@ -19,6 +19,18 @@ Guide {
              session.",
         ),
         p(
+            "Page setup",
+            "landscape or portrait, paper(letter, legal, A3, A4 or B4JIS) and dfont() set \
+             the document's page and font and stay for later lines that add to it; \
+             table_layout(fixed, autofit or auto), table_align(left, center or right), \
+             title_bold(), title_italic() and fs_title() go to the table the line makes or \
+             adds to (a nested or wide table keeps them); pagebreak (before or after) puts \
+             a page break before or after what the line adds, or at the end when it adds \
+             nothing, never two side by side. \\cr in a title or text starts a new line. \
+             A value asdoc does not take stops the line (Stata: r(198)) before the command \
+             runs. Under asdocx all of these but pagebreak last for the session.",
+        ),
+        p(
             "Tables",
             "asdoc in front of summarize (detail, stat(), by(), under bysort), tabstat, \
              correlate and pwcorr (star(), sig, nonum), tabulate one- and two-way and tab1 \
@@ -54,9 +66,7 @@ Guide {
         p(
             "Not yet",
             "asdoc in front of other models, factor variables, eform and keeprow() \
-             (P2C.17h) or of other commands; page setup \
-             (landscape, portrait, paper(), dfont(), pagebreak, table_layout(), \
-             table_align(), title_bold(), title_italic(), fs_title()), column formats \
+             (P2C.17h) or of other commands; column formats \
              (c#_dec(), format(), dect()), headings (title, h1 to h9) and linebreak, rules \
              (hlines() and the rest), and asdocx setdefaults, resetfmt and \
              collect. A line that uses them is not translated.",

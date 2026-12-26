@@ -14,7 +14,13 @@
 //!   nested and wide, after regress, logit, logistic, probit, poisson and
 //!   nbreg, under bysort and under asdocx; every file must equal
 //!   `stata_asdoc/reg/`.
-//! - The writers' own table options (`tables.do`, page setup and rules of
+//! - `page.do` (P2C.17d) sets up the page in each format: landscape and
+//!   portrait, `paper()`, `dfont()` and `font()`, `table_layout()`,
+//!   `table_align()`, the title's bold, italics and size, `\cr`, and page
+//!   breaks before and after what a line adds or adds to, under asdoc and
+//!   asdocx (whose page options last); every file must equal
+//!   `stata_asdoc/page/`.
+//! - The writers' own table options (`tables.do`, headings and rules of
 //!   later phases) are checked on a document built here in R, cell by
 //!   cell, and written in all six formats, which must equal
 //!   `stata_asdoc/tables/`.
@@ -388,8 +394,75 @@ fn regression_tables_are_statcrafts_byte_for_byte() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[test]
+fn page_setup_is_statcrafts_byte_for_byte() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("page.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/page.do is missing");
+    let (work, folder) = work_folder("page");
+    let mut wrong = Vec::new();
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
+        Err(why) => wrong.push(format!("page.do: {why}")),
+        Ok(printed) => {
+            // one line per asdoc line, and one more per extra group under bysort
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            let groups = dofile.lines().filter(|l| l.starts_with("bysort")).count();
+            if opened != lines + groups {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {} expected:\n{printed}",
+                    lines + groups
+                ));
+            }
+            compare_folder("page", &work, 11, &mut wrong);
+            webr_script("page", &folder, &sent, &mut wrong);
+        }
+    }
+    // a value asdoc does not take: Stata's r(198) with StatCraft's message,
+    // before the command runs and with no file written
+    for (line, message) in [
+        (
+            "asdoc sum x, paper(a5) save(p1.md)",
+            "paper(a5) not allowed; use letter, legal, A3, A4 or B4JIS",
+        ),
+        (
+            "asdoc sum x, landscape portrait save(p2.md)",
+            "options landscape and portrait may not be combined",
+        ),
+        (
+            "asdoc, text(a) pagebreak(middle) save(p3.md)",
+            "pagebreak(middle) not allowed; use before or after",
+        ),
+        (
+            "asdocx sum x, fs_title(0) save(p4.md)",
+            "fs_title(0) not allowed; use a size in points",
+        ),
+    ] {
+        let code = format!("clear\nset obs 2\ngen x = _n\n{line}\n");
+        match run_dofile(&mut e, &folder, &code, &mut String::new()) {
+            Ok(printed) => wrong.push(format!("{line}: ran\n{printed}")),
+            Err(why) => {
+                if !why.contains(message) || !why.contains("r(198)") || why.contains("Variable |") {
+                    wrong.push(format!("{line}: {why}"));
+                }
+            }
+        }
+    }
+    for f in ["p1.md", "p2.md", "p3.md", "p4.md"] {
+        if work.join(f).exists() {
+            wrong.push(format!("{f} was written"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The document `tables.do` makes in StatCraft, built in R cell by cell
-/// (its page setup and rules come with later phases): four tables of `summarize` with
+/// (its headings, superscript and rules come with later phases): four tables of `summarize` with
 /// headings in bold and row names in italics, a note, a title with a
 /// superscript, fixed, auto and autofit layouts, left and right placement,
 /// rules from `hlines()`, a heading, the document's title, a page break,

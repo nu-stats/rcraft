@@ -986,33 +986,82 @@ stata_ad_doc <- function(asdocx, file, replace) {
   }
   if (replace || is.null(stata_ad$docs[[file]])) stata_ad_new_doc(asdocx) else stata_ad$docs[[file]]
 }
+# page setup and the look of what a line adds (P2C.17d, StatCraft's Look,
+# P5.6b): `landscape`, `paper` and `dfont` go to the document; `layout`,
+# `align`, `title_bold`, `title_italic` and `title_size` to the tables the
+# line makes or adds to; `pagebreak` ("before" or "after") puts a page
+# break there. Under asdocx all but pagebreak last for the session
+# (StatCraft's sticky.rs; landscape and portrait are one option there).
+stata_ad_look_keys <- c("landscape", "paper", "dfont", "layout", "align", "title_bold", "title_italic", "title_size")
+stata_ad_look <- function(asdocx, look) {
+  o <- stata_ad_lasting(asdocx, stats::setNames(lapply(stata_ad_look_keys, function(k) look[[k]]), stata_ad_look_keys))
+  o["pagebreak"] <- list(look$pagebreak)
+  o
+}
+# the document's page and font: dfont(), then asdoc's font() (asdocx's
+# font() is the table's or paragraph's)
+stata_ad_setup <- function(doc, asdocx, look, font) {
+  if (!is.null(look$landscape)) doc$landscape <- look$landscape
+  if (!is.null(look$paper)) doc$paper <- look$paper
+  if (!is.null(look$dfont)) doc$font <- look$dfont
+  if (!asdocx && !is.null(font)) doc$font <- font
+  doc
+}
+# a page break before block `at`, unless one is there already; the open
+# nested or wide table's place moves with it
+stata_ad_break_at <- function(doc, file, at) {
+  n <- length(doc$blocks)
+  at <- min(at, n + 1L)
+  is_break <- function(i) i >= 1L && i <= n && identical(doc$blocks[[i]]$type, "pb")
+  if (is_break(at - 1L) || is_break(at)) return(doc)
+  doc$blocks <- append(doc$blocks, list(list(type = "pb")), after = at - 1L)
+  if (identical(stata_ad$nest$file, file) && stata_ad$nest$block >= at) stata_ad$nest$block <- stata_ad$nest$block + 1L
+  if (identical(stata_ad$wide$file, file) && stata_ad$wide$block >= at) stata_ad$wide$block <- stata_ad$wide$block + 1L
+  doc
+}
 # one asdoc line: blocks are the paragraphs and tables it adds; `font` is
 # asdoc's document font (asdoc) or the added paragraphs' (asdocx)
-stata_ad_add <- function(asdocx, save = NULL, replace = FALSE, blocks = list(), font = NULL, quiet = FALSE) {
+stata_ad_add <- function(asdocx, save = NULL, replace = FALSE, blocks = list(), font = NULL, quiet = FALSE,
+                         look = NULL) {
   tg <- stata_ad_target(save)
-  doc <- stata_ad_doc(asdocx, tg$file, replace)
-  if (!asdocx && !is.null(font)) doc$font <- font
+  doc <- stata_ad_setup(stata_ad_doc(asdocx, tg$file, replace), asdocx, look, font)
   start <- length(doc$blocks) + 1L
   doc$blocks <- c(doc$blocks, blocks)
-  stata_ad_finish(asdocx, tg, doc, start, NULL, font, quiet)
+  stata_ad_finish(asdocx, tg, doc, start, NULL, font, quiet, look)
 }
-# writes the document and keeps it: under asdocx, font() goes to the
-# paragraphs and tables this line added (from block `start`) or added to
-# (`touched`)
-stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL, quiet = FALSE) {
+# writes the document and keeps it: the look (under asdocx font() too)
+# goes to the paragraphs and tables this line added (from block `start`)
+# or added to (`touched`), then the page break
+stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL, quiet = FALSE, look = NULL) {
   file <- tg$file
   format <- tg$format
-  if (asdocx && !is.null(font)) {
-    k <- seq_along(doc$blocks)
-    for (i in unique(c(k[k >= start], touched[touched < start]))) {
-      if (doc$blocks[[i]]$type %in% c("p", "t")) doc$blocks[[i]]$font <- font
+  k <- seq_along(doc$blocks)
+  earlier <- touched[touched < start]
+  for (i in unique(c(k[k >= start], earlier))) {
+    b <- doc$blocks[[i]]
+    if (b$type %in% c("p", "t") && asdocx && !is.null(font)) b$font <- font
+    if (b$type == "t") {
+      for (n in c("layout", "align", "title_bold", "title_italic", "title_size")) {
+        if (!is.null(look[[n]])) b[[n]] <- look[[n]]
+      }
     }
+    doc$blocks[[i]] <- b
   }
   # asdocx sets table titles in bold unless title_bold(0) said not
   if (asdocx) {
     for (k in seq_along(doc$blocks)) {
       if (doc$blocks[[k]]$type == "t" && is.null(doc$blocks[[k]]$title_bold)) doc$blocks[[k]]$title_bold <- TRUE
     }
+  }
+  # pagebreak(): before or after what was added; with nothing added,
+  # before or after the table added to, else at the end
+  if (!is.null(look$pagebreak)) {
+    added <- length(doc$blocks) >= start
+    at <- if (look$pagebreak == "before" && added) start
+      else if (look$pagebreak == "before" && length(earlier)) earlier[1]
+      else if (look$pagebreak == "after" && !added && length(earlier)) earlier[1] + 1L
+      else length(doc$blocks) + 1L
+    doc <- stata_ad_break_at(doc, file, at)
   }
   bytes <- stata_ad_render(doc, format)
   ok <- tryCatch({
@@ -1041,10 +1090,11 @@ stata_ad_lasting <- function(asdocx, o) {
 }
 # `asdoc, text(...)`
 stata_ad_text_line <- function(asdocx, save = NULL, replace = FALSE, text = NULL, fs = NULL, font = NULL,
-                               dec = NULL, tzok = NULL) {
+                               dec = NULL, tzok = NULL, look = NULL) {
   o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok))
+  look <- stata_ad_look(asdocx, look)
   blocks <- if (is.null(text)) list() else list(stata_ad_paragraph(stata_ad_runs(text), size = o$fs))
-  stata_ad_add(asdocx, save, replace, blocks, o$font)
+  stata_ad_add(asdocx, save, replace, blocks, o$font, look = look)
 }
 
 # ---- tables of data (P2C.17b): a port of StatCraft's tables.rs and
@@ -2014,8 +2064,9 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
                           title = NULL, fs = NULL, font = NULL, dec = NULL, tzok = NULL, label = FALSE,
                           abb = NULL, fhc = c(bold = FALSE, italic = FALSE), fhr = c(bold = FALSE, italic = FALSE),
                           notes = NULL, rowappend = FALSE, by = NULL, row = NULL, row_title = NULL,
-                          show = FALSE, quiet = FALSE, fit = NULL) {
+                          show = FALSE, quiet = FALSE, fit = NULL, look = NULL) {
   o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok))
+  look <- stata_ad_look(asdocx, look)
   cx <- list(dec = if (is.null(o$dec)) 3 else o$dec, tzok = isTRUE(o$tzok), label = label, abb = abb,
              intercept = asdocx)
   if (!is.null(by)) {
@@ -2026,8 +2077,7 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
   tables <- if (is.null(build)) list() else build(cx)
   # a regression: its detailed table, or a model for the nested or wide one
   if (!is.null(fit) && fit$mode == "detail") tables <- list(stata_ad_t_regress(fit$data, stata_e, fit, cx))
-  doc <- stata_ad_doc(asdocx, tg$file, replace)
-  if (!asdocx && !is.null(o$font)) doc$font <- o$font
+  doc <- stata_ad_setup(stata_ad_doc(asdocx, tg$file, replace), asdocx, look, o$font)
   start <- length(doc$blocks) + 1L
   touched <- NULL
   add <- function(b) doc$blocks[[length(doc$blocks) + 1L]] <<- b
@@ -2046,7 +2096,7 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
     }
     doc <- done$doc
     if (done$block < start) touched <- done$block
-    return(stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet))
+    return(stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet, look))
   }
   if (length(tables)) {
     # tab1: each table but the last as it is
@@ -2068,5 +2118,5 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
     }
     if (show && !quiet) stata_ad_show(t)
   }
-  stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet)
+  stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet, look)
 }
