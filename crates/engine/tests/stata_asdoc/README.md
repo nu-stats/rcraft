@@ -30,3 +30,18 @@ the other formats run copies of it with
 `a.html` replaced by `a.docx`, `a.rtf`, `a.xlsx`, `a.tex` and `a.md`. Copy the
 files it writes (not the `.do` or `.log`) here, and change RCraft until
 `stata_asdoc.rs` passes again.
+
+## In the browser (P2C.17w2)
+
+The same files are checked in webR, the browser edition's R. Run the tests with
+`RCRAFT_WEBR_ASDOC=<folder>` and each writes `<name>.R` there (`text`, `data`,
+`reg`, `tables`): the R Stata mode sent for it (the helpers, every line and the
+translator's questions, which the browser sends too), then a check that prints
+`same <file>`, `differs <file>: ...` or `not written <file>` for each file here.
+Copy this folder's four subfolders to `/home/web_user/expected/` in webR, run
+each script in a fresh webR with `source()`, and read the lines. `data` and
+`reg` need `dplyr` and `haven`, `reg` also `MASS`, `sandwich` and `nnet`, from
+webR's package site (the browser offers them on a yes). The same scripts run in
+desktop R with `RCRAFT_ASDOC_ROOT=<folder holding expected/>`. It is a manual
+check, as the data formats' one is: CI has no browser. Last run: see
+`plan/status.d/P2C.17w2.md`.
