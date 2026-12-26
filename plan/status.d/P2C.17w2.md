@@ -1,0 +1,13 @@
+## ROADMAP
+
+- P2C.17w2 asdoc and asdocx in the browser: the byte-for-byte tests (done 2026-12-25): the files `text.do`, `data.do`, `reg.do` and the `tables.do` document write in webR (R 4.6.0) equal StatCraft's, byte for byte, all 32 of them, as on the desktop (R 4.4.3). No change to the writers or the translator was needed. The other half of P2C.17w (`Click to Open File` as a link and a download) is PR #210.
+
+## STATUS
+
+## P2C.17w2: asdoc's files in webR, byte for byte, 2026-12-25
+
+- **Done** (`crates/engine/tests/stata_asdoc.rs`, `crates/engine/tests/stata_asdoc/README.md`): the part of P2C.17w that waited for P2C.17b and 17c ("byte-for-byte webR tests of tables/pictures wait for P2C.17b, c", P2C.17w's row in the lanes ledger). The desktop tests now keep every piece of R they send (the helpers, each line's script and the translator's questions, exactly what the browser sends too, since the translator is the same Rust); with `RCRAFT_WEBR_ASDOC=<folder>` each test writes it as `text.R`, `data.R`, `reg.R` or `tables.R`, followed by a check in R of every expected file. A script that names the test's own folder fails the test, so the scripts run anywhere.
+- **Checked in webR 0.6.1** (the pinned release, R 4.6.0, in Chrome through `cargo xtask serve`, a fresh webR for each script, StatCraft's files copied into webR's file system): every file the same, byte for byte: `text/` 9 files, `data/` 10, `reg/` 7, `tables/` 6. The bytes needed no fix: number formatting, `writeBin`, the zip's CRC and the stored dates are the same in webR. The same scripts also give all 32 files in desktop R 4.4.3 (`Rscript`, `RCRAFT_ASDOC_ROOT`), and the four desktop tests still pass.
+- **Packages in the browser**: `text` and `tables` need none (the writers are base R). `data.do` and `reg.do` need `dplyr` and `haven` (`input`, `label values` and the data steps), `reg.do` also `MASS` (`nbreg`), `sandwich` (`vce(robust)`) and `nnet`; in the browser they come from webR's package site on the user's yes (P8.5.12c's card). Versions used: MASS 7.3.66, dplyr 1.2.1, haven 2.5.5, sandwich 3.1.3, nnet 7.3.21. No command was left out.
+- **Not covered**: pictures (asdoc after a graph command) are not built yet (P2C.17i); they are checked in webR when they land. The check is manual, as the data formats' one is (`plan/web-data-formats.md`): CI has no browser. How to run it is in `crates/engine/tests/stata_asdoc/README.md`; the page that ran it was build output under `target/`, not committed (the project has no handwritten JavaScript).
+- **On hold, to be built**: an automated browser run in CI (needs a headless browser in the `web` job; not planned yet).

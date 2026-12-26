@@ -38,8 +38,16 @@
 //! `stars`, `bracket`, `notse`, `nor2`, `stat()`, `cnames()`, `add()`,
 //! `newtable`, `end`); `noci`, `nostars` and `setstars()`. The numbers come
 //! from `stata_e`. Factor variables, other models, `eform` and `keeprow()`
-//! come in P2C.17h; page setup, headings, saved defaults and the rest in
-//! later phases, so those lines are not translated yet.
+//! come in P2C.17h; headings, saved defaults and the rest in later
+//! phases, so those lines are not translated yet.
+//!
+//! P2C.17d: page setup (StatCraft's `Look`, P5.6b): `landscape`,
+//! `portrait`, `paper()` and `dfont()` for the document; `table_layout()`,
+//! `table_align()`, `title_bold()`, `title_italic()` and `fs_title()` for
+//! the tables a line makes or adds to; `pagebreak()` before or after them.
+//! A value asdoc does not take is Stata's r(198), with StatCraft's
+//! message, before the command runs. Under asdocx all but `pagebreak()`
+//! last for the session, as in StatCraft (`sticky.rs`).
 
 use super::{no, Command, Out, Session, Untranslated};
 use crate::expr_r::{r_number, r_text};
@@ -49,14 +57,7 @@ pub(super) const ASDOC_HELPER: &str = include_str!("asdoc/asdoc.R");
 
 /// Options of later phases that change a document of text alone, with the
 /// phase that brings them: a line that gives one is not translated yet.
-const LATER: &[(&str, usize, &str)] = &[
-    ("landscape", 9, "P2C.17d"),
-    ("portrait", 8, "P2C.17d"),
-    ("paper", 5, "P2C.17d"),
-    ("dfont", 5, "P2C.17d"),
-    ("pagebreak", 9, "P2C.17d"),
-    ("linebreak", 5, "P2C.17f"),
-];
+const LATER: &[(&str, usize, &str)] = &[("linebreak", 5, "P2C.17f")];
 
 impl Session {
     pub(super) fn asdoc(&mut self, c: &Command, out: &mut Out) -> Result<(), Untranslated> {
@@ -109,6 +110,13 @@ impl Session {
         }
         let g = Given(&given);
         let common = common_args(&g, cmd)?;
+        let look = match look_args(&g) {
+            Ok(look) => look,
+            Err(why) => {
+                stata_error(&why, out);
+                return Ok(());
+            }
+        };
         self.helpers.insert("stata_asdoc");
         // row(), or a line for each group of a by prefix: the line of tables
         if g.has("row", 3) || self.asdoc_by {
@@ -122,6 +130,7 @@ impl Session {
             if self.asdoc_by {
                 args.push("by = stata_g$label".into());
             }
+            args.extend(look);
             out.line(format!(
                 "stata_ad_cmd({}, {})",
                 if asdocx { "TRUE" } else { "FALSE" },
@@ -130,7 +139,7 @@ impl Session {
             return Ok(());
         }
         out.line(format!(
-            "stata_ad_text_line({}, save = {}, replace = {}, text = {}, fs = {}, font = {}{})",
+            "stata_ad_text_line({}, save = {}, replace = {}, text = {}, fs = {}, font = {}{}{})",
             if asdocx { "TRUE" } else { "FALSE" },
             common.save,
             if g.has("replace", 7) { "TRUE" } else { "FALSE" },
@@ -138,6 +147,7 @@ impl Session {
             common.fs,
             common.font,
             common.numbers,
+            look.iter().map(|a| format!(", {a}")).collect::<String>(),
         ));
         Ok(())
     }
@@ -197,6 +207,14 @@ impl Session {
             }
         }
         let common = common_args(&g, cmd)?;
+        // page setup is checked before the command runs, as in StatCraft
+        let look = match look_args(&g) {
+            Ok(look) => look,
+            Err(why) => {
+                stata_error(&why, out);
+                return Ok(());
+            }
+        };
         // the command as typed, its own options kept; `cmd` writes it
         let shown = |raw: bool| -> String {
             if theirs.is_empty() {
@@ -300,6 +318,7 @@ impl Session {
         if self.quiet(c) {
             args.push("quiet = TRUE".into());
         }
+        args.extend(look);
         out.line(format!(
             "stata_ad_cmd({}, {})",
             r_bool(asdocx),
@@ -652,16 +671,6 @@ const LATER_OWN: &[(&str, usize, &str)] = &[
     ("dect", 4, "P2C.17e"),
     ("keeprow", 7, "P2C.17h"),
     ("eform", 5, "P2C.17h"),
-    ("landscape", 9, "P2C.17d"),
-    ("portrait", 8, "P2C.17d"),
-    ("paper", 5, "P2C.17d"),
-    ("dfont", 5, "P2C.17d"),
-    ("table_layout", 12, "P2C.17d"),
-    ("table_align", 11, "P2C.17d"),
-    ("pagebreak", 9, "P2C.17d"),
-    ("title_bold", 10, "P2C.17d"),
-    ("title_italic", 12, "P2C.17d"),
-    ("fs_title", 8, "P2C.17d"),
     ("hlines", 6, "P2C.17g"),
     ("hlines_style", 12, "P2C.17g"),
     ("hrend_style", 11, "P2C.17g"),
@@ -757,6 +766,103 @@ fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
         }
     }
     Ok(())
+}
+
+/// Stata's error for a line, as StatCraft gives it: R stops with it.
+fn stata_error(why: &str, out: &mut Out) {
+    out.line(format!(
+        "stop({}, call. = FALSE)",
+        r_text(&format!("{why} (Stata: r(198))"))
+    ));
+}
+
+/// Page setup and the look of what a line adds (P2C.17d, StatCraft's
+/// `Look::read`, P5.6b): the helper's `look = list(...)`, nothing when no
+/// such option is given, or StatCraft's message for a value asdoc does not
+/// take, checked in StatCraft's order.
+fn look_args(g: &Given) -> Result<Vec<String>, String> {
+    let not_allowed = |name: &str, value: &str, allowed: &str| {
+        format!("{name}({value}) not allowed; use {allowed}")
+    };
+    let mut parts = Vec::new();
+    match (g.has("landscape", 9), g.has("portrait", 8)) {
+        (true, true) => return Err("options landscape and portrait may not be combined".into()),
+        (true, false) => parts.push("landscape = TRUE".to_string()),
+        (false, true) => parts.push("landscape = FALSE".to_string()),
+        (false, false) => {}
+    }
+    let mut pagebreak = None;
+    if g.has("pagebreak", 9) {
+        let arg = g.arg("pagebreak", 9).unwrap_or_default();
+        pagebreak = Some(match arg.trim().to_ascii_lowercase().as_str() {
+            "" | "before" => "before",
+            "after" => "after",
+            _ => return Err(not_allowed("pagebreak", arg.trim(), "before or after")),
+        });
+    }
+    // choice(): a value read by `pick`, or StatCraft's message
+    let choice = |name: &str, min: usize, allowed: &str, pick: fn(&str) -> Option<String>| match g
+        .arg(name, min)
+    {
+        None => Ok(None),
+        Some(v) => pick(v.trim().to_ascii_lowercase().as_str())
+            .map(Some)
+            .ok_or_else(|| not_allowed(name, v.trim(), allowed)),
+    };
+    let paper = choice("paper", 5, "letter, legal, A3, A4 or B4JIS", |p| match p {
+        "letter" | "legal" | "a3" | "a4" => Some(p.to_string()),
+        "b4jis" | "b4_jis" | "jisb4" => Some("b4jis".into()),
+        _ => None,
+    })?;
+    if let Some(p) = paper {
+        parts.push(format!("paper = {}", r_text(&p)));
+    }
+    if let Some(f) = font_name(g.arg("dfont", 5)) {
+        parts.push(format!("dfont = {}", r_text(&f)));
+    }
+    let layout = choice("table_layout", 12, "fixed, autofit or auto", |l| {
+        matches!(l, "fixed" | "autofit" | "auto").then(|| l.to_string())
+    })?;
+    if let Some(l) = layout {
+        parts.push(format!("layout = {}", r_text(&l)));
+    }
+    let align = choice("table_align", 11, "left, center or right", |a| match a {
+        "left" | "right" => Some(a.to_string()),
+        "center" | "centre" => Some("center".into()),
+        _ => None,
+    })?;
+    if let Some(a) = align {
+        parts.push(format!("align = {}", r_text(&a)));
+    }
+    // switch(): bare or 1 is on, 0 off
+    for (name, min) in [("title_bold", 10), ("title_italic", 12)] {
+        if g.has(name, min) {
+            let arg = g.arg(name, min).unwrap_or_default();
+            let on = match arg.trim() {
+                "" | "1" => true,
+                "0" => false,
+                v => return Err(not_allowed(name, v, "0 or 1")),
+            };
+            parts.push(format!("{name} = {}", r_bool(on)));
+        }
+    }
+    // fs_title(): points above 0, at most 1638, as Word takes them
+    if let Some(v) = g.arg("fs_title", 8) {
+        let size = v
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|s| s.is_finite() && *s > 0.0 && *s <= 1638.0)
+            .ok_or_else(|| not_allowed("fs_title", v.trim(), "a size in points"))?;
+        parts.push(format!("title_size = {}", r_number(size)));
+    }
+    if let Some(at) = pagebreak {
+        parts.push(format!("pagebreak = {}", r_text(at)));
+    }
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![format!("look = list({})", parts.join(", "))])
 }
 
 /// The options given, read as StatCraft's `Opts` reads them.
@@ -1095,7 +1201,7 @@ asdocx sum x, keeprow(2)");
             at(9).contains("fit = list(mode = \"nest\", data = d)"),
             "{out:?}"
         );
-        assert!(at(10).contains("(P2C.17d)"), "{out:?}");
+        assert!(at(10).contains("look = list(landscape = TRUE)"), "{out:?}");
         assert!(at(11).contains("(P2C.17e)"), "{out:?}");
         assert!(at(12).contains("(P2C.17f)"), "{out:?}");
         assert!(at(13).starts_with("NOT: "), "{out:?}");
@@ -1177,6 +1283,74 @@ asdoc reg y x1, nest keeprow(2)");
             at(11).starts_with("NOT: ") && at(11).contains("(P2C.17h)"),
             "{out:?}"
         );
+    }
+
+    /// Page setup (P2C.17d): the helper's `look`, in StatCraft's names, and
+    /// Stata's r(198) with StatCraft's message for a value asdoc does not
+    /// take, before the command runs.
+    #[test]
+    fn page_setup_goes_to_the_helper() {
+        let out = r("use d
+asdoc sum x, landscape paper(B4_JIS) dfont(\"Arial\") table_layout(Fixed) table_align(centre) title_bold title_italic(0) fs_title(14) pagebreak
+asdoc, text(a\\cr b) portrait pagebreak(after) save(a.rtf)
+asdocx, row(A, 1) table_align(right)
+bysort g: asdoc sum x, pagebreak(before)
+asdoc reg y x, nest table_layout(autofit)
+asdoc sum x, paper(a5)
+asdoc sum x, landscape portrait
+asdoc, text(a) pagebreak(now)
+asdoc sum x, table_layout(wide)
+asdoc sum x, table_align(middle)
+asdoc sum x, title_bold(2)
+asdoc sum x, fs_title(1639)
+asdoc sum x, fs_title(big)
+asdoc sum x");
+        let at = |k: usize| out.get(k).cloned().unwrap_or_default();
+        assert!(
+            at(1).contains(
+                "look = list(landscape = TRUE, paper = \"b4jis\", dfont = \"Arial\", layout = \"fixed\", align = \"center\", title_bold = TRUE, title_italic = FALSE, title_size = 14, pagebreak = \"before\")"
+            ) && at(1).contains("stata_summarize("),
+            "{out:?}"
+        );
+        assert!(
+            at(2).contains("stata_ad_text_line(FALSE, ")
+                && at(2).contains(", look = list(landscape = FALSE, pagebreak = \"after\"))"),
+            "{out:?}"
+        );
+        assert!(
+            at(3).contains("row = \"A, 1\"") && at(3).contains("look = list(align = \"right\")"),
+            "{out:?}"
+        );
+        assert!(
+            at(4).contains("by = stata_g$label, look = list(pagebreak = \"before\")"),
+            "{out:?}"
+        );
+        assert!(
+            at(5).contains("mode = \"nest\"")
+                && at(5).contains("look = list(layout = \"autofit\")"),
+            "{out:?}"
+        );
+        let stops = [
+            "paper(a5) not allowed; use letter, legal, A3, A4 or B4JIS",
+            "options landscape and portrait may not be combined",
+            "pagebreak(now) not allowed; use before or after",
+            "table_layout(wide) not allowed; use fixed, autofit or auto",
+            "table_align(middle) not allowed; use left, center or right",
+            "title_bold(2) not allowed; use 0 or 1",
+            "fs_title(1639) not allowed; use a size in points",
+            "fs_title(big) not allowed; use a size in points",
+        ];
+        for (k, why) in stops.iter().enumerate() {
+            let line = at(6 + k);
+            assert!(
+                line.starts_with("stop(\"")
+                    && line.contains(why)
+                    && line.contains("(Stata: r(198))")
+                    && !line.contains("stata_summarize"),
+                "{why}: {out:?}"
+            );
+        }
+        assert!(!at(14).contains("look"), "{out:?}");
     }
 
     #[test]
