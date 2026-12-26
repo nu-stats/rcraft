@@ -1497,7 +1497,8 @@ pub const META: Spec = Spec {
         }
         let alt = alt_model(a, &fit);
         if a.flag("galbraith") {
-            out.push_str(&format!("metafor::galbraith({alt})\n"));
+            // radial() is the same plot as galbraith(), which metafor 5 no longer exports
+            out.push_str(&format!("metafor::radial({alt})\n"));
         }
         if a.flag("labbe") {
             out.push_str(&format!("metafor::labbe({fit})\n"));
@@ -2416,7 +2417,7 @@ mod tests {
         assert!(c.contains("stats::update(ma, subset = .rows)"), "{c}");
         assert!(c.contains("cat(\"\\nSubgroups of grp\\n\")"), "{c}");
         assert!(
-            c.contains("print(metafor::cumul(ma, order = year))\nprint(metafor::leave1out(ma))\nmetafor::galbraith(ma)\n"),
+            c.contains("print(metafor::cumul(ma, order = year))\nprint(metafor::leave1out(ma))\nmetafor::radial(ma)\n"),
             "{c}"
         );
         assert!(c.contains("z = (S - 1) / se"), "{c}");

@@ -1815,6 +1815,28 @@ local({
         }
         invisible()
       }, envir = where)
+      # webR cannot end its process (q() leaves R stuck mid-exit): tell the
+      # host, which ends this R and starts a new one, as it does when R dies
+      quit_here <- function(save = "default", status = 0, runLast = TRUE) {
+        emit("QUIT")
+        stop("R was asked to quit; RCraft starts a new R", call. = FALSE)
+      }
+      # the desktop's R on Windows prints straight quotes, webR's R curly ones:
+      # the browser prints what the desktop does
+      options(useFancyQuotes = FALSE)
+      # parallel::detectCores() asks the system, which a browser has not: it gives NA
+      cores <- getOption("rcraft.cores")
+      if (is.numeric(cores) && length(cores) == 1L && !is.na(cores) && cores >= 1) {
+        local({
+          ns <- asNamespace("parallel")
+          cores <- as.integer(cores)
+          if (bindingIsLocked("detectCores", ns)) unlockBinding("detectCores", ns)
+          assign("detectCores", function(all.tests = FALSE, logical = TRUE) cores, envir = ns)
+          lockBinding("detectCores", ns)
+        })
+      }
+      assign("q", quit_here, envir = where)
+      assign("quit", quit_here, envir = where)
     }
     emit("READY", R.version.string, Sys.getpid())
     return(invisible())

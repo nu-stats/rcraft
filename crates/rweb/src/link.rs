@@ -14,10 +14,11 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use rcraft_rhost::{FileTake, Link, Raw, Session, SessionConfig, SessionError, Stream};
 use rcraft_rproto::{
-    console_run_lines, console_start_lines, new_token, parse_pool_request, Frame, RunId,
+    console_run_lines, console_start_lines, is_quit_request, new_token, parse_pool_request, Frame,
+    RunId,
 };
 
-use crate::webr::{cross_origin_isolated, Handle};
+use crate::webr::{cross_origin_isolated, hardware_threads, Handle};
 use crate::{forward, keep_tail, pool_rt, Message};
 
 /// Files R wrote that are being read: what each read gave, once it has.
@@ -76,6 +77,13 @@ async fn boot(token: &str, main: bool) -> Result<(Handle, String, u32), SessionE
             .type_line("options(rcraft.pool = TRUE)")
             .map_err(SessionError::Io)?;
     }
+    // R's detectCores() cannot ask the system in a browser (it gives NA, and
+    // mclapply(mc.cores = detectCores()) then stops): bootstrap.R answers from this
+    if let Some(n) = hardware_threads() {
+        handle
+            .type_line(&format!("options(rcraft.cores = {n}L)"))
+            .map_err(SessionError::Io)?;
+    }
     for line in console_start_lines(token) {
         handle.type_line(&line).map_err(SessionError::Io)?;
     }
@@ -108,6 +116,17 @@ fn pump(handle: Handle, token: String, tx: Sender<Raw>) {
                 if let Some(request) = parse_pool_request(&token, line) {
                     wasm_bindgen_futures::spawn_local(pool_rt::serve(handle.clone(), request));
                     continue;
+                }
+            }
+            // q() in a browser: R cannot exit, so its worker is ended here, and
+            // the session sees R go, as when R dies
+            if let Message::Stdout(line) = &message {
+                if is_quit_request(&token, line) {
+                    handle.close();
+                    for item in forward(&token, Message::Closed) {
+                        let _ = tx.send(item);
+                    }
+                    return;
                 }
             }
             let last = message == Message::Closed;

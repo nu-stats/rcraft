@@ -178,6 +178,9 @@ pub struct SessionConfig {
     pub max_output_bytes: usize,
     /// A run longer than this is interrupted (`Limit::Time`). `None`: no limit.
     pub max_run_time: Option<Duration>,
+    /// A run R has not begun this long after it was sent means R is not
+    /// answering (default [`BEGIN_WITHIN`]); R is then stopped.
+    pub begin_within: Duration,
     /// R using more than this many bytes is stopped (`Limit::Memory`).
     /// Checked every couple of seconds while a run is going. `None`: no limit.
     pub max_memory_bytes: Option<u64>,
@@ -198,6 +201,7 @@ impl SessionConfig {
             startup_timeout: Duration::from_secs(60),
             max_output_bytes: 16 * 1024 * 1024,
             max_run_time: None,
+            begin_within: BEGIN_WITHIN,
             max_memory_bytes: None,
             library,
         }
@@ -221,6 +225,7 @@ impl SessionConfig {
             startup_timeout: Duration::from_secs(60),
             max_output_bytes: 16 * 1024 * 1024,
             max_run_time: None,
+            begin_within: BEGIN_WITHIN,
             max_memory_bytes: None,
             library: None,
         }
@@ -231,6 +236,11 @@ impl SessionConfig {
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// How long an interrupted run may carry on before R is stopped outright.
 const ESCALATE_AFTER: Duration = Duration::from_secs(10);
+
+/// A run R has not begun (no `Begin` frame) this long after it was sent means
+/// R is not answering at all (a browser can end R's worker without a word):
+/// R is stopped, and the window starts a new one.
+const BEGIN_WITHIN: Duration = Duration::from_secs(60);
 /// How often R's memory is read (each read starts a system tool).
 const MEMORY_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// How long standard error may stay open after standard output has closed;
@@ -554,6 +564,16 @@ impl Session {
 
     /// Looks at the time and memory limits for the run in progress.
     fn check_limits(&mut self) {
+        if let Some(state) = self.current.as_ref() {
+            if !state.begun
+                && state.started.elapsed() > self.config.begin_within
+                && !self.stopped_by_us
+                && !self.exited
+            {
+                self.stop_now();
+                return;
+            }
+        }
         // A run that was interrupted but is still going (R can be deep in
         // code that does not look for interrupts) is stopped after a while.
         if let Some(at) = self.current.as_ref().and_then(|s| s.stopping_since) {
@@ -1206,6 +1226,78 @@ mod tests {
             Some(Event::Warning { run: 3, message }) if message == "after the table"
         ));
     }
+    /// A link whose R never answers: the way a browser's worker can end.
+    struct SilentLink {
+        dir: PathBuf,
+        killed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Link for SilentLink {
+        fn send_run(&mut self, _id: RunId, _code: &str) -> Result<(), SessionError> {
+            Ok(())
+        }
+        fn can_wait(&self) -> bool {
+            false
+        }
+        fn can_interrupt(&self) -> bool {
+            false
+        }
+        fn interrupt(&self, _pid: u32) -> bool {
+            false
+        }
+        fn kill(&mut self) {
+            self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn exit_code(&mut self) -> Option<i32> {
+            None
+        }
+        fn stop(&mut self, _idle: bool) {}
+        fn plot_dir(&self) -> &Path {
+            &self.dir
+        }
+        fn take_file(&mut self, _path: &Path, _max: u64) -> FileTake {
+            FileTake::Failed("none".into())
+        }
+        fn fresh(
+            &mut self,
+            _config: &SessionConfig,
+            _token: &str,
+        ) -> Result<(Box<dyn Link>, Receiver<Raw>), SessionError> {
+            Err(SessionError::Spawn("no fresh R in a test".into()))
+        }
+    }
+
+    #[test]
+    fn a_run_r_never_begins_stops_that_r() {
+        let install = RInstall {
+            rscript: PathBuf::new(),
+            version: crate::find::RVersion {
+                major: 4,
+                minor: 4,
+                patch: 0,
+            },
+            path_prepend: Vec::new(),
+        };
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let killed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let link = SilentLink {
+            dir: PathBuf::from("/tmp/rcraft-silent"),
+            killed: std::sync::Arc::clone(&killed),
+        };
+        let mut config = SessionConfig::new(install);
+        config.begin_within = Duration::from_millis(50);
+        let mut s = Session::with_link(config, Box::new(link), rx);
+        assert!(s.run("1 + 1").is_ok());
+        assert!(s.next_event(Duration::ZERO).is_none());
+        assert!(!killed.load(std::sync::atomic::Ordering::SeqCst), "not yet");
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = s.next_event(Duration::ZERO);
+        assert!(
+            killed.load(std::sync::atomic::Ordering::SeqCst),
+            "R that never begins is stopped"
+        );
+    }
+
     #[test]
     fn long_lines_are_split_not_buffered_whole() {
         let data = vec![b'a'; (MAX_CHUNK_BYTES as usize) * 2 + 10];
