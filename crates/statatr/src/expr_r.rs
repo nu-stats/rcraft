@@ -1762,7 +1762,7 @@ pub(crate) fn stata_number_format(f: &str) -> bool {
     else {
         return false;
     };
-    if !matches!(last, 'f' | 'g' | 'e') || (comma && last == 'e') {
+    if !matches!(last, 'e'..='g') || (comma && last == 'e') {
         return false;
     }
     let Some((w, d)) = body.split_once('.') else {

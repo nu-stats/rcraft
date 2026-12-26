@@ -1470,7 +1470,17 @@ fn browser_permutation_loops_match_the_plain_loop() {
     define(&mut e, rcraft_rproto::PERMUTE_R);
     go(&mut e, "b");
     for (name, _, _, _, exact) in cases {
-        let tol = if exact { "0" } else { "1e-13" };
+        // The median of an even group is R's `mean` of the two middle values. Where
+        // `long double` is no wider than `double` (Apple silicon) that mean can differ
+        // from `(a + b) / 2` in the last digit; webR's `long double` is wide, so the
+        // browser and this check on x86 agree to the bit.
+        let tol = if name.starts_with('d') {
+            "if (isTRUE(.Machine$longdouble.digits > 53)) 0 else 1e-13"
+        } else if exact {
+            "0"
+        } else {
+            "1e-13"
+        };
         holds(
             &mut e,
             &[

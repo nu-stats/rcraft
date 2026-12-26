@@ -458,7 +458,7 @@ fn number_format(f: &str) -> bool {
     let Some(kind) = body.chars().last() else {
         return false;
     };
-    if !matches!(kind, 'g' | 'f' | 'e') {
+    if !matches!(kind, 'e'..='g') {
         return false;
     }
     let digits = &body[..body.len() - 1];

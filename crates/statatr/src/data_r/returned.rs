@@ -2780,7 +2780,7 @@ pub(super) fn valid_format(f: &str) -> bool {
         }
     }
     match b.get(k) {
-        Some(b'g' | b'f' | b'e') => {
+        Some(b'e'..=b'g') => {
             k += 1;
             if b.get(k) == Some(&b'c') {
                 k += 1;

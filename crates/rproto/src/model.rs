@@ -590,13 +590,13 @@ impl LmFacts {
     /// The residual deviance over the residual degrees of freedom.
     pub fn deviance_per_df(&self) -> Option<f64> {
         let (d, df) = (self.deviance?, self.df_resid?);
-        (df > 0.0).then(|| d / df).filter(|x| x.is_finite())
+        (df > 0.0).then_some(d / df).filter(|x| x.is_finite())
     }
 
     /// Pearson's chi-square over the residual degrees of freedom.
     pub fn pearson_per_df(&self) -> Option<f64> {
         let (x, df) = (self.pearson?, self.df_resid?);
-        (df > 0.0).then(|| x / df).filter(|x| x.is_finite())
+        (df > 0.0).then_some(x / df).filter(|x| x.is_finite())
     }
 
     /// The term R names `name`.
