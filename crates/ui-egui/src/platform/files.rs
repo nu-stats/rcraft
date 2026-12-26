@@ -262,6 +262,13 @@ pub(crate) fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
     current::download(name, bytes)
 }
 
+/// Opens the file at `path` with the program the computer uses for it
+/// (P2C.17w). A browser cannot: it downloads the file instead, which the
+/// caller does with [`download`].
+pub(crate) fn open_file(path: &Path) -> Result<(), String> {
+    current::open_file(path)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::*;
@@ -352,6 +359,31 @@ mod desktop {
     }
 
     pub(super) fn download(_name: &str, _bytes: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Starts the system's opener (`explorer`, `open`, `xdg-open`) on the
+    /// file and does not wait for the program it starts.
+    pub(super) fn open_file(path: &Path) -> Result<(), String> {
+        use std::process::{Command, Stdio};
+        let opener = if cfg!(target_os = "windows") {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let mut child = Command::new(opener)
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{opener}: {e}"))?;
+        // reap it when it ends, so no zombie stays behind
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
         Ok(())
     }
 
@@ -881,6 +913,10 @@ mod web {
 
     pub(super) fn saves_as_download() -> bool {
         true
+    }
+
+    pub(super) fn open_file(_path: &Path) -> Result<(), String> {
+        Err("a browser downloads the file instead".into())
     }
 
     /// The page saves the bytes as a file: a link to them, clicked.
