@@ -249,6 +249,9 @@ enum Action {
     /// Stata, typed or from the Script, translated after the lines before it
     /// and run (P2B.7).
     SubmitStata(Source, String),
+    /// P2C.17w: a click on a `Click to Open File:` line of asdoc: open the
+    /// document (desktop) or download its newest copy (browser).
+    OpenDocument(String),
     /// Turns Stata mode on or off for the session shown.
     SetStataMode(bool),
     /// Open the differences guide on the command this Stata line runs (P2B.8).
@@ -478,6 +481,11 @@ pub struct App {
     /// P8.5.3l: files a Save as command writes, by the command, to hand to
     /// the user as downloads once R is done (the browser edition only).
     downloads: Vec<(CommandId, PathBuf)>,
+    /// P2C.17w: a click on an asdoc file line that has not ended.
+    document_open: Option<crate::asdoc_link::Open>,
+    /// P2C.17w: R is to write the documents kept in a loaded workspace again
+    /// where their files are missing, once the load has ended (browser only).
+    rewrite_documents: bool,
     /// The cards under errors that name something R could not find (P8.7e).
     fixes: ErrorFixes,
     /// Whether choices (the working folder) are kept between runs. Pictures and
@@ -635,6 +643,8 @@ impl App {
             tab_pending: None,
             offers: InstallOffers::default(),
             downloads: Vec::new(),
+            document_open: None,
+            rewrite_documents: false,
             fixes: ErrorFixes::default(),
             keep_settings: true,
             stata: StataMode::default(),
@@ -1053,6 +1063,17 @@ impl App {
                         }
                         Err(e) => self.message = Some(e.to_string()),
                     }
+                }
+            }
+            Action::OpenDocument(name) => {
+                if self.document_open.is_some() {
+                    return;
+                }
+                if let EngineState::Ready(engine) = &mut self.engine {
+                    self.message = None;
+                    self.document_open = Some(crate::asdoc_link::Open::start(engine, &name));
+                } else {
+                    self.message = Some("R is not running, so no document can be opened.".into());
                 }
             }
             Action::ErrorFix(click) => self.error_click(ctx, click),
@@ -2214,6 +2235,8 @@ impl App {
                     ),
                 );
                 self.ws_keep = keep::WorkspaceKeep::default();
+                // the documents asdoc wrote come back with the objects; their files do not
+                self.rewrite_documents = crate::platform::saves_as_download();
             } else if let Some(bytes) = self.restore_load.take() {
                 match crate::platform::give_to_r("rcraft-workspace.RData", &bytes) {
                     Some(path) => self.restore_path = Some(path),
@@ -2509,6 +2532,39 @@ impl App {
         self.downloads = left;
     }
 
+    /// P2C.17w: a click on an asdoc file line: R says where the file is, then
+    /// it is opened (desktop) or its newest bytes are downloaded (browser).
+    fn follow_document_open(&mut self) {
+        let Some(job) = &mut self.document_open else {
+            return;
+        };
+        let EngineState::Ready(engine) = &mut self.engine else {
+            self.document_open = None;
+            return;
+        };
+        match job.step(engine) {
+            crate::asdoc_link::Done::Waiting => {}
+            crate::asdoc_link::Done::Finished(words) => {
+                self.document_open = None;
+                self.message = words;
+            }
+        }
+    }
+
+    /// P2C.17w: after a kept workspace or a project is loaded in the
+    /// browser, the documents asdoc wrote are written again (R's files start
+    /// empty on every visit; the documents' state came back with the objects).
+    fn follow_rewrite_documents(&mut self) {
+        if !self.rewrite_documents {
+            return;
+        }
+        if let EngineState::Ready(engine) = &mut self.engine {
+            self.rewrite_documents = false;
+            // a hidden question, asked after the load command, which comes first
+            engine.query(crate::asdoc_link::REWRITE_CODE);
+        }
+    }
+
     /// A project zip the user gave: its script, plan and package list go in
     /// their places, and its saved objects are loaded into R (P8.5.5c).
     fn open_project_zip(&mut self, _ctx: &egui::Context, path: &std::path::Path) {
@@ -2799,8 +2855,10 @@ impl App {
         self.autosave_step(ctx);
         self.workspace_step(ctx);
         self.package_step();
+        self.follow_rewrite_documents();
         self.follow_offered_install(ctx);
         self.follow_downloads();
+        self.follow_document_open();
         self.follow_project_zip();
         self.follow_errors();
         // the dialogs' file choosers open in the folder R is working in
@@ -4710,7 +4768,11 @@ fn results_list(
                     } else {
                         pal.text
                     };
-                    mono(ui, text.trim_end_matches('\n'), color, false);
+                    if as_stata && crate::asdoc_link::has_file_line(text) {
+                        document_lines(ui, pal, text, color, out);
+                    } else {
+                        mono(ui, text.trim_end_matches('\n'), color, false);
+                    }
                 }
                 Item::Warning(message) => {
                     mono(ui, &format!("Warning: {message}"), pal.warning, false);
@@ -5119,6 +5181,42 @@ fn spec_button(ui: &mut egui::Ui, has_data: bool, spec: &'static Spec, out: &mut
     if button.clicked() {
         out.push(Action::OpenSpec(spec));
         ui.close_menu();
+    }
+}
+
+/// P2C.17w: text with asdoc's `Click to Open File:  name` lines, each with
+/// its name as a link: a click opens the file (desktop) or downloads its
+/// newest copy (browser).
+fn document_lines(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    text: &str,
+    color: egui::Color32,
+    out: &mut Vec<Action>,
+) {
+    use crate::asdoc_link::{Piece, MARK};
+    let tip = if crate::platform::saves_as_download() {
+        "Click to download the newest copy of this file"
+    } else {
+        "Click to open this file"
+    };
+    for piece in crate::asdoc_link::pieces(text) {
+        match piece {
+            Piece::Text(t) => mono(ui, t.trim_end_matches('\n'), color, false),
+            Piece::File(name) => {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    mono(ui, MARK, color, false);
+                    let link = RichText::new(name)
+                        .monospace()
+                        .color(pal.accent)
+                        .underline();
+                    if ui.link(link).on_hover_text(tip).clicked() {
+                        out.push(Action::OpenDocument(name.to_string()));
+                    }
+                });
+            }
+        }
     }
 }
 
@@ -7540,6 +7638,111 @@ display sw7b * 10";
             parts.contains(&stata_mode::Part::Stata("display 7".into())),
             "{last}"
         );
+    }
+
+    /// Asks R (a hidden question) and waits for the answer.
+    fn ask_r(app: &mut App, ctx: &egui::Context, code: &str) -> String {
+        let id = match &mut app.engine {
+            EngineState::Ready(e) => e.query(code),
+            _ => return String::new(),
+        };
+        let answered = |a: &App| a.engine().is_some_and(|e| e.query_result(id).is_some());
+        assert!(frames_until(app, ctx, answered), "no answer to {code}");
+        app.engine()
+            .and_then(|e| e.query_result(id).map(|r| r.text.clone()))
+            .unwrap_or_default()
+    }
+
+    /// P2C.17w: the `Click to Open File` name leads to the file R wrote (in
+    /// R's folder or the one `save()` named), a file that is gone is said so
+    /// plainly, and the files are written again from the kept documents.
+    #[test]
+    fn an_asdoc_file_line_leads_to_its_file() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        if !app.is_ready() {
+            eprintln!("skipped: R did not start");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("rcraft-asdoc-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(dir.join("sub"));
+        let folder = dir.display().to_string().replace('\\', "/");
+        app.perform(
+            &ctx,
+            Action::Submit(Source::Typed, format!("setwd(\"{folder}\")")),
+        );
+        assert!(frames_until(&mut app, &ctx, |a| a.is_settled()));
+        app.perform(&ctx, Action::SetStataMode(true));
+        let run = |app: &mut App, line: &str| {
+            app.perform(&ctx, Action::SubmitStata(Source::Typed, line.to_string()));
+            assert!(frames_until(app, &ctx, |a| a.is_settled()), "{line}");
+        };
+        run(&mut app, "asdoc, text(Hello) save(t.docx) replace");
+        let printed = newest_text(&app);
+        if !printed.contains(crate::asdoc_link::MARK) {
+            eprintln!("skipped: asdoc did not run here: {printed}");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        // the line is a name that is a link
+        assert_eq!(
+            crate::asdoc_link::pieces(&printed),
+            vec![crate::asdoc_link::Piece::File("t.docx")],
+            "{printed}"
+        );
+        run(&mut app, "asdoc, text(Deeper) save(sub/u.docx) replace");
+        // R says where each one is: the folder it works in, and the one save() named
+        // the same file, whatever the system calls the folder (macOS: /private/var)
+        let same = |found: &str, wanted: std::path::PathBuf| {
+            !found.is_empty()
+                && std::fs::canonicalize(found).ok() == std::fs::canonicalize(wanted).ok()
+        };
+        let at = ask_r(&mut app, &ctx, &crate::asdoc_link::locate_code("t.docx"));
+        assert!(same(&at, dir.join("t.docx")), "{at}");
+        let deeper = ask_r(&mut app, &ctx, &crate::asdoc_link::locate_code("u.docx"));
+        assert!(same(&deeper, dir.join("sub").join("u.docx")), "{deeper}");
+        assert_eq!(
+            ask_r(&mut app, &ctx, &crate::asdoc_link::locate_code("nope.docx")),
+            ""
+        );
+        // the files written again from the kept documents are the same bytes
+        let before = std::fs::read(dir.join("sub").join("u.docx")).unwrap_or_default();
+        let before_t = std::fs::read(dir.join("t.docx")).unwrap_or_default();
+        assert!(before.starts_with(b"PK") && before_t.starts_with(b"PK"));
+        let _ = std::fs::remove_file(dir.join("sub").join("u.docx"));
+        let _ = std::fs::remove_file(dir.join("t.docx"));
+        let _ = ask_r(&mut app, &ctx, crate::asdoc_link::REWRITE_CODE);
+        assert_eq!(
+            std::fs::read(dir.join("sub").join("u.docx")).unwrap_or_default(),
+            before
+        );
+        assert_eq!(
+            std::fs::read(dir.join("t.docx")).unwrap_or_default(),
+            before_t
+        );
+        // a file that is there is not touched by the rewrite (one the user changed stays)
+        let _ = std::fs::write(dir.join("t.docx"), b"changed");
+        let _ = ask_r(&mut app, &ctx, crate::asdoc_link::REWRITE_CODE);
+        assert_eq!(
+            std::fs::read(dir.join("t.docx")).unwrap_or_default(),
+            b"changed"
+        );
+        // a file that is gone: the click says so, and nothing is opened
+        let _ = std::fs::remove_file(dir.join("t.docx"));
+        let _ = std::fs::remove_file(dir.join("sub").join("u.docx"));
+        app.perform(&ctx, Action::OpenDocument("u.docx".into()));
+        assert!(frames_until(&mut app, &ctx, |a| a.document_open.is_none()));
+        let said = app.message.clone().unwrap_or_default();
+        assert!(said.contains("u.docx is not there any more"), "{said}");
+        app.message = None;
+        // a name asdoc never wrote
+        app.perform(&ctx, Action::OpenDocument("nope.docx".into()));
+        assert!(frames_until(&mut app, &ctx, |a| a.document_open.is_none()));
+        let said = app.message.clone().unwrap_or_default();
+        assert!(said.contains("nope.docx is not there any more"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
