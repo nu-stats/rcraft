@@ -1035,6 +1035,8 @@ stata_ad_add <- function(asdocx, save = NULL, replace = FALSE, blocks = list(), 
 stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL, quiet = FALSE, look = NULL) {
   file <- tg$file
   format <- tg$format
+  # numbers still marked take this line's rules
+  doc <- stata_ad_nf_doc(stata_ad$nf, doc)
   k <- seq_along(doc$blocks)
   earlier <- touched[touched < start]
   for (i in unique(c(k[k >= start], earlier))) {
@@ -1070,6 +1072,18 @@ stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL,
   }, error = function(e) conditionMessage(e), warning = function(w) conditionMessage(w))
   if (!isTRUE(ok)) stop(sprintf("file %s could not be written (%s) (Stata: r(603))", file, ok), call. = FALSE)
   if (!quiet) cat("Click to Open File:  ", basename(file), "\n", sep = "")
+  # asdocx shows the table it wrote with its rows and columns numbered, so
+  # c#_dec() and the like can name a column: the last table that changed
+  if (asdocx && !quiet) {
+    before <- stata_ad$docs[[file]]
+    for (i in rev(seq_along(doc$blocks))) {
+      b <- doc$blocks[[i]]
+      if (identical(b$type, "t") && !(i <= length(before$blocks) && identical(before$blocks[[i]], b))) {
+        cat(stata_ad_numbered(b), sep = "\n")
+        break
+      }
+    }
+  }
   stata_ad$docs[[file]] <- doc
   stata_ad$current <- file
   invisible(NULL)
@@ -1088,10 +1102,20 @@ stata_ad_lasting <- function(asdocx, o) {
   for (n in names(o)) if (!is.null(o[[n]]) && anyNA(o[[n]])) o[n] <- list(NULL)
   o
 }
+# format() and the c#_ options of a line; under asdocx each lasts for the
+# session by its own name (c3_dec, c3_tzok, format ...) until typed again
+stata_ad_num_lasting <- function(asdocx, num) {
+  if (!asdocx) return(num)
+  if (is.null(stata_ad$sticky)) stata_ad$sticky <- list()
+  for (i in seq_along(num)) stata_ad$sticky[names(num)[i]] <- list(num[[i]])
+  keep <- names(stata_ad$sticky)
+  stata_ad$sticky[keep == "format" | grepl("^c[0-9]+_(dec|tzok|disfmt)$", keep)]
+}
 # `asdoc, text(...)`
 stata_ad_text_line <- function(asdocx, save = NULL, replace = FALSE, text = NULL, fs = NULL, font = NULL,
-                               dec = NULL, tzok = NULL, look = NULL) {
-  o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok))
+                               dec = NULL, tzok = NULL, look = NULL, dect = NULL, num = NULL) {
+  o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok, dect = dect))
+  stata_ad$nf <- stata_ad_numfmt(stata_ad_num_lasting(asdocx, num))
   look <- stata_ad_look(asdocx, look)
   blocks <- if (is.null(text)) list() else list(stata_ad_paragraph(stata_ad_runs(text), size = o$fs))
   stata_ad_add(asdocx, save, replace, blocks, o$font, look = look)
@@ -1114,7 +1138,256 @@ stata_ad_number <- function(x, dec, tzok) {
   s
 }
 stata_ad_count <- function(x) if (length(x) != 1 || is.na(x)) "." else if (!is.finite(x)) "0" else sprintf("%.0f", stata_ad_round(x))
-stata_ad_cnum <- function(x, cx) stata_ad_number(x, cx$dec, cx$tzok)
+
+# ---- number rules (P2C.17e): a port of StatCraft's numfmt.rs and of its
+# display formats (statcraft@17188c5, P5.6c). A table's numbers go into
+# their cells as marks, the value and the places it would get; when the
+# table is done each mark becomes text by the rules of the column it is in
+# (`c#_dec()`, `c#_tzok`, `c#_disfmt()`; column 1 is the row names) and
+# `format(%fmt)`. `fixed` marks `dect()` places, which `format()` leaves
+# alone. Marks never reach a file or the screen.
+stata_ad_mark <- function(x, dec, tzok, fixed = FALSE) {
+  x <- if (length(x) != 1 || !is.numeric(x) || is.na(x)) NaN else as.numeric(x)
+  paste0("\ue000", if (fixed) "k" else "g", dec, ",", if (isTRUE(tzok)) 1L else 0L, ",", sprintf("%.17g", x), "\ue001")
+}
+stata_ad_cnum <- function(x, cx) stata_ad_mark(x, cx$dec, cx$tzok)
+# a t value, p value or standard error: exactly dect() places when given
+stata_ad_tnum <- function(x, cx, dec, tzok) {
+  if (is.null(cx$dect)) stata_ad_mark(x, dec, tzok) else stata_ad_mark(x, cx$dect, TRUE, TRUE)
+}
+# the rules of a line from its options (typed, and under asdocx lasting):
+# format(%fmt) and the c#_ options, by name (c3_dec = 2, c5_tzok = TRUE,
+# c4_disfmt = "%9.4e"); list(format, cols), cols keyed by column number
+stata_ad_numfmt <- function(num) {
+  nf <- list(format = NULL, cols = list())
+  for (i in seq_along(num)) {
+    n <- names(num)[i]
+    v <- num[[i]]
+    if (is.null(v) || anyNA(v)) next
+    if (n == "format") {
+      nf$format <- v
+      next
+    }
+    m <- regmatches(n, regexec("^c([0-9]+)_(dec|tzok|disfmt)$", n))[[1]]
+    if (length(m) != 3) next
+    k <- as.character(as.integer(m[2]))
+    c <- nf$cols[[k]]
+    if (is.null(c)) c <- list(dec = NULL, tzok = FALSE, disfmt = NULL)
+    if (m[3] == "dec") c$dec <- v else if (m[3] == "tzok") c$tzok <- TRUE else c$disfmt <- v
+    nf$cols[[k]] <- c
+  }
+  nf
+}
+# later rules win, column by column (a nested or wide table's later models)
+stata_ad_numfmt_merged <- function(old, new) {
+  out <- old
+  if (!is.null(new$format)) out$format <- new$format
+  for (k in names(new$cols)) {
+    c <- new$cols[[k]]
+    slot <- out$cols[[k]]
+    if (is.null(slot)) slot <- list(dec = NULL, tzok = FALSE, disfmt = NULL)
+    if (!is.null(c$dec)) slot$dec <- c$dec
+    if (isTRUE(c$tzok)) slot$tzok <- TRUE
+    if (!is.null(c$disfmt)) slot$disfmt <- c$disfmt
+    out$cols[[k]] <- slot
+  }
+  out
+}
+stata_ad_nf_show <- function(nf, col, x, dec, tzok, fixed) {
+  c <- nf$cols[[as.character(col)]]
+  fmt <- if (!is.null(c$disfmt)) c$disfmt else if (fixed || (!is.null(c) && (!is.null(c$dec) || isTRUE(c$tzok)))) NULL else nf$format
+  f <- if (is.null(fmt)) NULL else stata_ad_fmt_parse(fmt)
+  if (!is.null(f)) {
+    if (is.na(x) || !is.finite(x)) return(".")
+    return(stata_ad_trim(stata_ad_fmt(f, x)))
+  }
+  if (!is.null(c$dec)) dec <- c$dec
+  stata_ad_number(x, dec, tzok || isTRUE(c$tzok))
+}
+# a cell's text in column `col`, its marks replaced
+stata_ad_nf_cell <- function(nf, col, text) {
+  if (!grepl("\ue000", text, fixed = TRUE)) return(text)
+  pieces <- strsplit(paste0(text, "\ue000"), "\ue000", fixed = TRUE)[[1]]
+  out <- pieces[1]
+  for (p in pieces[-1]) {
+    # a broken mark: its marker dropped rather than shown
+    if (!grepl("\ue001", p, fixed = TRUE)) {
+      out <- paste0(out, p)
+      next
+    }
+    halves <- strsplit(paste0(p, "\ue001"), "\ue001", fixed = TRUE)[[1]]
+    body <- halves[1]
+    parts <- strsplit(substring(body, 2), ",", fixed = TRUE)[[1]]
+    dec <- suppressWarnings(as.integer(parts[1]))
+    if (is.na(dec)) dec <- 3L
+    x <- suppressWarnings(as.numeric(parts[3]))
+    out <- paste0(out, stata_ad_nf_show(nf, col, x, min(dec, 20L), identical(parts[2], "1"), startsWith(body, "k")),
+                  paste(halves[-1], collapse = "\ue001"))
+  }
+  out
+}
+stata_ad_nf_table <- function(nf, t) {
+  for (i in seq_along(t$rows)) {
+    col <- 1
+    for (j in seq_along(t$rows[[i]]$cells)) {
+      cl <- t$rows[[i]]$cells[[j]]
+      t$rows[[i]]$cells[[j]]$text <- stata_ad_nf_cell(nf, col, cl$text)
+      col <- col + max(cl$span, 1)
+    }
+  }
+  t
+}
+stata_ad_nf_doc <- function(nf, doc) {
+  for (k in seq_along(doc$blocks)) {
+    if (identical(doc$blocks[[k]]$type, "t")) doc$blocks[[k]] <- stata_ad_nf_table(nf, doc$blocks[[k]])
+  }
+  doc
+}
+
+# a display format as StatCraft reads it (`Format::parse`), number formats
+# only: list(left, zero, width, dec, kind, commas, european), else NULL
+stata_ad_fmt_parse <- function(text) {
+  m <- regmatches(text, regexec("^%(-?)([0-9]+)([.,])([0-9]+)(gc|fc|g|f|e)$", text))[[1]]
+  if (length(m) != 6) return(NULL)
+  width <- suppressWarnings(as.numeric(m[3]))
+  dec <- suppressWarnings(as.numeric(m[5]))
+  if (is.na(width) || width == 0 || width > 2045 || is.na(dec)) return(NULL)
+  if (dec >= max(width, 1) && dec > 0) return(NULL)
+  list(left = m[2] == "-", zero = startsWith(m[3], "0") && nchar(m[3]) > 1, width = width, dec = dec,
+       kind = substr(m[6], 1, 1), commas = nchar(m[6]) == 2, european = m[4] == ",")
+}
+# x rounded to `digits` places ("f") or mantissa places ("e") as Rust and
+# C print it, but an exact half away from zero (StatCraft's fixed_away and
+# exp_away): the half is found from the double itself, ax = m * 2^k
+stata_ad_away <- function(kind, digits, ax) {
+  out <- sprintf(paste0("%.", digits, kind), ax)
+  if (ax == 0 || !is.finite(ax) || ax < 2^-1000) return(out)
+  k <- floor(log2(ax)) - 52
+  while (ax / 2^k >= 2^53) k <- k + 1
+  while (ax / 2^k < 2^52) k <- k - 1
+  m <- ax / 2^k
+  q <- if (kind == "e") digits - as.integer(sub("^.*e", "", sprintf("%.16e", ax))) else digits
+  half <- if (q >= 0) {
+    t <- -(k + 1 + q)
+    v <- 0
+    while (t >= 0 && v <= t && m %% 2 == 0) {
+      m <- m / 2
+      v <- v + 1
+    }
+    t >= 0 && v == t
+  } else {
+    p <- -q
+    p <= 22 && ax == floor(ax) && (2 * ax) %% 10^p == 0 && ((2 * ax) / 10^p) %% 2 == 1
+  }
+  if (half) sprintf(paste0("%.", digits, kind), ax + 2^k) else out
+}
+stata_ad_dexp <- function(a) as.integer(sub("^.*e", "", sprintf("%.16e", a)))
+stata_ad_exp_dec <- function(width) max(width - 7, 0)
+stata_ad_exp_text <- function(v, dec) {
+  raw <- stata_ad_away("e", dec, abs(v))
+  e <- as.integer(sub("^.*e", "", raw))
+  paste0(if (v < 0) "-" else " ", sub("e.*$", "", raw), "e", if (e < 0) "-" else "+", sprintf("%02d", abs(e)))
+}
+stata_ad_group3 <- function(digits) {
+  n <- nchar(digits)
+  if (n <= 3) return(digits)
+  ch <- strsplit(digits, "")[[1]]
+  paste0(vapply(seq_len(n), function(i) if (i > 1 && (n - i + 1) %% 3 == 0) paste0(",", ch[i]) else ch[i], ""), collapse = "")
+}
+stata_ad_signed <- function(neg, body) if (neg) paste0("-", body) else body
+stata_ad_fmt_fixed <- function(v, width, dec, commas) {
+  plain <- sprintf(paste0("%.", dec, "f"), abs(v))
+  if (commas) {
+    int <- sub("\\..*$", "", plain)
+    grouped <- stata_ad_signed(v < 0, paste0(stata_ad_group3(int), substring(plain, nchar(int) + 1)))
+    if (nchar(grouped) <= width) return(grouped)
+  }
+  text <- stata_ad_signed(v < 0, plain)
+  fd <- if (dec == 0) max(stata_ad_exp_dec(width), 1) else min(dec, max(stata_ad_exp_dec(width), 1))
+  fallback <- stata_ad_exp_text(v, fd)
+  if (nchar(text) > max(width, nchar(fallback))) fallback else text
+}
+stata_ad_strip <- function(text) {
+  if (grepl(".", text, fixed = TRUE)) text <- sub("\\.$", "", sub("0+$", "", text))
+  if (startsWith(text, "0.")) text <- substring(text, 2)
+  text
+}
+stata_ad_fmt_general <- function(v, width, dec, commas) {
+  if (v == 0) return("0")
+  avail <- max(width - 1, 1)
+  a <- abs(v)
+  if (dec > 0) {
+    sig <- max(dec, 2)
+    if (a < 1) {
+      e <- stata_ad_dexp(a)
+      if (e < -5) return(stata_ad_exp_text(v, sig - 1))
+      places <- min(max(sig - 1 - e, 0), max(avail - 1, 0))
+      return(stata_ad_signed(v < 0, stata_ad_strip(stata_ad_away("f", places, a))))
+    }
+    int_len <- nchar(sprintf("%.0f", trunc(a)))
+    if (int_len + 1 > avail) return(stata_ad_exp_text(v, sig - 1))
+    total <- max(sig, int_len)
+    text <- stata_ad_away("f", total - int_len, a)
+    rounded <- nchar(sub("\\..*$", "", text))
+    if (rounded > total || rounded + 1 > avail) return(stata_ad_exp_text(v, 1))
+    return(stata_ad_signed(v < 0, stata_ad_strip(text)))
+  }
+  large <- function(cm) {
+    iw <- function(digits) if (cm) nchar(digits) + max(nchar(digits) - 1, 0) %/% 3 else nchar(digits)
+    int_len <- iw(sprintf("%.0f", trunc(a)))
+    for (i in 1:3) {
+      if (int_len + 1 > avail) return(NULL)
+      text <- stata_ad_away("f", avail - 1 - int_len, a)
+      int <- sub("\\..*$", "", text)
+      frac <- if (grepl(".", text, fixed = TRUE)) sub("^[^.]*\\.", "", text) else ""
+      if (iw(int) != int_len) {
+        int_len <- iw(int)
+        next
+      }
+      if (cm) int <- stata_ad_group3(int)
+      frac <- sub("0+$", "", frac)
+      return(if (nzchar(frac)) paste0(int, ".", frac) else int)
+    }
+    NULL
+  }
+  body <- NULL
+  if (a < 1) {
+    decimals <- max(avail - 1, 0)
+    text <- stata_ad_away("f", decimals, a)
+    if (startsWith(text, "0.") && grepl("[1-9]", substring(text, 3))) {
+      zeros <- max(-stata_ad_dexp(a) - 1, 0)
+      if (max(decimals - zeros, 0) >= 1 + max(stata_ad_exp_dec(width), 1)) body <- paste0(".", sub("0+$", "", substring(text, 3)))
+    }
+    if (is.null(body) && startsWith(text, "0")) {
+      long <- as.integer(abs(stata_ad_dexp(a)) >= 100)
+      return(stata_ad_exp_text(v, max(stata_ad_exp_dec(width) - long, 1)))
+    }
+  }
+  if (is.null(body) && commas) body <- large(TRUE)
+  if (is.null(body)) body <- large(FALSE)
+  if (is.null(body)) {
+    long <- as.integer(abs(stata_ad_dexp(a)) >= 100)
+    return(stata_ad_exp_text(v, max(stata_ad_exp_dec(width) - long, 1)))
+  }
+  stata_ad_signed(v < 0, body)
+}
+# a number in a display format, as StatCraft's NumberFormat::render (the
+# caller trims it)
+stata_ad_fmt <- function(f, v) {
+  body <- switch(f$kind,
+    g = stata_ad_fmt_general(v, f$width, f$dec, f$commas),
+    f = stata_ad_fmt_fixed(v, f$width, f$dec, f$commas),
+    stata_ad_exp_text(v, min(f$dec, stata_ad_exp_dec(f$width))))
+  if (f$european) body <- chartr(".,", ",.", body)
+  if (f$left) body <- sub("^ +", "", body)
+  n <- nchar(body)
+  if (n >= f$width) return(body)
+  if (f$zero && !f$left) {
+    zeros <- strrep("0", f$width - n)
+    return(if (startsWith(body, "-")) paste0("-", zeros, substring(body, 2)) else paste0(zeros, body))
+  }
+  if (f$left) paste0(body, strrep(" ", f$width - n)) else paste0(strrep(" ", f$width - n), body)
+}
 # a number as Rust's f64 parse reads it: list(ok, value)
 stata_ad_parse <- function(s) {
   if (grepl("^[+-]?(inf|infinity|nan)$", s, ignore.case = TRUE)) {
@@ -1323,13 +1596,13 @@ stata_ad_t_correlate <- function(d, rows, vars, pairwise, star, sig, nonum, cx) 
         tt <- rn$r * sqrt((rn$n - 2) / (1 - rn$r * rn$r))
         2 * stats::pt(abs(tt), rn$n - 2, lower.tail = FALSE)
       }
-      text <- stata_ad_number(rn$r, cx$dec, TRUE)
+      text <- stata_ad_mark(rn$r, cx$dec, TRUE)
       if (!is.null(star) && is.finite(p) && p <= star) {
         text <- paste0(text, "*")
         any_star <- TRUE
       }
       cells <- c(cells, text)
-      sigs <- c(sigs, if (i == j || !is.finite(p)) "" else paste0("(", stata_ad_number(p, cx$dec, TRUE), ")"))
+      sigs <- c(sigs, if (i == j || !is.finite(p)) "" else paste0("(", stata_ad_tnum(p, cx, cx$dec, TRUE), ")"))
     }
     out[[length(out) + 1L]] <- stata_ad_named(if (nonum) names[[i]] else paste0("(", i, ") ", names[[i]]), cells)
     if (sig && any(nzchar(sigs))) out[[length(out) + 1L]] <- stata_ad_named("", sigs)
@@ -1357,8 +1630,8 @@ stata_ad_t_tabulate <- function(d, rows, vars, missing, nocf, each) {
     for (lv in stata_ad_sort_levels(used)) {
       k <- sum(stata_ad_same(used, lv))
       cum <- cum + k
-      cells <- c(sprintf("%d", as.integer(k)), stata_ad_number(100 * k / n, 2, TRUE))
-      if (!nocf) cells <- c(cells, stata_ad_number(100 * cum / n, 2, TRUE))
+      cells <- c(sprintf("%d", as.integer(k)), stata_ad_mark(100 * k / n, 2, TRUE))
+      if (!nocf) cells <- c(cells, stata_ad_mark(100 * cum / n, 2, TRUE))
       out[[length(out) + 1L]] <- stata_ad_named(stata_ad_level_text(col, lv), cells)
     }
     out[[length(out)]]$rule_below <- TRUE
@@ -1423,9 +1696,9 @@ stata_ad_t_ttest <- function(r, label, keys, cx) {
     } else if (k == "df") {
       put("df", stata_ad_cnum(get("df_t"), cx))
     } else if (k == "t") {
-      put("t value", stata_ad_cnum(get("t"), cx))
+      put("t value", stata_ad_tnum(get("t"), cx, cx$dec, cx$tzok))
     } else if (k == "p") {
-      put("p value", stata_ad_cnum(get("p"), cx))
+      put("p value", stata_ad_tnum(get("p"), cx, cx$dec, cx$tzok))
     }
   }
   t <- stata_ad_new_table(if (two) "Two-sample t test" else "One-sample t test", 1L, paste0("ttest:", paste(keys, collapse = " ")))
@@ -1472,10 +1745,15 @@ stata_ad_t_wmat <- function(m, name, rnames, cnames, cx) {
 # statistics named, by group, with row and col totals
 stata_ad_t_table <- function(d, rows, rv, cv, items, row_total, col_total, cx) {
   if (is.null(rows)) rows <- seq_len(nrow(d))
+  # format(): table's own, every statistic in it (counts stay whole)
+  fmt <- if (is.null(cx$format)) NULL else stata_ad_fmt_parse(cx$format)
   cell <- function(rs) {
     vapply(items, function(it) {
       if (it[1] == "freq") return(sprintf("%d", length(rs)))
-      stata_ad_stat_cell(stata_ad_stats(stata_ad_values(d, it[2], rs)), it[1], cx)
+      s <- stata_ad_stats(stata_ad_values(d, it[2], rs))
+      if (is.null(fmt) || it[1] %in% c("n", "count")) return(stata_ad_stat_cell(s, it[1], cx))
+      x <- stata_ad_stat(s, it[1])
+      if (!is.finite(x)) "." else stata_ad_trim(stata_ad_fmt(fmt, x))
     }, "")
   }
   item_name <- function(it) if (it[1] == "freq") "Freq." else paste0(it[1], "(", it[2], ")")
@@ -1743,7 +2021,7 @@ stata_ad_t_regress <- function(d, e, spec, cx) {
       rows[[length(rows) + 1L]] <- stata_ad_named(paste(name, "(omitted)"), rep("", cols - 1L))
       next
     }
-    cells <- c(stata_ad_cnum(c$b, cx), stata_ad_cnum(c$se, cx), stata_ad_number(c$t, 2, TRUE), stata_ad_number(c$p, 3, TRUE))
+    cells <- c(stata_ad_cnum(c$b, cx), stata_ad_cnum(c$se, cx), stata_ad_tnum(c$t, cx, 2, TRUE), stata_ad_tnum(c$p, cx, 3, TRUE))
     if (!noci) cells <- c(cells, stata_ad_cnum(c$ll, cx), stata_ad_cnum(c$ul, cx))
     if (!nostars) cells <- c(cells, stata_ad_stars(c$p, levels))
     rows[[length(rows) + 1L]] <- stata_ad_named(name, cells)
@@ -1809,10 +2087,13 @@ stata_ad_nest <- function(doc, file, d, e, spec, cx, title, notes, column, repla
     st <- list(file = file, block = block, models = list(), rep = rep,
                title = if (is.null(title)) "Regression results" else title,
                stars = stata_ad_star_levels(spec$setstars), dec = cx$dec, tzok = cx$tzok,
-               label = isTRUE(cx$label), notes = character(0))
+               label = isTRUE(cx$label), notes = character(0), dect = cx$dect, numfmt = stata_ad$nf)
   } else {
     st <- stata_ad$nest
     if (!is.null(title)) st$title <- title
+    # number rules given with a later model join the table's
+    st$numfmt <- stata_ad_numfmt_merged(st$numfmt, stata_ad$nf)
+    if (!is.null(cx$dect)) st$dect <- cx$dect
   }
   if (!is.null(notes)) st$notes <- c(st$notes, notes)
   st$models[[length(st$models) + 1L]] <- model
@@ -1836,8 +2117,9 @@ stata_ad_nested_table <- function(d, n, cx) {
   }
   cons <- vapply(order, function(c) !nzchar(c$eq) && c$term == "_cons", TRUE)
   order <- c(order[!cons], order[cons])
-  cn <- list(dec = n$dec, tzok = n$tzok, label = n$label, abb = cx$abb, intercept = cx$intercept)
-  num <- function(x) stata_ad_number(x, n$dec, n$tzok)
+  cn <- list(dec = n$dec, tzok = n$tzok, label = n$label, abb = cx$abb, intercept = cx$intercept, dect = n$dect)
+  num <- function(x) stata_ad_mark(x, n$dec, n$tzok)
+  tnum <- function(x) stata_ad_tnum(x, cn, n$dec, n$tzok)
   t <- stata_ad_new_table(n$title, 2L, "nest")
   width <- length(n$models)
   rows <- list(stata_ad_row(c(list(stata_ad_cell("")), lapply(seq_len(width), function(k) stata_ad_cell(paste0("(", k, ")"))))),
@@ -1861,8 +2143,8 @@ stata_ad_nested_table <- function(d, n, cx) {
       if (!is.null(x) && stata_ad_shown(x)) {
         coef_row <- c(coef_row, paste0(num(x$b), stata_ad_stars(x$p, n$stars)))
         below_row <- c(below_row, switch(n$rep,
-          se = paste0("(", num(x$se), ")"), t = paste0("(", num(x$t), ")"),
-          p = paste0("(", stata_ad_number(x$p, 3, TRUE), ")"), ci = paste0("[", num(x$ll), ", ", num(x$ul), "]")))
+          se = paste0("(", tnum(x$se), ")"), t = paste0("(", tnum(x$t), ")"),
+          p = paste0("(", stata_ad_tnum(x$p, cn, 3, TRUE), ")"), ci = paste0("[", num(x$ll), ", ", num(x$ul), "]")))
       } else {
         coef_row <- c(coef_row, "")
         below_row <- c(below_row, "")
@@ -1896,7 +2178,7 @@ stata_ad_nested_table <- function(d, n, cx) {
     t = "t-values are in parentheses", p = "p-values are in parentheses",
     ci = sprintf("Confidence intervals are reported in brackets at %s%%", stata_ad_number(if (is.null(first)) 95 else first$level, 2, FALSE))),
     stata_ad_star_note(n$stars), n$notes)
-  t
+  stata_ad_nf_table(n$numfmt, t)
 }
 
 # the coefficients a wide table shows: the first equation's, without base
@@ -1946,9 +2228,12 @@ stata_ad_wide <- function(doc, file, d, e, spec, cx, title, row, replace) {
                  w <- strsplit(stata_ad_trim(spec$cnames), "[[:space:]]+")[[1]]
                  w[nzchar(w)]
                },
-               dec = cx$dec, tzok = cx$tzok, title = if (is.null(title)) "Regression results" else title)
+               dec = cx$dec, tzok = cx$tzok, title = if (is.null(title)) "Regression results" else title,
+               dect = cx$dect, numfmt = stata_ad$nf)
   } else {
     st <- stata_ad$wide
+    st$numfmt <- stata_ad_numfmt_merged(st$numfmt, stata_ad$nf)
+    if (!is.null(cx$dect)) st$dect <- cx$dect
   }
   for (s in stat_list) if (s != "r2" && !(s %in% st$stats)) st$stats <- c(st$stats, s)
   linear <- !is.null(stata_ad_e_has(e, "df_r"))
@@ -1970,15 +2255,18 @@ stata_ad_wide <- function(doc, file, d, e, spec, cx, title, row, replace) {
 }
 
 stata_ad_wide_table <- function(d, w, cx) {
-  cw <- list(dec = w$dec, tzok = w$tzok, label = cx$label, abb = cx$abb, intercept = cx$intercept)
-  num <- function(x) stata_ad_number(x, w$dec, w$tzok)
+  cw <- list(dec = w$dec, tzok = w$tzok, label = cx$label, abb = cx$abb, intercept = cx$intercept, dect = w$dect)
+  num <- function(x) stata_ad_mark(x, w$dec, w$tzok)
   order <- character(0)
   for (r in w$rows) for (c in r$coefs) if (c$name != "_cons" && !(c$name %in% order)) order <- c(order, c$name)
   if (any(vapply(w$rows, function(r) any(vapply(r$coefs, function(c) c$name == "_cons", TRUE)), TRUE))) order <- c(order, "_cons")
   side <- !is.null(w$under) && w$under[["side"]]
   below <- !is.null(w$under) && !w$under[["side"]]
   label <- if (!is.null(w$under) && w$under[["t"]]) "t" else "se"
-  wrap <- function(x) if (w$bracket) paste0("[", num(x), "]") else paste0("(", num(x), ")")
+  wrap <- function(x) {
+    v <- stata_ad_tnum(x, cw, w$dec, w$tzok)
+    if (w$bracket) paste0("[", v, "]") else paste0("(", v, ")")
+  }
   head <- list(stata_ad_cell("", "left"))
   for (k in seq_along(order)) {
     shown <- if (!is.null(w$cnames) && k <= length(w$cnames)) w$cnames[k] else stata_ad_term_name(d, order[k], cw)
@@ -2025,7 +2313,7 @@ stata_ad_wide_table <- function(d, w, cx) {
     if (below) rows[[length(rows) + 1L]] <- stata_ad_named(if (w$notse) "" else label, second)
   }
   t$rows <- rows
-  t
+  stata_ad_nf_table(w$numfmt, t)
 }
 
 # the table as text, for the Results
@@ -2052,6 +2340,39 @@ stata_ad_show <- function(t) {
   cat(rule, "\n", sep = "")
 }
 
+# the table as asdocx shows it after writing it (StatCraft's
+# report::numbered_lines): every row and column numbered, so c3_dec() and
+# the like can name a column; columns left-aligned, a cell spanning
+# several columns in the first of them
+stata_ad_numbered <- function(t) {
+  cols <- stata_ad_columns(t)
+  grid <- lapply(t$rows, function(r) {
+    out <- rep("", cols)
+    at <- 1
+    for (cl in r$cells) {
+      if (at <= cols) out[at] <- stata_ad_plain(cl$text)
+      at <- at + max(cl$span, 1)
+    }
+    out
+  })
+  widths <- nchar(as.character(seq_len(cols)))
+  for (r in grid) widths <- pmax(widths, stata_ad_nchar(r))
+  label <- max(nchar(as.character(length(t$rows))), 1)
+  line <- function(first, cells) {
+    s <- paste0(strrep(" ", label - nchar(first)), first, " |")
+    for (k in seq_len(cols)) s <- paste0(s, "  ", cells[k], strrep(" ", widths[k] - stata_ad_nchar(cells[k])))
+    sub(" +$", "", s)
+  }
+  rule <- paste0(strrep("-", label), "-+", strrep("-", sum(widths + 2)))
+  title <- gsub("\n", " ", paste(vapply(t$title, `[[`, "", "text"), collapse = ""), fixed = TRUE)
+  out <- c(sub(" +$", "", paste0("Table: ", stata_ad_trim(title))), line("", as.character(seq_len(cols))), rule)
+  for (i in seq_along(grid)) {
+    out <- c(out, line(as.character(i), grid[[i]]))
+    if (t$header > 0 && i == t$header) out <- c(out, rule)
+  }
+  c(out, rule)
+}
+
 # under by: the first group's line alone replaces the file
 stata_ad_by_start <- function() {
   stata_ad$by_first <- TRUE
@@ -2064,11 +2385,12 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
                           title = NULL, fs = NULL, font = NULL, dec = NULL, tzok = NULL, label = FALSE,
                           abb = NULL, fhc = c(bold = FALSE, italic = FALSE), fhr = c(bold = FALSE, italic = FALSE),
                           notes = NULL, rowappend = FALSE, by = NULL, row = NULL, row_title = NULL,
-                          show = FALSE, quiet = FALSE, fit = NULL, look = NULL) {
-  o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok))
+                          show = FALSE, quiet = FALSE, fit = NULL, look = NULL, dect = NULL, num = NULL) {
+  o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok, dect = dect))
+  stata_ad$nf <- stata_ad_numfmt(stata_ad_num_lasting(asdocx, num))
   look <- stata_ad_look(asdocx, look)
   cx <- list(dec = if (is.null(o$dec)) 3 else o$dec, tzok = isTRUE(o$tzok), label = label, abb = abb,
-             intercept = asdocx)
+             intercept = asdocx, dect = o$dect, format = stata_ad$nf$format)
   if (!is.null(by)) {
     replace <- replace && isTRUE(stata_ad$by_first)
     stata_ad$by_first <- FALSE
@@ -2116,7 +2438,7 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
       if (!is.null(notes)) t$notes <- c(t$notes, notes)
       add(t)
     }
-    if (show && !quiet) stata_ad_show(t)
+    if (show && !quiet) stata_ad_show(stata_ad_nf_table(stata_ad$nf, t))
   }
   stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet, look)
 }

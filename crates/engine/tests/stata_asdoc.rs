@@ -20,6 +20,10 @@
 //!   breaks before and after what a line adds or adds to, under asdoc and
 //!   asdocx (whose page options last); every file must equal
 //!   `stata_asdoc/page/`.
+//! - `num.do` (P2C.17e) shows numbers by column and format: `c#_dec()`,
+//!   `c#_tzok`, `c#_disfmt()`, `format(%fmt)` and `dect()`, under asdoc and
+//!   asdocx (whose rules last); every file must equal `stata_asdoc/num/`,
+//!   and asdocx's numbered tables on the screen must be StatCraft's.
 //! - The writers' own table options (`tables.do`, headings and rules of
 //!   later phases) are checked on a document built here in R, cell by
 //!   cell, and written in all six formats, which must equal
@@ -453,6 +457,101 @@ fn page_setup_is_statcrafts_byte_for_byte() {
         }
     }
     for f in ["p1.md", "p2.md", "p3.md", "p4.md"] {
+        if work.join(f).exists() {
+            wrong.push(format!("{f} was written"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Two of the tables StatCraft's asdocx showed for `num.do` with their
+/// rows and columns numbered (its log, statcraft@17188c5).
+const NUM_SHOWN: [&str; 2] = [
+    "Table: Two-sample t test
+  |  1         2     3     4       5       6       7       8        9
+--+------------------------------------------------------------------------
+1 |  Variable  Obs1  Obs2  Mean1   Mean2   dif     St Err  t value  p value
+--+------------------------------------------------------------------------
+2 |  x1        18    18    5.5162  4.5143  1.0019  0.7730  1.296    0.204
+--+------------------------------------------------------------------------
+",
+    "Table: Descriptive Statistics
+  |  1         2    3     4          5        6
+--+--------------------------------------------------
+1 |  Variable  Obs  Mean  Std. Dev.  Min      Max
+--+--------------------------------------------------
+2 |  y         36   4.86  2.953      -1.8240  13.7280
+--+--------------------------------------------------
+",
+];
+
+#[test]
+fn number_formats_are_statcrafts_byte_for_byte() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("num.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/num.do is missing");
+    let (work, folder) = work_folder("num");
+    let mut wrong = Vec::new();
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
+        Err(why) => wrong.push(format!("num.do: {why}")),
+        Ok(printed) => {
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            if opened != lines {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {lines} expected:\n{printed}"
+                ));
+            }
+            // asdocx numbers the table each line wrote, asdoc does not; the
+            // text line wrote none
+            let shown = printed.lines().filter(|l| l.starts_with("Table: ")).count();
+            if shown != 7 {
+                wrong.push(format!("{shown} numbered tables, 7 expected:\n{printed}"));
+            }
+            for want in NUM_SHOWN {
+                if !printed.replace("\r\n", "\n").contains(want) {
+                    wrong.push(format!("not shown:\n{want}\nin:\n{printed}"));
+                }
+            }
+            compare_folder("num", &work, 6, &mut wrong);
+            webr_script("num", &folder, &sent, &mut wrong);
+        }
+    }
+    // a format that is not a number format is r(120), a c#_dec() that is
+    // not a number r(198), with StatCraft's message, before the command runs
+    for (line, message, rc) in [
+        (
+            "asdoc sum x, format(%zz) save(n1.md)",
+            "invalid %format %zz",
+            "r(120)",
+        ),
+        (
+            "asdoc sum x, c3_disfmt(%9s) save(n2.md)",
+            "invalid %format %9s",
+            "r(120)",
+        ),
+        (
+            "asdocx, text(a) c2_dec(x) save(n3.md)",
+            "option c2_dec() takes a whole number",
+            "r(198)",
+        ),
+    ] {
+        let code = format!("clear\nset obs 2\ngen x = _n\n{line}\n");
+        match run_dofile(&mut e, &folder, &code, &mut String::new()) {
+            Ok(printed) => wrong.push(format!("{line}: ran\n{printed}")),
+            Err(why) => {
+                if !why.contains(message) || !why.contains(rc) || why.contains("Variable |") {
+                    wrong.push(format!("{line}: {why}"));
+                }
+            }
+        }
+    }
+    for f in ["n1.md", "n2.md", "n3.md"] {
         if work.join(f).exists() {
             wrong.push(format!("{f} was written"));
         }

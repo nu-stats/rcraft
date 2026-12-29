@@ -48,6 +48,16 @@
 //! A value asdoc does not take is Stata's r(198), with StatCraft's
 //! message, before the command runs. Under asdocx all but `pagebreak()`
 //! last for the session, as in StatCraft (`sticky.rs`).
+//!
+//! P2C.17e: numbers (StatCraft's `numfmt.rs`, P5.6c): `c#_dec()`,
+//! `c#_tzok` and `c#_disfmt(%fmt)` for one column (column 1 is the row
+//! names), `format(%fmt)` for every number, `dect()` for the places of t
+//! values, p values and standard errors. Each number goes into its cell as
+//! a mark that the helper turns into text by its column's rules when the
+//! table is done. A format that is not a number format is Stata's r(120),
+//! a `c#_dec()` that is not a number r(198), as in StatCraft, before the
+//! command runs. Under asdocx they last for the session, and each line
+//! shows the table it wrote with its rows and columns numbered.
 
 use super::{no, Command, Out, Session, Untranslated};
 use crate::expr_r::{r_number, r_text};
@@ -110,6 +120,13 @@ impl Session {
         }
         let g = Given(&given);
         let common = common_args(&g, cmd)?;
+        let numbers = match number_args(&g) {
+            Ok(n) => n,
+            Err((why, rc)) => {
+                stata_error_rc(&why, rc, out);
+                return Ok(());
+            }
+        };
         let look = match look_args(&g) {
             Ok(look) => look,
             Err(why) => {
@@ -121,6 +138,7 @@ impl Session {
         // row(), or a line for each group of a by prefix: the line of tables
         if g.has("row", 3) || self.asdoc_by {
             let mut args = common.args;
+            args.extend(numbers);
             if let Some(row) = g.arg("row", 3) {
                 args.push(format!("row = {}", r_text(&row)));
                 if let Some(title) = g.arg("title", 5) {
@@ -147,7 +165,11 @@ impl Session {
             common.fs,
             common.font,
             common.numbers,
-            look.iter().map(|a| format!(", {a}")).collect::<String>(),
+            numbers
+                .iter()
+                .chain(&look)
+                .map(|a| format!(", {a}"))
+                .collect::<String>(),
         ));
         Ok(())
     }
@@ -207,7 +229,15 @@ impl Session {
             }
         }
         let common = common_args(&g, cmd)?;
-        // page setup is checked before the command runs, as in StatCraft
+        // the number rules and page setup are checked before the command
+        // runs, in StatCraft's order
+        let numbers = match number_args(&g) {
+            Ok(n) => n,
+            Err((why, rc)) => {
+                stata_error_rc(&why, rc, out);
+                return Ok(());
+            }
+        };
         let look = match look_args(&g) {
             Ok(look) => look,
             Err(why) => {
@@ -265,6 +295,7 @@ impl Session {
         }
         let cmd_opts = Given(&theirs);
         let mut args = common.args;
+        args.extend(numbers);
         if regression {
             args.push(format!("fit = {}", self.asdoc_fit(&g, &cmd_opts, wide)?));
         } else {
@@ -668,7 +699,6 @@ const OWN: &[(&str, usize)] = &[
 
 /// asdoc's options of later phases, with the phase that brings them.
 const LATER_OWN: &[(&str, usize, &str)] = &[
-    ("dect", 4, "P2C.17e"),
     ("keeprow", 7, "P2C.17h"),
     ("eform", 5, "P2C.17h"),
     ("hlines", 6, "P2C.17g"),
@@ -724,9 +754,7 @@ fn is_format_option(o: &Opt) -> bool {
 /// An option of asdoc's that a later phase builds: the line is refused.
 fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
     for o in g.0 {
-        let phase = if column_option(&o.name) || is_format_option(o) {
-            Some("P2C.17e")
-        } else if is_style(o) {
+        let phase = if is_style(o) {
             Some("P2C.17f")
         } else {
             LATER_OWN
@@ -757,6 +785,8 @@ fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
             && !o.is("contents", 1)
             && !o.is("row", 3)
             && !o.is("column", 3)
+            && !column_option(&o.name)
+            && !is_format_option(o)
             && (o.is("by", 2) || !OWN.iter().any(|(full, min)| o.is(full, *min)))
         {
             return Err(no(format!(
@@ -770,10 +800,98 @@ fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
 
 /// Stata's error for a line, as StatCraft gives it: R stops with it.
 fn stata_error(why: &str, out: &mut Out) {
+    stata_error_rc(why, 198, out);
+}
+
+fn stata_error_rc(why: &str, rc: u32, out: &mut Out) {
     out.line(format!(
         "stop({}, call. = FALSE)",
-        r_text(&format!("{why} (Stata: r(198))"))
+        r_text(&format!("{why} (Stata: r({rc}))"))
     ));
+}
+
+/// Whether `f` is a number display format as StatCraft's
+/// `Format::parse` reads one (`%9.3f`, `%-12.2fc`, `%09.0g`, `%9,2f`,
+/// `%10.4e`): what `format()` and `c#_disfmt()` take.
+fn number_format(f: &str) -> bool {
+    let Some(body) = f.strip_prefix('%') else {
+        return false;
+    };
+    let body = body.strip_prefix('-').unwrap_or(body);
+    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+    let Some(width) = body.get(..digits).and_then(|w| w.parse::<usize>().ok()) else {
+        return false;
+    };
+    if width == 0 || width > 2045 {
+        return false;
+    }
+    let Some(rest) = body.get(digits..).and_then(|r| r.strip_prefix(['.', ','])) else {
+        return false;
+    };
+    let places = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let Some(dec) = rest.get(..places).and_then(|d| d.parse::<usize>().ok()) else {
+        return false;
+    };
+    if dec >= width.max(1) && dec > 0 {
+        return false;
+    }
+    matches!(rest.get(places..), Some("g" | "f" | "e" | "gc" | "fc"))
+}
+
+/// Places as StatCraft reads them: `(d.max(0) as usize).min(20)`.
+fn places(d: f64) -> f64 {
+    if d.is_nan() {
+        0.0
+    } else {
+        d.clamp(0.0, 20.0).trunc()
+    }
+}
+
+/// The number rules of a line (P2C.17e, StatCraft's `NumFmt::from_opts`):
+/// `num = list(format = "%9.2f", c3_dec = 2, c5_tzok = TRUE, c4_disfmt =
+/// "%9.4e")` and `dect = 4` (NA when typed without a number, which under
+/// asdocx replaces a lasting one), or Stata's error and its code.
+fn number_args(g: &Given) -> Result<Vec<String>, (String, u32)> {
+    let bad_format = |f: &str| (format!("invalid %format {f}"), 120);
+    let mut num = Vec::new();
+    for o in g.0 {
+        let arg = o.arg.as_deref().unwrap_or("").trim();
+        if is_format_option(o) {
+            if !number_format(arg) {
+                return Err(bad_format(arg));
+            }
+            num.push(format!("format = {}", r_text(arg)));
+            continue;
+        }
+        if !column_option(&o.name) {
+            continue;
+        }
+        if o.name.ends_with("_dec") {
+            let d = arg
+                .parse::<f64>()
+                .map_err(|_| (format!("option {}() takes a whole number", o.name), 198))?;
+            num.push(format!("{} = {}", o.name, r_number(places(d))));
+        } else if o.name.ends_with("_tzok") {
+            num.push(format!("{} = TRUE", o.name));
+        } else {
+            if !number_format(arg) {
+                return Err(bad_format(arg));
+            }
+            num.push(format!("{} = {}", o.name, r_text(arg)));
+        }
+    }
+    let mut out = Vec::new();
+    if !num.is_empty() {
+        out.push(format!("num = list({})", num.join(", ")));
+    }
+    if g.has("dect", 4) {
+        let d = g
+            .arg("dect", 4)
+            .and_then(|a| a.trim().parse::<f64>().ok())
+            .map_or_else(|| "NA".to_string(), |d| r_number(places(d)));
+        out.push(format!("dect = {d}"));
+    }
+    Ok(out)
 }
 
 /// Page setup and the look of what a line adds (P2C.17d, StatCraft's
@@ -1202,7 +1320,7 @@ asdocx sum x, keeprow(2)");
             "{out:?}"
         );
         assert!(at(10).contains("look = list(landscape = TRUE)"), "{out:?}");
-        assert!(at(11).contains("(P2C.17e)"), "{out:?}");
+        assert!(at(11).contains("num = list(c3_dec = 2)"), "{out:?}");
         assert!(at(12).contains("(P2C.17f)"), "{out:?}");
         assert!(at(13).starts_with("NOT: "), "{out:?}");
         assert!(at(14).contains("(P2C.17h)"), "{out:?}");
@@ -1351,6 +1469,78 @@ asdoc sum x");
             );
         }
         assert!(!at(14).contains("look"), "{out:?}");
+    }
+
+    /// Number rules (P2C.17e): `num` and `dect` for the helper, StatCraft's
+    /// r(120) and r(198) before the command runs.
+    #[test]
+    fn number_rules_go_to_the_helper() {
+        let out = r("use d
+asdoc sum x, c3_dec(2.7) c4_tzok c2_disfmt(%9.4e) format( %12.2fc ) c5_dec(-1) c6_dec(99)
+asdocx, text(a) format(%-9,3f) dect
+asdoc reg y x, nest dect(4)
+asdoc table g, c(mean x) format(%9.1f)
+asdoc sum x, format(%9s)
+asdoc sum x, c2_disfmt(%td)
+asdoc sum x, c2_dec(two)
+asdoc sum x, format(%0.2f)
+asdoc sum x, format(%3.3f) c2_dec");
+        let at = |k: usize| out.get(k).cloned().unwrap_or_default();
+        assert!(
+            at(1).contains(
+                "num = list(c3_dec = 2, c4_tzok = TRUE, c2_disfmt = \"%9.4e\", format = \"%12.2fc\", c5_dec = 0, c6_dec = 20)"
+            ) && at(1).contains("stata_summarize("),
+            "{out:?}"
+        );
+        assert!(
+            at(2).contains("stata_ad_text_line(TRUE, ")
+                && at(2).contains(", num = list(format = \"%-9,3f\"), dect = NA)"),
+            "{out:?}"
+        );
+        assert!(
+            at(3).contains("mode = \"nest\"") && at(3).contains("dect = 4"),
+            "{out:?}"
+        );
+        assert!(
+            at(4).contains("stata_ad_t_table(") && at(4).contains("num = list(format = \"%9.1f\")"),
+            "{out:?}"
+        );
+        let stops = [
+            ("invalid %format %9s", "r(120)"),
+            ("invalid %format %td", "r(120)"),
+            ("option c2_dec() takes a whole number", "r(198)"),
+            ("invalid %format %0.2f", "r(120)"),
+            ("invalid %format %3.3f", "r(120)"),
+        ];
+        for (k, (why, rc)) in stops.iter().enumerate() {
+            let line = at(5 + k);
+            assert!(
+                line.starts_with("stop(\"")
+                    && line.contains(why)
+                    && line.contains(&format!("(Stata: {rc})"))
+                    && !line.contains("stata_summarize"),
+                "{why}: {out:?}"
+            );
+        }
+        for (f, ok) in [
+            ("%9.3f", true),
+            ("%-12.2fc", true),
+            ("%09.0g", true),
+            ("%9,2f", true),
+            ("%10.4e", true),
+            ("%12.3gc", true),
+            ("%9.3ec", false),
+            ("%~9.2f", false),
+            ("%9f", false),
+            ("%9.f", false),
+            ("%2046.2f", false),
+            ("%9.9f", false),
+            ("%1.0f", true),
+            ("9.2f", false),
+            ("%9s", false),
+        ] {
+            assert_eq!(number_format(f), ok, "{f}");
+        }
     }
 
     #[test]
