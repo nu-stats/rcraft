@@ -31,6 +31,20 @@ Guide {
              runs. Under asdocx all of these but pagebreak last for the session.",
         ),
         p(
+            "Numbers",
+            "Each number goes into its table as a mark and is written by its column's \
+             rules when the table is done (column 1 is the row names): c#_dec() sets the \
+             places of column #, c#_tzok keeps its trailing zeros, c#_disfmt(%fmt) gives it \
+             a display format; format(%fmt), such as %9.3f, %12.2fc or %9.3g, sets every \
+             other number (counts stay whole); dect() sets the places of t values, p values \
+             and standard errors, which format() leaves alone. A nested or wide table keeps \
+             the rules given with each model. A format that is not a number format stops \
+             the line (Stata: r(120)), a c#_dec() that is not a number too (r(198)), before \
+             the command runs. Under asdocx they last for the session, each by its own \
+             name, and each line shows the table it wrote with its rows and columns \
+             numbered, to pick the # of c#_dec().",
+        ),
+        p(
             "Tables",
             "asdoc in front of summarize (detail, stat(), by(), under bysort), tabstat, \
              correlate and pwcorr (star(), sig, nonum), tabulate one- and two-way and tab1 \
@@ -66,8 +80,7 @@ Guide {
         p(
             "Not yet",
             "asdoc in front of other models, factor variables, eform and keeprow() \
-             (P2C.17h) or of other commands; column formats \
-             (c#_dec(), format(), dect()), headings (title, h1 to h9) and linebreak, rules \
+             (P2C.17h) or of other commands; headings (title, h1 to h9) and linebreak, rules \
              (hlines() and the rest), and asdocx setdefaults, resetfmt and \
              collect. A line that uses them is not translated.",
         ),
