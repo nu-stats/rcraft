@@ -37,9 +37,7 @@
 //! under `bysort`) and `wide` (one model per row, with `t()`, `se()`,
 //! `stars`, `bracket`, `notse`, `nor2`, `stat()`, `cnames()`, `add()`,
 //! `newtable`, `end`); `noci`, `nostars` and `setstars()`. The numbers come
-//! from `stata_e`. Factor variables, other models, `eform` and `keeprow()`
-//! come in P2C.17h; saved defaults and the rest in later phases, so those
-//! lines are not translated yet.
+//! from `stata_e`.
 //!
 //! P2C.17f: text (StatCraft's `text.rs`, P5.6d): `h1`–`h9` (or
 //! `heading1`–`heading9`) make the line's `text()` a heading and a bare
@@ -64,6 +62,18 @@
 //! a `c#_dec()` that is not a number r(198), as in StatCraft, before the
 //! command runs. Under asdocx they last for the session, and each line
 //! shows the table it wrote with its rows and columns numbered.
+//!
+//! P2C.17h: tables of any model (StatCraft's `fit.rs`, P5.6f): any
+//! estimation command, read from e(b) and e(V) with the intervals of the
+//! r(table) it left; `margins` and `pwcompare` from r(b) and r(V) (and
+//! their `_vs` results); `mean`, `proportion`, `ratio` and `total` as a
+//! table of estimates. Factor variables under a heading row, their levels
+//! by value label (`g (Reference: one)` in nested tables), interactions as
+//! "g two × x", `eform` (the column named Odds ratio, IRR, RRR or exp(b)),
+//! and `keeprow()`, which keeps the header and the rows named and adds the
+//! rows of later lines to that table. e() is noted before the command runs:
+//! a command that fitted nothing gets StatCraft's line saying so and no
+//! table.
 
 use super::{no, Command, Out, Session, Untranslated};
 use crate::expr_r::{r_number, r_text};
@@ -180,15 +190,10 @@ impl Session {
                 .map(|k| k.name.clone())
                 .unwrap_or_else(|| word.to_string()),
         };
-        let regression = REGRESSIONS.contains(&name.as_str());
+        let regression = fits(&name);
         if !TABLES.contains(&name.as_str()) && !regression {
-            let phase = if super::MODELS.contains(&name.as_str()) {
-                " (P2C.17h)"
-            } else {
-                ""
-            };
             return Err(no(format!(
-                "{cmd} {name} (a table of its results) is not translated yet{phase}"
+                "{cmd} {name} (a table of its results) is not translated yet"
             )));
         }
         let all = options(opt_text);
@@ -261,12 +266,6 @@ impl Session {
         if inner.parts.weight.is_some() {
             return Err(no(format!("{cmd} with weights is not translated yet")));
         }
-        // factor variables and interactions: their rows come with P2C.17h
-        if regression && inner.parts.main.contains(['.', '#']) {
-            return Err(no(format!(
-                "{cmd} {name} with factor variables is not translated yet (P2C.17h)"
-            )));
-        }
         self.helpers.insert("stata_asdoc");
         // a file asdoc cannot write stops the line before the command runs
         if let Some(save) = g.arg("save", 4) {
@@ -275,15 +274,29 @@ impl Session {
                 r_text(save.trim().trim_matches('"'))
             ));
         }
+        // e() as it stood, to tell whether the command fitted a model
+        if regression {
+            out.line("stata_ad_before()");
+        }
         // `wmat` and `table` are asdoc's own: nothing to run
         if name != "wmat" && name != "table" {
-            self.dispatch(&inner, out)?;
+            // as a line of its own, so what it leaves (e(), r(), e(sample),
+            // the rows) is kept track of as after the command typed alone
+            let code = self.command_inner(&inner)?;
+            if !code.code.is_empty() {
+                out.line(code.code);
+            }
+            out.caveats.extend(code.caveats);
+            out.packages.extend(code.packages);
         }
         let cmd_opts = Given(&theirs);
         let mut args = common.args;
         args.extend(numbers);
         if regression {
-            args.push(format!("fit = {}", self.asdoc_fit(&g, &cmd_opts, wide)?));
+            args.push(format!(
+                "fit = {}",
+                self.asdoc_fit(&name, &g, &cmd_opts, wide)?
+            ));
         } else {
             let build = self.asdoc_build(&name, &inner, main, &g, &cmd_opts, tabstat_stats, out)?;
             args.push(format!("build = function(cx) {build}"));
@@ -299,6 +312,9 @@ impl Session {
         }
         if let Some(n) = g.arg("notes", 5) {
             args.push(format!("notes = {}", r_text(&n)));
+        }
+        if let Some(k) = g.arg("keeprow", 7) {
+            args.push(format!("keeprow = {}", r_text(&k)));
         }
         for (opt, arg) in [("fhc", "fhc"), ("fhr", "fhr")] {
             if g.has(opt, 3) {
@@ -349,6 +365,7 @@ impl Session {
     /// that shape it. The numbers come from `stata_e`.
     fn asdoc_fit(
         &mut self,
+        name: &str,
         g: &Given,
         cmd_opts: &Given,
         wide: bool,
@@ -361,7 +378,11 @@ impl Session {
         } else {
             "detail"
         };
-        let mut parts = vec![format!("mode = {}", r_text(mode)), format!("data = {d}")];
+        let mut parts = vec![
+            format!("mode = {}", r_text(mode)),
+            format!("name = {}", r_text(name)),
+            format!("data = {d}"),
+        ];
         // level(): the command's, 10 to 99.99 (StatCraft's level_option)
         if let Some(l) = cmd_opts
             .arg("level", 1)
@@ -381,7 +402,13 @@ impl Session {
                 parts.push(format!("{opt} = TRUE"));
             }
         }
-        for (opt, min) in [("stars", 5), ("bracket", 7), ("notse", 5), ("nor2", 4)] {
+        for (opt, min) in [
+            ("stars", 5),
+            ("bracket", 7),
+            ("notse", 5),
+            ("nor2", 4),
+            ("eform", 5),
+        ] {
             if g.has(opt, min) {
                 parts.push(format!("{opt} = TRUE"));
             }
@@ -600,9 +627,18 @@ const TABLES: &[&str] = &[
     "table",
 ];
 
-/// The estimation commands asdoc makes a regression table of (P2C.17c):
-/// StatCraft's base six. Tables of any other model come with P2C.17h.
-const REGRESSIONS: &[&str] = &["regress", "logit", "logistic", "probit", "poisson", "nbreg"];
+/// The commands asdoc makes a table of coefficients from (P2C.17h,
+/// StatCraft's `fit.rs`): every estimation command, whose e(b) and e(V) the
+/// helper reads once it ran, `mean`, `proportion`, `ratio` and `total`,
+/// and `margins` and `pwcompare`, whose r(b) and r(V) it reads. A command
+/// that leaves none says so and adds no table, as in StatCraft.
+fn fits(name: &str) -> bool {
+    super::MODELS.contains(&name)
+        || matches!(
+            name,
+            "mean" | "proportion" | "prop" | "ratio" | "total" | "margins" | "pwcompare"
+        )
+}
 
 /// asdoc's options for regression tables alone (nested and wide).
 const REGRESSION_OWN: &[(&str, usize)] = &[
@@ -685,8 +721,6 @@ const OWN: &[(&str, usize)] = &[
 
 /// asdoc's options of later phases, with the phase that brings them.
 const LATER_OWN: &[(&str, usize, &str)] = &[
-    ("keeprow", 7, "P2C.17h"),
-    ("eform", 5, "P2C.17h"),
     ("hlines", 6, "P2C.17g"),
     ("hlines_style", 12, "P2C.17g"),
     ("hrend_style", 11, "P2C.17g"),
@@ -751,7 +785,7 @@ fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
         }
         // a regression's options with another command, and rnames() or
         // cnames() where neither a matrix nor a regression takes them
-        let regression = REGRESSIONS.contains(&name);
+        let regression = fits(name);
         let misplaced = (!regression && REGRESSION_OWN.iter().any(|(full, min)| o.is(full, *min)))
             || (o.is("rnames", 6) && name != "wmat")
             || (o.is("cnames", 6) && name != "wmat" && !regression);
@@ -1326,19 +1360,20 @@ asdocx sum x, keeprow(2)");
             "{out:?}"
         );
         assert!(
-            at(9).contains("fit = list(mode = \"nest\", data = d)"),
+            at(9).contains("fit = list(mode = \"nest\", name = \"regress\", data = d)"),
             "{out:?}"
         );
         assert!(at(10).contains("look = list(landscape = TRUE)"), "{out:?}");
         assert!(at(11).contains("num = list(c3_dec = 2)"), "{out:?}");
         assert!(at(12).contains("style = 2"), "{out:?}");
         assert!(at(13).starts_with("NOT: "), "{out:?}");
-        assert!(at(14).contains("(P2C.17h)"), "{out:?}");
+        assert!(at(14).contains("keeprow = \"2\""), "{out:?}");
     }
 
     /// A regression runs as typed, then the helper reads `stata_e`: the
     /// detailed, nested or wide table with its options; factor variables,
-    /// other models and the options of later phases are refused.
+    /// any model, `eform` and `keeprow()` (P2C.17h). e() is noted first,
+    /// to tell whether the command fitted a model.
     #[test]
     fn regressions_go_to_the_helper() {
         let out = r("use d
@@ -1360,13 +1395,13 @@ asdoc reg y x1, nest keeprow(2)");
         );
         assert!(
             at(1).contains(
-                "fit = list(mode = \"detail\", data = d, level = 90, noci = TRUE, nostars = TRUE, setstars = \"*@.05\")"
+                "fit = list(mode = \"detail\", name = \"regress\", data = d, level = 90, noci = TRUE, nostars = TRUE, setstars = \"*@.05\")"
             ) && at(1).contains("dec = 2"),
             "{out:?}"
         );
         assert!(
             at(2).contains(
-                "fit = list(mode = \"nest\", data = d, reset = TRUE, rep = \"ci\", keep = \"x1 _cons\", drop = \"x2\", add = \"A, Yes\", cnames = \"M1\", stat = \"ll df_m\")"
+                "fit = list(mode = \"nest\", name = \"logit\", data = d, reset = TRUE, rep = \"ci\", keep = \"x1 _cons\", drop = \"x2\", add = \"A, Yes\", cnames = \"M1\", stat = \"ll df_m\")"
             ) && at(2).contains("title = \"T\"")
                 && at(2).contains("notes = \"N\""),
             "{out:?}"
@@ -1388,13 +1423,10 @@ asdoc reg y x1, nest keeprow(2)");
             "{out:?}"
         );
         assert!(
-            at(6).contains("NOT: ") && at(6).contains("(P2C.17h)"),
+            at(6).contains("stata_ad_before()") && at(6).contains("mode = \"detail\""),
             "{out:?}"
         );
-        assert!(
-            at(7).contains("NOT: ") && at(7).contains("(P2C.17h)"),
-            "{out:?}"
-        );
+        assert!(at(7).contains("eform = TRUE"), "{out:?}");
         assert!(
             at(8).starts_with("NOT: ") && at(8).contains("option nest"),
             "{out:?}"
@@ -1403,12 +1435,9 @@ asdoc reg y x1, nest keeprow(2)");
             at(9).starts_with("NOT: ") && at(9).contains("option rnames"),
             "{out:?}"
         );
+        assert!(at(10).contains("name = \"ologit\""), "{out:?}");
         assert!(
-            at(10).starts_with("NOT: ") && at(10).contains("(P2C.17h)"),
-            "{out:?}"
-        );
-        assert!(
-            at(11).starts_with("NOT: ") && at(11).contains("(P2C.17h)"),
+            at(11).contains("mode = \"nest\"") && at(11).contains("keeprow = \"2\""),
             "{out:?}"
         );
     }

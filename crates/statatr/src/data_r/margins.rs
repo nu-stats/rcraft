@@ -333,6 +333,7 @@ pub(super) const MARGINS_HELPER: &str = r##"stata_margins <- function(fit, data,
     }
     tab <- stata_coefs(m, Vm, df, level, label = what)
     return(invisible(list(b = m, V = Vm, table = tab, full_b = full_b, full_V = full_V, at = ats, df = df, level = level,
+                          title = if (any_effect) "Average marginal effects" else "Predictive margins",
                           at_vars = if (length(at)) names(at[[1]]) else character())))
   }
   # contrasts of the margins of one term: each level against the first (r.),
@@ -899,9 +900,16 @@ impl Session {
             // contrasts) with their variance, as a row vector and a matrix
             if let (Some(ec), false) = (&est_cmd, self.weighted_fit) {
                 out.line(format!(
-                    "stata_r <- list(N = sum(stata_esample), level = {}, cmd = \"margins\", est_cmd = {}, est_cmdline = stata_e$cmdline, b = local({{ mb <- if (is.null(stata_m$full_b)) stata_m$b else stata_m$full_b; matrix(mb, 1, dimnames = list(\"r1\", stata_margins_names(names(mb)))) }}), V = local({{ mv <- if (is.null(stata_m$full_V)) stata_m$V else stata_m$full_V; dimnames(mv) <- list(stata_margins_names(rownames(mv)), stata_margins_names(colnames(mv))); mv }}), table = stata_margins_table(stata_m))",
+                    "stata_r <- list(N = sum(stata_esample), level = {}, cmd = \"margins\", est_cmd = {}, est_cmdline = stata_e$cmdline, b = local({{ mb <- if (is.null(stata_m$full_b)) stata_m$b else stata_m$full_b; matrix(mb, 1, dimnames = list(\"r1\", stata_margins_names(names(mb)))) }}), V = local({{ mv <- if (is.null(stata_m$full_V)) stata_m$V else stata_m$full_V; dimnames(mv) <- list(stata_margins_names(rownames(mv)), stata_margins_names(colnames(mv))); mv }}), table = stata_margins_table(stata_m), title = stata_m$title{vcetype}){df_r}",
                     r_number(super::returned::percent(level)),
-                    r_text(ec)
+                    r_text(ec),
+                    // Stata's r(vcetype) and, with t statistics, r(df_r)
+                    vcetype = if unconditional {
+                        ""
+                    } else {
+                        ", vcetype = \"Delta-method\""
+                    },
+                    df_r = "\nif (is.finite(stata_m$df)) stata_r$df_r <- stata_m$df",
                 ));
                 self.r_new = Some((super::returned::R_MARGINS, "margins".into()));
                 // kept for marginsplot, which is translated after one at() and no terms

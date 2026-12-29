@@ -941,6 +941,9 @@ const HARMLESS: &[&str] = &[
 ];
 
 const LEAVE_DATA_ALONE: &[&str] = &[
+    // the command in an asdoc line is kept track of as a line of its own
+    "asdoc",
+    "asdocx",
     "distinct",
     "listcoef",
     "fitstat",
