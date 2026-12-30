@@ -95,6 +95,22 @@ Guide {
              Constant and asdocx Intercept.",
         ),
         p(
+            "Graphs",
+            "asdoc in front of a graph command (scatter, twoway, line, histogram, \
+             kdensity, graph bar, box, pie, matrix or combine, coefplot, marginsplot and \
+             the other graphs Stata mode draws) runs it as usual, then puts the graph in \
+             the document as a picture: in Word an inline picture in its own centred \
+             paragraph, in Rich Text a PNG in the file, in HTML and Markdown the PNG \
+             inline, in LaTeX a PNG beside the .tex (name_fig1.png, name_fig2.png ...) \
+             placed with \\includegraphics; Excel files leave it out. width() and \
+             height() give its size in pixels of 1/96 inch (8 to 16000, else Stata: \
+             r(198)); one given, the other follows a 5:3 shape; neither, 6 inches wide. \
+             The picture is drawn by R with png() at twice that size, so it looks like \
+             R's graphs, not StatCraft's; its size and place in the file are \
+             StatCraft's. width() and height() are asdoc's, so histogram's own width() \
+             cannot be given on an asdoc line.",
+        ),
+        p(
             "Not yet",
             "asdoc in front of other commands (more tables come later); rules \
              (hlines() and the rest), and asdocx setdefaults, resetfmt and \

@@ -33,6 +33,12 @@
 //!   variables and interactions, `eform`, `level()`, the robust note,
 //!   glm, tobit, ologit, `margins`, `pwcompare`, `mean`, `proportion` and
 //!   `keeprow()`; every file must equal `stata_asdoc/fit/`.
+//! - `graph.do` (P2C.17i) puts graphs in each format: scatter, twoway line,
+//!   histogram and graph bar at the default size, with `width()` and
+//!   `height()`, one of them alone, under asdoc and asdocx. R draws the
+//!   pictures, so each file must equal `stata_asdoc/graph/` with the
+//!   pictures' own bytes set aside, and each picture must be a whole PNG of
+//!   StatCraft's pixel size.
 //! - The writers' own table options (`tables.do`, headings and rules of
 //!   later phases) are checked on a document built here in R, cell by
 //!   cell, and written in all six formats, which must equal
@@ -247,6 +253,22 @@ fn compare_folder(folder: &str, work: &Path, at_least: usize, wrong: &mut Vec<St
 /// session (it carries asdocx's session settings), so webR runs each in a new
 /// one; how is in `plan/status.d/P2C.17w2.md`.
 fn webr_script(name: &str, folder: &str, sent: &str, wrong: &mut Vec<String>) {
+    webr_script_with(name, folder, sent, WEBR_SAME_BYTES, wrong);
+}
+
+/// The check `webr_script` ends with: every file byte for byte.
+const WEBR_SAME_BYTES: &str = r#"  same <- function(f, got, want) {
+    if (identical(got, want)) return(NULL)
+    n <- min(length(got), length(want))
+    at <- which(got[seq_len(n)] != want[seq_len(n)])[1L]
+    if (is.na(at)) at <- n + 1L
+    paste0(length(got), " bytes, StatCraft's ", length(want), "; first difference at byte ", at - 1L)
+  }
+"#;
+
+/// `webr_script` with its own check: R code defining `same(f, got, want)`,
+/// NULL when file `f` passes, else why not.
+fn webr_script_with(name: &str, folder: &str, sent: &str, check: &str, wrong: &mut Vec<String>) {
     let Some(out) = std::env::var_os("RCRAFT_WEBR_ASDOC") else {
         return;
     };
@@ -269,21 +291,16 @@ local({{
   root <- Sys.getenv("RCRAFT_ASDOC_ROOT", "/home/web_user")
   want_dir <- file.path(root, "expected", "{name}")
   bytes <- function(f) readBin(f, "raw", file.info(f)$size)
-  files <- sort(list.files(want_dir))
+{check}  files <- sort(list.files(want_dir))
   if (length(files) == 0L) cat("not written: no expected files in", want_dir, "
 ")
   for (f in files) {{
     want <- bytes(file.path(want_dir, f))
     if (!file.exists(f)) {{ cat("not written", f, "
 "); next }}
-    got <- bytes(f)
-    if (identical(got, want)) {{ cat("same", f, "
-"); next }}
-    n <- min(length(got), length(want))
-    at <- which(got[seq_len(n)] != want[seq_len(n)])[1L]
-    if (is.na(at)) at <- n + 1L
-    cat("differs ", f, ": ", length(got), " bytes, StatCraft's ", length(want),
-        "; first difference at byte ", at - 1L, "
+    why <- same(f, bytes(f), want)
+    if (is.null(why)) cat("same", f, "
+") else cat("differs ", f, ": ", why, "
 ", sep = "")
   }}
 }})
@@ -696,4 +713,373 @@ fn table_writers_are_statcrafts_byte_for_byte() {
     }
     let _ = std::fs::remove_dir_all(&work);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---- P2C.17i: graphs in the document. The picture's pixels are R's (StatCraft
+// draws its graphs itself), so a file is compared with the picture's own bytes
+// set aside; everything else must be StatCraft's, byte for byte.
+
+/// A PNG's pixel size, when `b` is a whole PNG: the signature, an IHDR
+/// chunk first and an IEND chunk last.
+fn png_size(b: &[u8]) -> Option<(u32, u32)> {
+    let sig = [0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+    let u32_at = |k: usize| -> Option<u32> {
+        b.get(k..k + 4)
+            .and_then(|x| <[u8; 4]>::try_from(x).ok())
+            .map(u32::from_be_bytes)
+    };
+    let iend = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
+    if !b.starts_with(&sig) || b.get(12..16) != Some(b"IHDR") || !b.ends_with(&iend) {
+        return None;
+    }
+    Some((u32_at(16)?, u32_at(20)?))
+}
+
+/// What stands for a picture's bytes in a compared file: its pixel size.
+fn picture_mark(png: &[u8]) -> Vec<u8> {
+    match png_size(png) {
+        Some((w, h)) => format!("<PNG {w}x{h}>").into_bytes(),
+        None => b"<not a PNG>".to_vec(),
+    }
+}
+
+fn unhex(text: &[u8]) -> Vec<u8> {
+    let digits: Vec<u8> = text
+        .iter()
+        .filter(|c| !c.is_ascii_whitespace())
+        .filter_map(|c| (*c as char).to_digit(16).and_then(|d| u8::try_from(d).ok()))
+        .collect();
+    digits
+        .chunks(2)
+        .map(|p| p.first().copied().unwrap_or(0) * 16 + p.get(1).copied().unwrap_or(0))
+        .collect()
+}
+
+fn unbase64(text: &[u8]) -> Vec<u8> {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let vals: Vec<u32> = text
+        .iter()
+        .filter_map(|c| ABC.iter().position(|a| a == c))
+        .filter_map(|k| u32::try_from(k).ok())
+        .collect();
+    let mut out = Vec::new();
+    for q in vals.chunks(4) {
+        let n = q
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, v)| n | (v << (18 - 6 * i)));
+        for i in 0..q.len().saturating_sub(1) {
+            out.push(((n >> (16 - 8 * i)) & 0xFF) as u8);
+        }
+    }
+    out
+}
+
+/// `b` with each picture written as text after `start` (and, with
+/// `skip`, after the next `skip` byte too, which stays compared) up to
+/// `end`, decoded by `decode`, replaced by its mark.
+fn mask_text(
+    b: &[u8],
+    start: &[u8],
+    skip: Option<u8>,
+    end: u8,
+    decode: fn(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = b;
+    while let Some(k) = rest.windows(start.len()).position(|w| w == start) {
+        let mut cut = k + start.len();
+        if let Some(c) = skip {
+            let tail = rest.get(cut..).unwrap_or_default();
+            cut += tail
+                .iter()
+                .position(|x| *x == c)
+                .map_or(tail.len(), |p| p + 1);
+        }
+        let (head, tail) = rest.split_at(cut);
+        out.extend_from_slice(head);
+        let stop = tail.iter().position(|c| *c == end).unwrap_or(tail.len());
+        let (picture, after) = tail.split_at(stop);
+        out.extend(picture_mark(&decode(picture)));
+        rest = after;
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+/// Zeroes bytes `r` of `b` (those that are there).
+fn zero(b: &mut [u8], r: std::ops::Range<usize>) {
+    if let Some(s) = b.get_mut(r) {
+        s.fill(0);
+    }
+}
+
+/// A zip's entries in order, each as its header with what follows from the
+/// picture's bytes (CRC, sizes, offsets) zeroed, then its data or, for a
+/// picture, its mark; then the end record with its offset zeroed.
+fn mask_zip(b: &[u8]) -> Result<Vec<u8>, String> {
+    let u16_at = |k: usize| -> Result<usize, String> {
+        b.get(k..k + 2)
+            .and_then(|x| <[u8; 2]>::try_from(x).ok())
+            .map(|x| usize::from(u16::from_le_bytes(x)))
+            .ok_or_else(|| "a zip header is cut short".to_string())
+    };
+    let u32_at = |k: usize| -> Result<usize, String> {
+        b.get(k..k + 4)
+            .and_then(|x| <[u8; 4]>::try_from(x).ok())
+            .and_then(|x| usize::try_from(u32::from_le_bytes(x)).ok())
+            .ok_or_else(|| "a zip header is cut short".to_string())
+    };
+    let slice = |from: usize, to: usize| -> Result<&[u8], String> {
+        b.get(from..to)
+            .ok_or_else(|| "a zip entry is cut short".to_string())
+    };
+    let is_picture = |name: &[u8]| name.starts_with(b"word/media/") && name.ends_with(b".png");
+    let mut out = Vec::new();
+    let mut at = 0;
+    // local entries: header (30 bytes and the name), then the stored data
+    while u32_at(at).ok() == Some(0x0403_4b50) {
+        let (size, name_len, extra) = (u32_at(at + 18)?, u16_at(at + 26)?, u16_at(at + 28)?);
+        let name = slice(at + 30, at + 30 + name_len)?;
+        let data = slice(
+            at + 30 + name_len + extra,
+            at + 30 + name_len + extra + size,
+        )?;
+        let mut head = slice(at, at + 30 + name_len + extra)?.to_vec();
+        if is_picture(name) {
+            zero(&mut head, 14..26);
+            out.extend(head);
+            out.extend(picture_mark(data));
+        } else {
+            out.extend(head);
+            out.extend_from_slice(data);
+        }
+        at += 30 + name_len + extra + size;
+    }
+    // the central directory: each entry with its offset zeroed (it moves
+    // with the pictures before it), a picture's CRC and sizes too
+    while u32_at(at).ok() == Some(0x0201_4b50) {
+        let (name_len, extra, comment) = (u16_at(at + 28)?, u16_at(at + 30)?, u16_at(at + 32)?);
+        let len = 46 + name_len + extra + comment;
+        let mut head = slice(at, at + len)?.to_vec();
+        if is_picture(slice(at + 46, at + 46 + name_len)?) {
+            zero(&mut head, 16..28);
+        }
+        zero(&mut head, 42..46);
+        out.extend(head);
+        at += len;
+    }
+    let mut end = slice(at, b.len())?.to_vec();
+    if end.len() != 22 || !end.starts_with(&[0x50, 0x4b, 5, 6]) {
+        return Err("the zip's end record is not where it should be".into());
+    }
+    zero(&mut end, 16..20);
+    out.extend(end);
+    Ok(out)
+}
+
+/// A file with its pictures' bytes set aside, by its kind.
+fn masked(name: &str, b: &[u8]) -> Result<Vec<u8>, String> {
+    let ext = name.rsplit('.').next().unwrap_or("");
+    Ok(match ext {
+        "docx" | "xlsx" => mask_zip(b)?,
+        // the hex after the line \pict\pngblip\picw#\pich#\picwgoal#\pichgoal#
+        "rtf" | "doc" => mask_text(b, b"\\pngblip", Some(b'\n'), b'}', unhex),
+        "html" => mask_text(b, b"src=\"data:image/png;base64,", None, b'"', unbase64),
+        "md" => mask_text(b, b"(data:image/png;base64,", None, b')', unbase64),
+        "png" => picture_mark(b),
+        _ => b.to_vec(),
+    })
+}
+
+/// Every file StatCraft wrote for `graph.do` against RCraft's, pictures
+/// set aside: their pixel sizes must agree, and each must be a whole PNG.
+fn compare_pictures(folder: &str, work: &Path, at_least: usize, wrong: &mut Vec<String>) {
+    let mut names: Vec<String> = std::fs::read_dir(here(folder))
+        .map(|d| {
+            d.filter_map(|f| f.ok())
+                .map(|f| f.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    assert!(
+        names.len() >= at_least,
+        "stata_asdoc/{folder}/ is missing its files"
+    );
+    for name in &names {
+        let want = std::fs::read(here(&format!("{folder}/{name}"))).unwrap_or_default();
+        let Ok(got) = std::fs::read(work.join(name)) else {
+            wrong.push(format!("{name}: not written"));
+            continue;
+        };
+        match (masked(name, &got), masked(name, &want)) {
+            (Ok(g), Ok(w)) => {
+                if contains(&g, b"<not a PNG>") {
+                    wrong.push(format!("{name}: a picture is not a whole PNG"));
+                }
+                wrong.extend(difference(name, &g, &w));
+            }
+            (Err(why), _) => wrong.push(format!("{name}: {why}")),
+            (_, Err(why)) => wrong.push(format!("{name} (StatCraft's): {why}")),
+        }
+    }
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// The same check in R for the browser script: pictures set aside as above
+/// (a zip's entries compared one by one, a picture by its size).
+const WEBR_PICTURES: &str = r#"  png_size <- function(b) {
+    sig <- as.raw(c(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    if (length(b) < 36 || !identical(b[1:8], sig) || rawToChar(b[13:16]) != "IHDR" ||
+        rawToChar(b[length(b) - 7:4]) != "IEND") return("<not a PNG>")
+    n <- function(k) sum(as.integer(b[k + 0:3]) * 256^(3:0))
+    sprintf("<PNG %.0fx%.0f>", n(17), n(21))
+  }
+  unb64 <- function(s) {
+    v <- match(strsplit(gsub("[^A-Za-z0-9+/]", "", s), "")[[1]],
+               strsplit("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "")[[1]]) - 1
+    k <- length(v) %/% 4 * 4
+    q <- matrix(v[seq_len(k)], nrow = 4)
+    n <- q[1, ] * 262144 + q[2, ] * 4096 + q[3, ] * 64 + q[4, ]
+    out <- as.vector(rbind(n %/% 65536, (n %/% 256) %% 256, n %% 256))
+    r <- length(v) - k
+    if (r > 1) {
+      m <- sum(v[k + seq_len(r)] * c(262144, 4096, 64)[seq_len(r)])
+      out <- c(out, (m %/% c(65536, 256)[seq_len(r - 1)]) %% 256)
+    }
+    as.raw(out)
+  }
+  unhex <- function(s) {
+    h <- gsub("[^0-9a-f]", "", s)
+    as.raw(strtoi(substring(h, seq(1, nchar(h) - 1, 2), seq(2, nchar(h), 2)), 16L))
+  }
+  mask <- function(text, pattern, decode) {
+    m <- gregexpr(pattern, text, perl = TRUE)
+    regmatches(text, m) <- list(vapply(regmatches(text, m)[[1]], function(x) png_size(decode(x)), ""))
+    text
+  }
+  masked <- function(f, b) {
+    ext <- tolower(sub(".*[.]", "", f))
+    if (ext == "png") return(png_size(b))
+    if (ext %in% c("docx", "xlsx")) {
+      d <- tempfile(); dir.create(d); on.exit(unlink(d, recursive = TRUE))
+      z <- file.path(d, "z.zip"); writeBin(b, z)
+      names <- utils::unzip(z, list = TRUE)$Name
+      utils::unzip(z, exdir = file.path(d, "x"))
+      parts <- vapply(names, function(n) {
+        p <- file.path(d, "x", n)
+        x <- readBin(p, "raw", file.info(p)$size)
+        if (grepl("^word/media/.*[.]png$", n)) png_size(x) else paste(as.character(x), collapse = "")
+      }, "")
+      return(paste(names, parts, sep = "=", collapse = "\n"))
+    }
+    text <- rawToChar(b)
+    if (ext %in% c("rtf", "doc")) text <- mask(text, "\\\\pngblip[^\n]*\n\\K[0-9a-f\n]*(?=\\})", unhex)
+    if (ext == "html") text <- mask(text, "(?<=src=\"data:image/png;base64,)[^\"]*", unb64)
+    if (ext == "md") text <- mask(text, "(?<=[(]data:image/png;base64,)[^)]*", unb64)
+    text
+  }
+  same <- function(f, got, want) {
+    g <- masked(f, got)
+    if (grepl("<not a PNG>", g, fixed = TRUE)) return("a picture is not a whole PNG")
+    if (identical(g, masked(f, want))) NULL else "differs outside the pictures"
+  }
+"#;
+
+#[test]
+fn graphs_are_placed_and_sized_as_statcrafts() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("graph.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/graph.do is missing");
+    let (work, folder) = work_folder("graph");
+    let mut wrong = Vec::new();
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
+        Err(why) => wrong.push(format!("graph.do: {why}")),
+        Ok(printed) => {
+            // one line per asdoc line, `hide` too (asdoc's line is not hidden)
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            if opened != lines {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {lines} expected:\n{printed}"
+                ));
+            }
+            compare_pictures("graph", &work, 16, &mut wrong);
+            webr_script_with("graph", &folder, &sent, WEBR_PICTURES, &mut wrong);
+        }
+    }
+    // a size asdoc does not take: StatCraft's message and r(198), no file
+    for (line, message) in [
+        (
+            "asdocx scatter y x, width(3) save(b1.docx)",
+            "width() must be an integer between 8 and 16000",
+        ),
+        (
+            "asdocx scatter y x, height(2.5) save(b2.docx)",
+            "height() must be an integer between 8 and 16000",
+        ),
+    ] {
+        let code = format!("clear\nset obs 3\ngen x = _n\ngen y = x^2\n{line}\n");
+        match run_dofile(&mut e, &folder, &code, &mut String::new()) {
+            Ok(printed) => wrong.push(format!("{line}: ran\n{printed}")),
+            Err(why) => {
+                if !why.contains(message) || !why.contains("r(198)") {
+                    wrong.push(format!("{line}: {why}"));
+                }
+            }
+        }
+    }
+    for f in ["b1.docx", "b2.docx"] {
+        if work.join(f).exists() {
+            wrong.push(format!("{f} was written"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn pictures_are_set_aside_only() {
+    // a file differing inside its picture compares equal; outside, not
+    let png = |w: u32, fill: u8| {
+        let mut b = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 13];
+        b.extend_from_slice(b"IHDR");
+        b.extend_from_slice(&w.to_be_bytes());
+        b.extend_from_slice(&10u32.to_be_bytes());
+        b.extend_from_slice(&[fill; 9]);
+        b.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]);
+        b
+    };
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let rtf = |b: &[u8], tail: &str| {
+        format!(
+            "{{\\pict\\pngblip\\picw20\\pich10\n{}}}\\par}}{tail}",
+            hex(b)
+        )
+        .into_bytes()
+    };
+    let a = masked("a.rtf", &rtf(&png(20, 1), "x")).unwrap_or_default();
+    let b = masked("a.rtf", &rtf(&png(20, 7), "x")).unwrap_or_default();
+    let c = masked("a.rtf", &rtf(&png(30, 1), "x")).unwrap_or_default();
+    let d = masked("a.rtf", &rtf(&png(20, 1), "y")).unwrap_or_default();
+    let goal = String::from_utf8(rtf(&png(20, 1), "x"))
+        .unwrap_or_default()
+        .replace("\\pich10", "\\pich11");
+    let e = masked("a.rtf", goal.as_bytes()).unwrap_or_default();
+    assert_eq!(a, b);
+    assert_ne!(a, e);
+    assert_ne!(a, c);
+    assert_ne!(a, d);
+    assert!(contains(&a, b"<PNG 20x10>"));
+    assert_eq!(unbase64(b"TWFu"), b"Man");
+    assert_eq!(unbase64(b"TWE="), b"Ma");
+    assert_eq!(unbase64(b"TQ=="), b"M");
 }
