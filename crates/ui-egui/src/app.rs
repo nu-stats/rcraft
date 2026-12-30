@@ -1801,7 +1801,7 @@ impl App {
                     crate::platform::FileDialog::new()
                         .set_title("Open project")
                         .add_filter("RCraft project (zip)", &["zip"])
-                        .pick_file_or_later();
+                        .pick_archive_or_later();
                     return;
                 }
                 let mut chooser = crate::platform::FileDialog::new()
@@ -3146,6 +3146,7 @@ impl App {
             match out {
                 DoFileOut::Guide(line) => actions.push(Action::OpenStataGuide(line)),
                 DoFileOut::Follow(name) => self.stata.follow = Some(name),
+                DoFileOut::OpenDocument(name) => actions.push(Action::OpenDocument(name)),
                 DoFileOut::Install(code) => actions.push(Action::Submit(
                     Source::Menu("Packages > Install".into()),
                     code,
@@ -5195,11 +5196,7 @@ fn document_lines(
     out: &mut Vec<Action>,
 ) {
     use crate::asdoc_link::{Piece, MARK};
-    let tip = if crate::platform::saves_as_download() {
-        "Click to download the newest copy of this file"
-    } else {
-        "Click to open this file"
-    };
+    let tip = crate::asdoc_link::click_tip();
     for piece in crate::asdoc_link::pieces(text) {
         match piece {
             Piece::Text(t) => mono(ui, t.trim_end_matches('\n'), color, false),

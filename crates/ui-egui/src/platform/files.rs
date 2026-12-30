@@ -42,6 +42,11 @@ pub(crate) trait PickLater {
     /// one folder in R's file system. Desktop picks one file: the others are
     /// on the disk already.
     fn pick_files_or_later(self) -> Option<PathBuf>;
+    /// As [`PickLater::pick_file_or_later`], for an archive that must reach
+    /// the window whole. A browser unpacks a zip that has a do-file in it
+    /// (a folder of a do-file and its data); a project zip has its script
+    /// in it (`script.do` in Stata mode) and must not be taken for one.
+    fn pick_archive_or_later(self) -> Option<PathBuf>;
     /// Where to save: desktop asks with the system's save dialog. A browser
     /// cannot ask; it returns the file name the dialog suggests, and the
     /// file is then downloaded under it ([`write_file`], or [`download`]
@@ -157,6 +162,22 @@ fn folder_for(base: &str, name: &str, files: &[&str]) -> String {
 fn is_do_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".do") || lower.ends_with(".doh")
+}
+
+/// The files of a picked or dropped zip when it is a folder with a do-file in
+/// it, which the browser unpacks whole, keeping its layout, so the do-file
+/// runs beside the data it reads. `None` for any other file, and for one
+/// that must arrive whole (`whole`: a project zip, whose script may be a
+/// do-file).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn folder_with_do_file(bytes: &[u8], name: &str, whole: bool, max: u64) -> Option<Vec<Inner>> {
+    if whole {
+        return None;
+    }
+    rcraft_rdata::unpack::open_folder(bytes, name, max)
+        .ok()
+        .flatten()
+        .filter(|files| files.iter().any(|f| is_do_file(&f.name)))
 }
 
 /// Whether there is a file at `path`.
@@ -279,6 +300,9 @@ mod desktop {
             self.pick_file()
         }
         fn pick_files_or_later(self) -> Option<PathBuf> {
+            self.pick_file()
+        }
+        fn pick_archive_or_later(self) -> Option<PathBuf> {
             self.pick_file()
         }
         fn save_file_or_name(self) -> Option<PathBuf> {
@@ -515,6 +539,9 @@ mod web {
     #[derive(Clone, Copy, PartialEq)]
     enum Take {
         One,
+        /// One archive that reaches the window whole, never unpacked as a
+        /// folder (a project zip).
+        Archive,
         Several,
         Folder,
     }
@@ -528,6 +555,10 @@ mod web {
         }
         fn pick_files_or_later(self) -> Option<PathBuf> {
             choose(&self, Take::Several);
+            None
+        }
+        fn pick_archive_or_later(self) -> Option<PathBuf> {
+            choose(&self, Take::Archive);
             None
         }
         /// The suggested name: the browser downloads the file under it.
@@ -572,11 +603,11 @@ mod web {
             Take::Folder => input.set_webkitdirectory(true),
             // several files are a do-file and its data: every kind is listed
             Take::Several => input.set_multiple(true),
-            Take::One if !dialog.endings.is_empty() => {
+            Take::One | Take::Archive if !dialog.endings.is_empty() => {
                 let accept: Vec<String> = dialog.endings.iter().map(|e| format!(".{e}")).collect();
                 input.set_accept(&accept.join(","));
             }
-            Take::One => {}
+            Take::One | Take::Archive => {}
         }
         let chooser = input.clone();
         let changed = wasm_bindgen::closure::Closure::once_into_js(move || {
@@ -587,7 +618,10 @@ mod web {
             match files.as_slice() {
                 [] => {}
                 [file] if take != Take::Folder => {
-                    wasm_bindgen_futures::spawn_local(read_picked(file.clone()));
+                    wasm_bindgen_futures::spawn_local(read_picked(
+                        file.clone(),
+                        take == Take::Archive,
+                    ));
                 }
                 _ => {
                     let set = files
@@ -620,7 +654,7 @@ mod web {
     }
 
     /// Reads a picked file's bytes and sends it to R.
-    async fn read_picked(file: File) {
+    async fn read_picked(file: File, whole: bool) {
         let name = file.name();
         if file.size() > MOUNT_ABOVE as f64 {
             mount_picked(file).await;
@@ -636,13 +670,13 @@ mod web {
                 return;
             }
         };
-        received_one(&name, read.into());
+        received_one(&name, read.into(), whole);
     }
 
     /// One file given. A packed folder with a do-file in it is unpacked
     /// whole, keeping its layout, so the do-file runs beside the data it
     /// reads; any other file goes to R as it is.
-    fn received_one(name: &str, bytes: Rc<[u8]>) {
+    fn received_one(name: &str, bytes: Rc<[u8]>, whole: bool) {
         // a big dropped file is mounted, as a big picked one is: webR's own
         // copy fails past about 100 MB (P8.5.3, step 8)
         if bytes.len() as u64 > MOUNT_ABOVE {
@@ -653,11 +687,7 @@ mod web {
             );
             return;
         }
-        let Some(files) = unpack::open_folder(&bytes, name, BROWSER_UNPACKED)
-            .ok()
-            .flatten()
-            .filter(|files| files.iter().any(|f| is_do_file(&f.name)))
-        else {
+        let Some(files) = folder_with_do_file(&bytes, name, whole, BROWSER_UNPACKED) else {
             send(name, bytes, true);
             return;
         };
@@ -1068,7 +1098,7 @@ mod web {
     pub(super) fn receive_dropped(files: &[(&str, &[u8])]) {
         match files {
             [] => {}
-            [(name, bytes)] => received_one(name, Rc::from(*bytes)),
+            [(name, bytes)] => received_one(name, Rc::from(*bytes), false),
             several => {
                 let set = several
                     .iter()
@@ -1089,6 +1119,51 @@ mod tests {
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A Stata project's zip has its script, `script.do`, in it.
+    fn stata_project_zip() -> Vec<u8> {
+        let project = crate::project::Project::new("p", true);
+        crate::project_zip::pack(&crate::project_zip::Parts {
+            project: &project,
+            script: "asdoc, text(Hello) save(t.docx) replace\n",
+            log: "",
+            plan: None,
+            workspace: Some(&[1, 2, 3]),
+            packages: None,
+        })
+        .unwrap()
+    }
+
+    /// The browser edition could not open a Stata-mode project zip (P2C.17w2b):
+    /// the zip has a do-file in it, so it was unpacked as a folder of a
+    /// do-file and its data, and the window was handed `script.do`.
+    #[test]
+    fn a_project_zip_with_a_do_file_arrives_whole() {
+        let zipped = stata_project_zip();
+        let max = 1_000_000_000;
+        // taken for a folder with a do-file, as any dropped zip with one is
+        let as_folder = folder_with_do_file(&zipped, "p.zip", false, max).unwrap();
+        assert!(as_folder.iter().any(|f| f.name.ends_with("script.do")));
+        // chosen with Open project: whole, so the project can be read from it
+        assert!(folder_with_do_file(&zipped, "p.zip", true, max).is_none());
+        assert!(crate::project_zip::read(&zipped, "p.zip").is_ok());
+    }
+
+    #[test]
+    fn a_zip_without_a_do_file_and_a_plain_file_are_never_a_folder() {
+        let project = crate::project::Project::new("p", false);
+        let zipped = crate::project_zip::pack(&crate::project_zip::Parts {
+            project: &project,
+            script: "x <- 1\n",
+            log: "",
+            plan: None,
+            workspace: None,
+            packages: None,
+        })
+        .unwrap();
+        assert!(folder_with_do_file(&zipped, "p.zip", false, 1_000_000_000).is_none());
+        assert!(folder_with_do_file(b"a,b\n1,2\n", "d.csv", false, 1_000_000_000).is_none());
     }
 
     #[test]
