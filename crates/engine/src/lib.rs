@@ -22,6 +22,7 @@ pub mod results_keep;
 pub mod rocky;
 pub mod rsession;
 pub mod sources;
+pub mod stata_layout;
 pub mod transcript;
 pub mod visuals;
 pub mod workspace;
