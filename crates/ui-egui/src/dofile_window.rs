@@ -54,6 +54,8 @@ pub enum DoFileOut {
     Guide(String),
     /// The run left this data frame in memory: show it.
     Follow(String),
+    /// A click on the file named in an asdoc `Click to Open File:` line.
+    OpenDocument(String),
     /// Install the R packages the do-file needs (an ordinary command, so it
     /// shows in Results and in the log).
     Install(String),
@@ -825,7 +827,9 @@ impl DoFileWindow {
                             ui.colored_label(pal.error, format!("R stopped with an error: {e}"));
                         }
                         if !printed.trim().is_empty() {
-                            ui.label(RichText::new(printed.trim_end()).monospace().size(12.0));
+                            if let Some(name) = printed_lines(ui, pal, printed.trim_end()) {
+                                out = Some(DoFileOut::OpenDocument(name));
+                            }
                         }
                         if rcraft_statatr::differences::for_line(&line.stata).is_some()
                             && crate::look::link(ui, "Where Stata and R differ for this command")
@@ -934,6 +938,40 @@ fn outcome(engine: &Engine, id: CommandId) -> Option<Outcome> {
     engine.history().get(id).and_then(|h| h.outcome)
 }
 
+/// What a line printed, with each asdoc `Click to Open File:  name` line's
+/// name as a link (P2C.17w2b, as in Results). The file's name when one was
+/// clicked.
+fn printed_lines(ui: &mut egui::Ui, pal: &Palette, text: &str) -> Option<String> {
+    use crate::asdoc_link::{click_tip, pieces, Piece, MARK};
+    let mut clicked = None;
+    for piece in pieces(text) {
+        match piece {
+            Piece::Text(t) => {
+                ui.label(
+                    RichText::new(t.trim_end_matches('\n'))
+                        .monospace()
+                        .size(12.0),
+                );
+            }
+            Piece::File(name) => {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(RichText::new(MARK).monospace().size(12.0));
+                    let link = RichText::new(name)
+                        .monospace()
+                        .size(12.0)
+                        .color(pal.accent)
+                        .underline();
+                    if ui.link(link).on_hover_text(click_tip()).clicked() {
+                        clicked = Some(name.to_string());
+                    }
+                });
+            }
+        }
+    }
+    clicked
+}
+
 /// What a command printed, and its error if it stopped with one.
 fn printed(engine: &Engine, id: CommandId) -> (String, String) {
     let mut text = String::new();
@@ -977,6 +1015,67 @@ fn parent(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The file line asdoc prints, in what a do-file line printed, is a link
+    /// (P2C.17w2b): a click gives the file's name; plain text stays text.
+    #[test]
+    fn a_file_line_in_what_a_line_printed_is_a_link() {
+        fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Pos2)> {
+            fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => out.push((
+                        t.galley.text().to_string(),
+                        t.galley.rect.translate(t.pos.to_vec2()).center(),
+                    )),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+            out
+        }
+        let pal = Palette::new(crate::look::Accent::default(), false);
+        let text = "stata_ad_text_line(FALSE)\nClick to Open File:  t.docx\nafter";
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 300.0));
+        let frame = |events: Vec<egui::Event>| {
+            let mut clicked = None;
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        clicked = printed_lines(ui, &pal, text);
+                    });
+                },
+            );
+            (texts(&out.shapes), clicked)
+        };
+        let _ = frame(vec![]);
+        let (drawn, clicked) = frame(vec![]);
+        assert!(clicked.is_none());
+        // the plain lines are text, the name alone is the link
+        assert!(drawn.iter().any(|(t, _)| t == "stata_ad_text_line(FALSE)"));
+        assert!(drawn.iter().any(|(t, _)| t == "after"));
+        let Some((_, at)) = drawn.iter().find(|(t, _)| t == "t.docx") else {
+            panic!("no link in {drawn:?}");
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: *at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = frame(vec![egui::Event::PointerMoved(*at)]);
+        let _ = frame(vec![button(true)]);
+        let (_, first) = frame(vec![button(false)]);
+        let (_, second) = frame(vec![]);
+        assert_eq!(first.or(second).as_deref(), Some("t.docx"));
+    }
 
     /// At 820 points wide the window came out wider than the screen (a long "Runs in" folder
     /// and a row of buttons did not wrap), so its close and Change buttons fell off the right

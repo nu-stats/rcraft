@@ -58,6 +58,15 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
     out
 }
 
+/// What a hover says a click on the file's name does.
+pub fn click_tip() -> &'static str {
+    if crate::platform::saves_as_download() {
+        "Click to download the newest copy of this file"
+    } else {
+        "Click to open this file"
+    }
+}
+
 /// Whether `text` has a file line (a quick look, before splitting).
 pub fn has_file_line(text: &str) -> bool {
     text.contains(MARK)
