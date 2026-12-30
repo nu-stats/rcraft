@@ -66,6 +66,14 @@ pub(crate) fn title_of(table: &ResultTable) -> (String, String) {
         ),
         "anova" => (named("Analysis of variance"), outcome_line(&table.above)),
         "coef" => (named("Coefficients"), String::new()),
+        "model" => (
+            named("Model"),
+            if table.corner.is_empty() {
+                String::new()
+            } else {
+                format!("Outcome: {}", table.corner)
+            },
+        ),
         _ => (named("Table"), size),
     }
 }
@@ -102,8 +110,39 @@ fn notes_above(table: &ResultTable) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
+        // the call, residuals and the like are in R's printout, as on the
+        // model card; a mixed model's random effects stay
+        "model" => {
+            let lines: Vec<&str> = table.above.lines().collect();
+            let Some(from) = lines.iter().position(|l| l.starts_with("Random effects:")) else {
+                return String::new();
+            };
+            let rest = lines.get(from..).unwrap_or_default();
+            let end = rest
+                .iter()
+                .position(|l| l.starts_with("Number of obs"))
+                .map_or(rest.len(), |at| at + 1);
+            rest.get(..end).unwrap_or_default().join("\n")
+        }
         _ => table.above.clone(),
     }
+}
+
+/// R's lines under the grid, without the significance codes the stars
+/// footnote says in words.
+fn notes_below(table: &ResultTable) -> String {
+    if !matches!(table.kind.as_str(), "model" | "coef") {
+        return table.below.clone();
+    }
+    table
+        .below
+        .lines()
+        .filter(|l| {
+            let t = l.trim();
+            t != "---" && !t.starts_with("Signif. codes:")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// How many of a test's columns are tiles: the statistic, its degrees of
@@ -122,7 +161,7 @@ pub(crate) fn tile_count(table: &ResultTable) -> usize {
 /// R's short column names of an anova or coefficient table said in words,
 /// as the model card says them (display only: Copy table keeps R's).
 pub(crate) fn plain_head(kind: &str, name: &str) -> String {
-    if !matches!(kind, "anova" | "coef") {
+    if !matches!(kind, "anova" | "coef" | "model") {
         return name.to_string();
     }
     match name {
@@ -134,10 +173,12 @@ pub(crate) fn plain_head(kind: &str, name: &str) -> String {
         "Resid. Dev" => "Residual deviance",
         "F value" => "F",
         "Pr(>F)" | "Pr(>Chi)" | "Pr(>|t|)" | "Pr(>|z|)" | "Pr(>Chisq)" => "p-value",
-        "Estimate" => "Coefficient",
-        "Std. Error" => "SE",
-        "t value" => "t",
+        "Estimate" | "Value" | "coef" => "Coefficient",
+        "exp(coef)" => "Hazard ratio",
+        "Std. Error" | "se(coef)" => "SE",
+        "t value" | "t-value" => "t",
         "z value" => "z",
+        "p" => "p-value",
         other => other,
     }
     .to_string()
@@ -604,6 +645,84 @@ fn rows_of(rows: &[(String, Vec<String>)]) -> Vec<GridRow> {
         .collect()
 }
 
+/// The line under a coefficient grid that says what its stars and faint
+/// rows mean, as the model card says it.
+fn footnote(ui: &mut egui::Ui, pal: &Palette) {
+    ui.label(
+        RichText::new("Hover over a star for its p · faded: a null finding at the 5% level")
+            .small()
+            .color(pal.dim),
+    );
+}
+
+/// R's printed p ("0.0027", "< 2e-16") as a number.
+fn p_value(printed: &str) -> Option<f64> {
+    let t = printed.trim().trim_start_matches('<').trim();
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// What hovering a star says: R's p as printed.
+fn p_hover(printed: &str) -> String {
+    let t = printed.trim();
+    match t.strip_prefix('<') {
+        Some(rest) => format!("p < {}", rest.trim()),
+        None => format!("p = {t}"),
+    }
+}
+
+/// An R coefficient table (a model summary, coeftest) as the model card
+/// draws it: the p column and R's stars column dropped, the stars after the
+/// SE with the p on hover, and a term with p of .05 or more faint. `None`
+/// when the table has no SE column.
+pub(crate) fn r_coef_grid(table: &ResultTable) -> Option<(Vec<String>, Vec<bool>, Vec<GridRow>)> {
+    if !matches!(table.kind.as_str(), "model" | "coef") {
+        return None;
+    }
+    let find = |f: &dyn Fn(&str) -> bool| table.columns.iter().position(|c| f(c.trim()));
+    let se = find(&|c| matches!(c, "Std. Error" | "se(coef)" | "Std.Err"))?;
+    let p = find(&|c| c.starts_with("Pr(") || matches!(c, "p" | "p-value"));
+    let star = find(&str::is_empty);
+    let keep: Vec<usize> = (0..table.columns.len())
+        .filter(|j| Some(*j) != p && Some(*j) != star)
+        .collect();
+    let columns = keep
+        .iter()
+        .filter_map(|j| table.columns.get(*j))
+        .map(|c| plain_head(&table.kind, c))
+        .collect();
+    let numeric = keep
+        .iter()
+        .map(|j| table.numeric.get(*j).copied().unwrap_or(false))
+        .collect();
+    let at = keep.iter().position(|j| *j == se);
+    let rows = table
+        .rows
+        .iter()
+        .map(|(name, cells)| {
+            let mut row = GridRow {
+                name: name.clone(),
+                cells: keep
+                    .iter()
+                    .map(|j| cells.get(*j).cloned().unwrap_or_default())
+                    .collect(),
+                ..GridRow::default()
+            };
+            if let Some(printed) = p.and_then(|j| cells.get(j)) {
+                let stars = match star.and_then(|j| cells.get(j)) {
+                    Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+                    _ => p_value(printed).map_or(String::new(), |v| stars_for(&v.to_string())),
+                };
+                if let (false, Some(at)) = (stars.is_empty(), at) {
+                    row.stars = Some((at, stars, p_hover(printed)));
+                }
+                row.faded = name != "(Intercept)" && p_value(printed).is_some_and(|v| v >= 0.05);
+            }
+            row
+        })
+        .collect();
+    Some((columns, numeric, rows))
+}
+
 /// Draws a table R returned as a card. `printed` is R's own text for it.
 pub fn show_table(
     ui: &mut egui::Ui,
@@ -649,7 +768,18 @@ pub fn show_table(
     } else {
         Cow::Borrowed(&table.rows)
     };
-    match summary_grid(table) {
+    let coef = r_coef_grid(table);
+    if let Some((columns, numeric, rows)) = &coef {
+        let spec = GridSpec {
+            corner: "",
+            columns,
+            numeric,
+            rows,
+            dim_diagonal: false,
+        };
+        grid(ui, pal, &spec, places, id);
+    }
+    match summary_grid(table).filter(|_| coef.is_none()) {
         Some(summary) => {
             let numeric = vec![true; table.columns.len()];
             let columns: Vec<String> = table.columns.iter().map(|c| c.trim().to_string()).collect();
@@ -663,7 +793,7 @@ pub fn show_table(
             };
             grid(ui, pal, &spec, places, id);
         }
-        None if !columns.is_empty() => {
+        None if coef.is_none() && !columns.is_empty() => {
             let rows = rows_of(&rows);
             let spec = GridSpec {
                 corner: &table.corner,
@@ -677,7 +807,13 @@ pub fn show_table(
         None => {}
     }
     ui.add_space(2.0);
-    notes(ui, pal, &table.below, places);
+    if coef
+        .as_ref()
+        .is_some_and(|(_, _, rows)| rows.iter().any(|r| r.stars.is_some() || r.faded))
+    {
+        footnote(ui, pal);
+    }
+    notes(ui, pal, &notes_below(table), places);
     if printout_open(ui, open_id) {
         printout_frame(ui, pal, printed, Some(table), id);
     }
@@ -1058,13 +1194,7 @@ pub fn show_stata(
         grid(ui, pal, &spec, places, id.with(("grid", k)));
         if Some(k) == shown.iter().position(|s| coef_columns(s).is_some()) {
             ui.add_space(2.0);
-            ui.label(
-                RichText::new(
-                    "Hover over a star for its p · faded: a null finding at the 5% level",
-                )
-                .small()
-                .color(pal.dim),
-            );
+            footnote(ui, pal);
         }
         ui.add_space(6.0);
     }
@@ -1227,5 +1357,43 @@ mod tests {
         // a factor's counts do not line up: the cells stay as R wrote them
         let f = table("summary", &["a", "b"], &[("", &["Min.   :1  ", "x:3  "])]);
         assert_eq!(summary_grid(&f), None);
+    }
+
+    #[test]
+    fn an_r_coefficient_table_reads_as_the_model_card() {
+        let t = table(
+            "model",
+            &["Estimate", "Std. Error", "t-value", "Pr(>|t|)", ""],
+            &[
+                ("(Intercept)", &["1.2", "0.3", "4.0", "0.20", ""]),
+                ("value", &["0.11", "0.01", "9.29", "< 2.2e-16", "***"]),
+                ("capital", &["0.31", "0.20", "1.55", "0.0781", "."]),
+            ],
+        );
+        let g = r_coef_grid(&t);
+        assert!(g.is_some());
+        let (columns, _, rows) = g.unwrap_or_default();
+        assert_eq!(columns, ["Coefficient", "SE", "t"]);
+        assert_eq!(rows[1].stars, Some((1, "***".into(), "p < 2.2e-16".into())));
+        assert_eq!(rows[2].stars, Some((1, ".".into(), "p = 0.0781".into())));
+        assert!(!rows[0].faded && !rows[1].faded && rows[2].faded);
+        // no stars column printed: the stars come from the p
+        let s = table(
+            "model",
+            &["Value", "Std. Error", "z", "p"],
+            &[("age", &["-0.01", "0.007", "-1.76", "0.0027"])],
+        );
+        let (columns, _, rows) = r_coef_grid(&s).unwrap_or_default();
+        assert_eq!(columns, ["Coefficient", "SE", "z"]);
+        assert_eq!(rows[0].stars, Some((1, "**".into(), "p = 0.0027".into())));
+        // no SE column: no coefficient grid
+        assert!(r_coef_grid(&table("model", &["a"], &[("x", &["1"])])).is_none());
+        let mut m = table("model", &["coef"], &[]);
+        m.corner = "Surv(time, status)".into();
+        m.title = "Cox model".into();
+        assert_eq!(
+            title_of(&m),
+            ("Cox model".into(), "Outcome: Surv(time, status)".into())
+        );
     }
 }

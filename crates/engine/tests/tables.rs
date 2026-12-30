@@ -960,3 +960,61 @@ fn each_table_says_what_it_is() {
         "matrix"
     );
 }
+
+#[test]
+fn other_model_summaries_come_as_model_cards() {
+    let Some(mut e) = engine() else { return };
+    let card = |e: &mut Engine, code: &str| -> Option<ResultTable> {
+        run(e, code).into_iter().find_map(|(_, t)| t)
+    };
+    // survival comes with R
+    let cox = card(
+        &mut e,
+        "summary(survival::coxph(survival::Surv(time, status) ~ age + sex, data = survival::lung))",
+    );
+    assert!(cox.is_some(), "coxph gave no table");
+    let cox = cox.unwrap_or_default();
+    assert_eq!(cox.kind, "model");
+    assert_eq!(cox.title, "Cox model");
+    assert_eq!(cox.corner, "survival::Surv(time, status)");
+    assert_eq!(
+        cox.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["age", "sex"]
+    );
+    assert_eq!(cox.columns.first().map(String::as_str), Some("coef"));
+    // the hazard ratios' intervals stay under the grid, as R printed them
+    assert!(cox.below.contains("lower .95"), "{}", cox.below);
+    let sr = card(
+        &mut e,
+        "summary(survival::survreg(survival::Surv(time, status) ~ age, data = survival::lung))",
+    )
+    .unwrap_or_default();
+    assert_eq!(sr.title, "Parametric survival model");
+    assert_eq!(sr.columns.last().map(String::as_str), Some("p"));
+    // MASS comes with R too: the cut points stay under the grid
+    let polr = card(
+        &mut e,
+        "summary(MASS::polr(Sat ~ Infl + Type, data = MASS::housing, weights = Freq, Hess = TRUE))",
+    )
+    .unwrap_or_default();
+    assert_eq!(polr.title, "Ordinal model");
+    assert_eq!(polr.rows.len(), 5);
+    assert!(polr.below.contains("Low|Medium"), "{}", polr.below);
+    let lmer = run(
+        &mut e,
+        "if (requireNamespace('lme4', quietly = TRUE)) summary(lme4::lmer(Reaction ~ Days + (1 | Subject), data = lme4::sleepstudy)) else invisible()",
+    )
+    .into_iter()
+    .find_map(|(_, t)| t);
+    if let Some(lmer) = lmer {
+        assert_eq!(lmer.title, "Mixed model");
+        assert_eq!(lmer.corner, "Reaction");
+        assert_eq!(
+            lmer.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+            ["(Intercept)", "Days"]
+        );
+        assert!(lmer.above.contains("Random effects:"), "{}", lmer.above);
+    } else {
+        eprintln!("skipped lmer: lme4 is not installed");
+    }
+}
