@@ -24,6 +24,11 @@
 //!   `c#_tzok`, `c#_disfmt()`, `format(%fmt)` and `dect()`, under asdoc and
 //!   asdocx (whose rules last); every file must equal `stata_asdoc/num/`,
 //!   and asdocx's numbered tables on the screen must be StatCraft's.
+//! - `text2.do` (P2C.17f) styles text in each format: the document's
+//!   title, headings `h1`–`h9` (and `heading1`–`heading9`) with and
+//!   without `fs()`, `linebreak` after text and alone, `\super` and `\sub`
+//!   in text, titles and cells, and a `text(` left open, under asdoc and
+//!   asdocx; every file must equal `stata_asdoc/text2/`.
 //! - The writers' own table options (`tables.do`, headings and rules of
 //!   later phases) are checked on a document built here in R, cell by
 //!   cell, and written in all six formats, which must equal
@@ -459,6 +464,37 @@ fn page_setup_is_statcrafts_byte_for_byte() {
     for f in ["p1.md", "p2.md", "p3.md", "p4.md"] {
         if work.join(f).exists() {
             wrong.push(format!("{f} was written"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn text_options_are_statcrafts_byte_for_byte() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("text2.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/text2.do is missing");
+    let (work, folder) = work_folder("text2");
+    let mut wrong = Vec::new();
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
+        Err(why) => wrong.push(format!("text2.do: {why}")),
+        Ok(printed) => {
+            // one line per asdoc line: the `local` holding an open `text(`
+            // writes nothing, the line that uses it does
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            if opened != lines {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {lines} expected:\n{printed}"
+                ));
+            }
+            compare_folder("text2", &work, 9, &mut wrong);
+            webr_script("text2", &folder, &sent, &mut wrong);
         }
     }
     let _ = std::fs::remove_dir_all(&work);

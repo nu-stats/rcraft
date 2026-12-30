@@ -1112,12 +1112,21 @@ stata_ad_num_lasting <- function(asdocx, num) {
   stata_ad$sticky[keep == "format" | grepl("^c[0-9]+_(dec|tzok|disfmt)$", keep)]
 }
 # `asdoc, text(...)`
+# (P2C.17f) a line's text, a heading (style 1-9) or the document's title
+# (style 0), then with `linebreak` an empty paragraph (StatCraft's P5.6d)
+stata_ad_text_blocks <- function(text, size, style = NULL, linebreak = FALSE) {
+  out <- list()
+  if (!is.null(text)) out[[1L]] <- stata_ad_paragraph(stata_ad_runs(text), size = size, style = style)
+  if (isTRUE(linebreak)) out[[length(out) + 1L]] <- stata_ad_paragraph(list())
+  out
+}
 stata_ad_text_line <- function(asdocx, save = NULL, replace = FALSE, text = NULL, fs = NULL, font = NULL,
-                               dec = NULL, tzok = NULL, look = NULL, dect = NULL, num = NULL) {
+                               style = NULL, linebreak = FALSE, dec = NULL, tzok = NULL, look = NULL,
+                               dect = NULL, num = NULL) {
   o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok, dect = dect))
   stata_ad$nf <- stata_ad_numfmt(stata_ad_num_lasting(asdocx, num))
   look <- stata_ad_look(asdocx, look)
-  blocks <- if (is.null(text)) list() else list(stata_ad_paragraph(stata_ad_runs(text), size = o$fs))
+  blocks <- stata_ad_text_blocks(text, o$fs, style, linebreak)
   stata_ad_add(asdocx, save, replace, blocks, o$font, look = look)
 }
 
@@ -2385,7 +2394,8 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
                           title = NULL, fs = NULL, font = NULL, dec = NULL, tzok = NULL, label = FALSE,
                           abb = NULL, fhc = c(bold = FALSE, italic = FALSE), fhr = c(bold = FALSE, italic = FALSE),
                           notes = NULL, rowappend = FALSE, by = NULL, row = NULL, row_title = NULL,
-                          show = FALSE, quiet = FALSE, fit = NULL, look = NULL, dect = NULL, num = NULL) {
+                          show = FALSE, quiet = FALSE, fit = NULL, look = NULL, dect = NULL, num = NULL,
+                          style = NULL, linebreak = FALSE) {
   o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok, dect = dect))
   stata_ad$nf <- stata_ad_numfmt(stata_ad_num_lasting(asdocx, num))
   look <- stata_ad_look(asdocx, look)
@@ -2403,7 +2413,7 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
   start <- length(doc$blocks) + 1L
   touched <- NULL
   add <- function(b) doc$blocks[[length(doc$blocks) + 1L]] <<- b
-  if (!is.null(text)) add(stata_ad_paragraph(stata_ad_runs(text), size = o$fs))
+  for (b in stata_ad_text_blocks(text, o$fs, style, linebreak)) add(b)
   if (!is.null(row)) {
     doc <- stata_ad_row_into(doc, row, row_title, cx, o$fs)
     if (length(doc$blocks) == start - 1L) touched <- start - 1L

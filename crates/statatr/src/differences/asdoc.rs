@@ -19,6 +19,18 @@ Guide {
              session.",
         ),
         p(
+            "Text",
+            "h1 to h9 (or heading1 to heading9) make the line's text() a heading and a \
+             bare title the document's title (title() is still a table's title); both are \
+             bold and, unless fs() says, larger: the title by 10 points, h1 by 6, h2 by 4, \
+             h3 by 2. Word files get Title and Heading 1 to 9 styles, so the navigation \
+             pane lists them. linebreak adds an empty paragraph after the text, or alone. \
+             \\super and \\sub raise or lower the next word in text, titles and table \
+             cells (R\\super2); \\super0, \\sub0, \\nosupersub or a space end it. A text( \
+             left open at the end of the line is closed, so a local holding asdocx, text( \
+             works.",
+        ),
+        p(
             "Page setup",
             "landscape or portrait, paper(letter, legal, A3, A4 or B4JIS) and dfont() set \
              the document's page and font and stay for later lines that add to it; \
@@ -80,9 +92,8 @@ Guide {
         p(
             "Not yet",
             "asdoc in front of other models, factor variables, eform and keeprow() \
-             (P2C.17h) or of other commands; headings (title, h1 to h9) and linebreak, rules \
-             (hlines() and the rest), and asdocx setdefaults, resetfmt and \
-             collect. A line that uses them is not translated.",
+             (P2C.17h) or of other commands; rules (hlines() and the rest), and asdocx \
+             setdefaults, resetfmt and collect. A line that uses them is not translated.",
         ),
     ],
 }

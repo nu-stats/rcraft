@@ -38,8 +38,14 @@
 //! `stars`, `bracket`, `notse`, `nor2`, `stat()`, `cnames()`, `add()`,
 //! `newtable`, `end`); `noci`, `nostars` and `setstars()`. The numbers come
 //! from `stata_e`. Factor variables, other models, `eform` and `keeprow()`
-//! come in P2C.17h; headings, saved defaults and the rest in later
-//! phases, so those lines are not translated yet.
+//! come in P2C.17h; saved defaults and the rest in later phases, so those
+//! lines are not translated yet.
+//!
+//! P2C.17f: text (StatCraft's `text.rs`, P5.6d): `h1`–`h9` (or
+//! `heading1`–`heading9`) make the line's `text()` a heading and a bare
+//! `title` the document's title; `linebreak` adds an empty paragraph after
+//! it, or alone; `\super` and `\sub` raise or lower a word in text, titles
+//! and cells; a `text(` left open at the end of the line is closed.
 //!
 //! P2C.17d: page setup (StatCraft's `Look`, P5.6b): `landscape`,
 //! `portrait`, `paper()` and `dfont()` for the document; `table_layout()`,
@@ -64,10 +70,6 @@ use crate::expr_r::{r_number, r_text};
 use crate::lang::syntax::{options, Opt};
 
 pub(super) const ASDOC_HELPER: &str = include_str!("asdoc/asdoc.R");
-
-/// Options of later phases that change a document of text alone, with the
-/// phase that brings them: a line that gives one is not translated yet.
-const LATER: &[(&str, usize, &str)] = &[("linebreak", 5, "P2C.17f")];
 
 impl Session {
     pub(super) fn asdoc(&mut self, c: &Command, out: &mut Out) -> Result<(), Untranslated> {
@@ -101,23 +103,6 @@ impl Session {
             return self.asdoc_command(c, asdocx, main, opt_text.as_deref().unwrap_or(""), out);
         }
         let given = options(opt_text.as_deref().unwrap_or(""));
-        if let Some(o) = given.iter().find(|o| is_style(o)) {
-            return Err(no(format!(
-                "{cmd} with the option {} is not translated yet (P2C.17f)",
-                o.name
-            )));
-        }
-        if let Some((o, phase)) = given.iter().find_map(|o| {
-            LATER
-                .iter()
-                .find(|(full, min, _)| o.is(full, *min))
-                .map(|(_, _, phase)| (o, *phase))
-        }) {
-            return Err(no(format!(
-                "{cmd} with the option {} is not translated yet ({phase})",
-                o.name
-            )));
-        }
         let g = Given(&given);
         let common = common_args(&g, cmd)?;
         let numbers = match number_args(&g) {
@@ -157,13 +142,14 @@ impl Session {
             return Ok(());
         }
         out.line(format!(
-            "stata_ad_text_line({}, save = {}, replace = {}, text = {}, fs = {}, font = {}{}{})",
+            "stata_ad_text_line({}, save = {}, replace = {}, text = {}, fs = {}, font = {}{}{}{})",
             if asdocx { "TRUE" } else { "FALSE" },
             common.save,
             if g.has("replace", 7) { "TRUE" } else { "FALSE" },
             common.text,
             common.fs,
             common.font,
+            common.style,
             common.numbers,
             numbers
                 .iter()
@@ -705,7 +691,6 @@ const LATER_OWN: &[(&str, usize, &str)] = &[
     ("hlines_style", 12, "P2C.17g"),
     ("hrend_style", 11, "P2C.17g"),
     ("hrend_width", 11, "P2C.17g"),
-    ("linebreak", 5, "P2C.17f"),
 ];
 
 /// Whether asdoc reads option `o` itself when running command `name`:
@@ -754,14 +739,10 @@ fn is_format_option(o: &Opt) -> bool {
 /// An option of asdoc's that a later phase builds: the line is refused.
 fn refuse_later(g: &Given, name: &str, cmd: &str) -> Result<(), Untranslated> {
     for o in g.0 {
-        let phase = if is_style(o) {
-            Some("P2C.17f")
-        } else {
-            LATER_OWN
-                .iter()
-                .find(|(full, min, _)| o.is(full, *min))
-                .map(|(_, _, p)| *p)
-        };
+        let phase = LATER_OWN
+            .iter()
+            .find(|(full, min, _)| o.is(full, *min))
+            .map(|(_, _, p)| *p);
         if let Some(phase) = phase {
             return Err(no(format!(
                 "{cmd} with the option {} is not translated yet ({phase})",
@@ -1012,6 +993,8 @@ struct Common {
     text: String,
     fs: String,
     font: String,
+    /// `, style = 1, linebreak = TRUE` when typed
+    style: String,
     /// `, dec = 2, tzok = TRUE` when typed
     numbers: String,
     args: Vec<String>,
@@ -1084,11 +1067,24 @@ fn common_args(g: &Given, cmd: &str) -> Result<Common, Untranslated> {
     if !numbers.is_empty() {
         args.push(numbers.trim_start_matches(", ").to_string());
     }
+    // the text's style: 0 the document's title, 1-9 a heading (StatCraft's
+    // `text::style`: a bare `title` first, else the first heading); then
+    // `linebreak`, an empty paragraph after the text
+    let mut style = String::new();
+    if let Some(level) = text_style(g.0) {
+        args.push(format!("style = {level}"));
+        style.push_str(&format!(", style = {level}"));
+    }
+    if g.has("linebreak", 5) {
+        args.push("linebreak = TRUE".into());
+        style.push_str(", linebreak = TRUE");
+    }
     Ok(Common {
         save,
         text,
         fs,
         font,
+        style,
         numbers,
         args,
     })
@@ -1142,17 +1138,31 @@ fn is_subcommand(main: &str) -> bool {
 
 /// `title` given bare (the document's title), `h1`–`h9`, `heading1`–`heading9`.
 fn is_style(o: &Opt) -> bool {
+    (o.arg.is_none() && o.is("title", 5)) || heading_level(o).is_some()
+}
+
+/// The heading level an option names: `h3` and `heading3` give 3.
+fn heading_level(o: &Opt) -> Option<u8> {
     if o.arg.is_some() {
-        return false;
-    }
-    if o.is("title", 5) {
-        return true;
+        return None;
     }
     let n = o
         .name
         .strip_prefix("heading")
-        .or_else(|| o.name.strip_prefix('h'));
-    matches!(n.map(|n| (n.len(), n.parse::<u8>())), Some((1, Ok(1..=9))))
+        .or_else(|| o.name.strip_prefix('h'))?;
+    match n.parse::<u8>() {
+        Ok(k) if (1..=9).contains(&k) && n.len() == 1 => Some(k),
+        _ => None,
+    }
+}
+
+/// The style the options give the line's `text()`: 0 for the document's
+/// title (a bare `title`; `title(...)` is a table's), else a heading level.
+fn text_style(given: &[Opt]) -> Option<u8> {
+    if given.iter().any(|o| o.arg.is_none() && o.is("title", 5)) {
+        return Some(0);
+    }
+    given.iter().find_map(heading_level)
 }
 
 /// A font's name, quotes taken off; none when empty.
@@ -1321,7 +1331,7 @@ asdocx sum x, keeprow(2)");
         );
         assert!(at(10).contains("look = list(landscape = TRUE)"), "{out:?}");
         assert!(at(11).contains("num = list(c3_dec = 2)"), "{out:?}");
-        assert!(at(12).contains("(P2C.17f)"), "{out:?}");
+        assert!(at(12).contains("style = 2"), "{out:?}");
         assert!(at(13).starts_with("NOT: "), "{out:?}");
         assert!(at(14).contains("(P2C.17h)"), "{out:?}");
     }
