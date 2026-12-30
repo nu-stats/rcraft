@@ -9,6 +9,7 @@
 
 mod app;
 mod asdoc_link;
+mod asdocx_keep;
 mod autosave;
 mod data_view;
 mod dofile_window;

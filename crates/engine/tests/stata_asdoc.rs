@@ -29,10 +29,14 @@
 //!   without `fs()`, `linebreak` after text and alone, `\super` and `\sub`
 //!   in text, titles and cells, and a `text(` left open, under asdoc and
 //!   asdocx; every file must equal `stata_asdoc/text2/`.
-//! - The writers' own table options (`tables.do`, headings and rules of
-//!   later phases) are checked on a document built here in R, cell by
-//!   cell, and written in all six formats, which must equal
-//!   `stata_asdoc/tables/`.
+//! - `keep.do` (P2C.17g) rules tables with `hlines()` and the rest in each
+//!   format, and under asdocx keeps options for the session, saves defaults
+//!   with `setdefaults`, goes back with `resetfmt` and runs quietly under
+//!   `collect on`; every file must equal `stata_asdoc/keep/`. The same test
+//!   runs `tables.do` as a do-file in all six formats.
+//! - The writers' own table options (`tables.do`) are also checked on a
+//!   document built here in R, cell by cell, and written in all six
+//!   formats, which must equal `stata_asdoc/tables/`.
 //!
 //! Skipped with a note without a supported R.
 
@@ -495,6 +499,160 @@ fn text_options_are_statcrafts_byte_for_byte() {
             }
             compare_folder("text2", &work, 9, &mut wrong);
             webr_script("text2", &folder, &sent, &mut wrong);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Where `keep.do` keeps asdocx's saved defaults: a file in the test's own
+/// folder (the R names no folder, so the webR script runs anywhere), never
+/// RCraft's settings on this machine.
+const KEEP_SETTINGS: &str =
+    "options(rcraft.asdocx_defaults = file.path(getwd(), \"settings\", \"asdocx.txt\"))";
+
+/// What StatCraft printed for `keep.do`'s `setdefaults`, `resetfmt` and
+/// `clear` lines (its log, statcraft@17188c5).
+const KEEP_SAID: [&str; 6] = [
+    "(asdocx defaults saved: dec(2) hrend_width(24) fs(11) font(Arial) hlines_style(double) hlines(1) table_align(left))",
+    "asdocx defaults: dec(2) hrend_width(24) fs(11) font(Arial) hlines_style(double) hlines(1) table_align(left)",
+    "(asdocx defaults saved: dec(2) hrend_width(24) font(Arial) hlines_style(double) hlines(1) table_align(left) fs(9) c3_dec(1) landscape paper(letter))",
+    "(asdocx defaults saved: hrend_style(triple) dfont(Cambria) table_layout(fixed) title_bold(0) title_italic fs_title(14) portrait format(%9.2f) dect(2))",
+    "(asdocx defaults cleared; the built-in values apply)",
+    "(asdocx options reset to the saved defaults)",
+];
+
+#[test]
+fn lasting_options_and_borders_are_statcrafts_byte_for_byte() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("keep.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/keep.do is missing");
+    let (work, folder) = work_folder("keep");
+    let mut wrong = Vec::new();
+    let mut sent = format!("{KEEP_SETTINGS}\n");
+    let _ = run(&mut e, &format!("setwd(\"{folder}\")"));
+    let (o, t) = run(&mut e, KEEP_SETTINGS);
+    if o != Outcome::Ok {
+        wrong.push(format!("settings: {t}"));
+    }
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
+        Err(why) => wrong.push(format!("keep.do: {why}")),
+        Ok(printed) => {
+            // one line per asdoc line, none for setdefaults, resetfmt and
+            // collect, nor for the two lines run under `collect on`
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            let sub = dofile
+                .lines()
+                .filter(|l| {
+                    ["setdefaults", "resetfmt", "collect"]
+                        .iter()
+                        .any(|w| l.contains(w))
+                })
+                .count();
+            if opened + sub + 2 != lines {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {} expected:\n{printed}",
+                    lines - sub - 2
+                ));
+            }
+            let shown = printed.lines().filter(|l| l.starts_with("Table: ")).count();
+            if shown != 16 {
+                wrong.push(format!("{shown} numbered tables, 16 expected:\n{printed}"));
+            }
+            for said in KEEP_SAID {
+                if !printed.contains(said) {
+                    wrong.push(format!("not said: {said}\nin:\n{printed}"));
+                }
+            }
+            if printed.matches(KEEP_SAID[5]).count() != 4 {
+                wrong.push(format!("resetfmt did not speak four times:\n{printed}"));
+            }
+            // `setdefaults, clear` took the saved file away
+            if work.join("settings").join("asdocx.txt").exists() {
+                wrong.push("settings/asdocx.txt is still there after clear".into());
+            }
+            compare_folder("keep", &work, 9, &mut wrong);
+            webr_script("keep", &folder, &sent, &mut wrong);
+        }
+    }
+    // a value a border option does not take, and an option that cannot be
+    // saved: StatCraft's message and r(198), nothing written
+    for (line, message) in [
+        (
+            "asdocx sum x, hrend_width(99) save(k1.md)",
+            "hrend_width(99) not allowed; use a width from 4 to 75",
+        ),
+        (
+            "asdoc sum x, hlines(0) save(k2.md)",
+            "hlines(0) not allowed; use row numbers such as \"1 2\"",
+        ),
+        (
+            "asdoc sum x, hlines_style(bogus) save(k3.md)",
+            "hlines_style(bogus) not allowed; use Word border styles",
+        ),
+        (
+            "asdoc sum x, hrend_style(wavy) save(k4.md)",
+            "hrend_style(wavy) not allowed; use a Word border style",
+        ),
+        (
+            "asdocx setdefaults, title(x)",
+            "option title cannot be saved as a default; save page, text, number and border options",
+        ),
+        (
+            "asdocx setdefaults, paper(a5)",
+            "paper(a5) not allowed; use letter, legal, A3, A4 or B4JIS",
+        ),
+    ] {
+        let code = format!("clear\nset obs 2\ngen x = _n\n{line}\n");
+        match run_dofile(&mut e, &folder, &code, &mut String::new()) {
+            Ok(printed) => wrong.push(format!("{line}: ran\n{printed}")),
+            Err(why) => {
+                if !why.contains(message) || !why.contains("r(198)") || why.contains("Variable |") {
+                    wrong.push(format!("{line}: {why}"));
+                }
+            }
+        }
+    }
+    for f in ["k1.md", "k2.md", "k3.md", "k4.md"] {
+        if work.join(f).exists() {
+            wrong.push(format!("{f} was written"));
+        }
+    }
+    if work.join("settings").join("asdocx.txt").exists() {
+        wrong.push("a refused setdefaults wrote settings/asdocx.txt".into());
+    }
+    // with no settings file (webR on its own) the defaults last for the session
+    let (_, t) = run(&mut e, "options(rcraft.asdocx_defaults = \"\")");
+    let lone = "asdocx setdefaults, fs(11)\nasdocx setdefaults, clear\n";
+    match run_dofile(&mut e, &folder, lone, &mut String::new()) {
+        Ok(printed) => {
+            if !printed.contains(
+                "(no settings folder here; asdocx defaults kept for this session: fs(11))",
+            ) {
+                wrong.push(format!("no settings folder: {t}{printed}"));
+            }
+        }
+        Err(why) => wrong.push(format!("no settings folder: {why}")),
+    }
+    let _ = run(&mut e, "options(rcraft.asdocx_defaults = NULL)");
+    // tables.do runs as a do-file now (its rules came with P2C.17g): one copy
+    // per format, each file StatCraft's
+    let tables = std::fs::read_to_string(here("tables.do")).unwrap_or_default();
+    for ext in ["html", "docx", "rtf", "xlsx", "tex", "md"] {
+        let name = format!("a.{ext}");
+        let code = tables.replace("a.html", &name);
+        if let Err(why) = run_dofile(&mut e, &folder, &code, &mut String::new()) {
+            wrong.push(format!("tables.do ({ext}): {why}"));
+            continue;
+        }
+        let want = std::fs::read(here(&format!("tables/{name}"))).unwrap_or_default();
+        match std::fs::read(work.join(&name)) {
+            Ok(got) => wrong.extend(difference(&format!("tables.do {name}"), &got, &want)),
+            Err(_) => wrong.push(format!("tables.do {name}: not written")),
         }
     }
     let _ = std::fs::remove_dir_all(&work);

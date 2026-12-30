@@ -64,6 +64,16 @@
 //! a `c#_dec()` that is not a number r(198), as in StatCraft, before the
 //! command runs. Under asdocx they last for the session, and each line
 //! shows the table it wrote with its rows and columns numbered.
+//!
+//! P2C.17g: what lasts and borders (StatCraft's `sticky.rs` and its border
+//! options, P5.6e; owner's Q2 and Q3). `hlines()`, `hlines_style()`,
+//! `hrend_style()` and `hrend_width()` rule a table's rows; under asdocx
+//! they last too. `asdocx setdefaults, options` saves defaults for later
+//! asdocx lines (the R helper keeps them in RCraft's own folder, or where
+//! `options(rcraft.asdocx_defaults)` says: the browser edition's file, which
+//! it keeps in the browser's storage); `setdefaults, clear` drops them,
+//! `asdocx resetfmt` forgets the session's options and reads them again, and
+//! `asdocx collect on` keeps every asdoc line quiet until `collect off`.
 
 use super::{no, Command, Out, Session, Untranslated};
 use crate::expr_r::{r_number, r_text};
@@ -97,7 +107,7 @@ impl Session {
         let (main, opt_text) = split_at_comma(&rest);
         let main = main.trim();
         if asdocx && is_subcommand(main) {
-            return Err(no(format!("asdocx {main} is not translated yet (P2C.17g)")));
+            return self.asdocx_subcommand(main, opt_text.as_deref().unwrap_or(""), out);
         }
         if !main.is_empty() {
             return self.asdoc_command(c, asdocx, main, opt_text.as_deref().unwrap_or(""), out);
@@ -252,7 +262,8 @@ impl Session {
                 .collect();
             format!("{main}, {}", list.join(" "))
         };
-        let quiet = self.quiet(c) || g.has("hide", 4);
+        // `asdocx collect on` runs the command quietly too
+        let quiet = self.quiet(c) || g.has("hide", 4) || self.asdoc_collect;
         let line = format!("{}{}", if quiet { "quietly " } else { "" }, shown(true));
         let program = crate::reader::read(&line);
         let Some(inner) = program.commands().first().map(|k| (*k).clone()) else {
@@ -684,14 +695,7 @@ const OWN: &[(&str, usize)] = &[
 ];
 
 /// asdoc's options of later phases, with the phase that brings them.
-const LATER_OWN: &[(&str, usize, &str)] = &[
-    ("keeprow", 7, "P2C.17h"),
-    ("eform", 5, "P2C.17h"),
-    ("hlines", 6, "P2C.17g"),
-    ("hlines_style", 12, "P2C.17g"),
-    ("hrend_style", 11, "P2C.17g"),
-    ("hrend_width", 11, "P2C.17g"),
-];
+const LATER_OWN: &[(&str, usize, &str)] = &[("keeprow", 7, "P2C.17h"), ("eform", 5, "P2C.17h")];
 
 /// Whether asdoc reads option `o` itself when running command `name`:
 /// `by()` is asdoc's for `summarize` (and `table`), the command's for
@@ -833,6 +837,19 @@ fn places(d: f64) -> f64 {
 /// "%9.4e")` and `dect = 4` (NA when typed without a number, which under
 /// asdocx replaces a lasting one), or Stata's error and its code.
 fn number_args(g: &Given) -> Result<Vec<String>, (String, u32)> {
+    let (num, dect) = number_parts(g)?;
+    let mut out = Vec::new();
+    if !num.is_empty() {
+        out.push(format!("num = list({})", num.join(", ")));
+    }
+    out.extend(dect);
+    Ok(out)
+}
+
+/// The number rules one by one (`format = "%9.2f"`, `c3_dec = 2`), and
+/// `dect = 4` when typed.
+#[allow(clippy::type_complexity)]
+fn number_parts(g: &Given) -> Result<(Vec<String>, Option<String>), (String, u32)> {
     let bad_format = |f: &str| (format!("invalid %format {f}"), 120);
     let mut num = Vec::new();
     for o in g.0 {
@@ -861,18 +878,14 @@ fn number_args(g: &Given) -> Result<Vec<String>, (String, u32)> {
             num.push(format!("{} = {}", o.name, r_text(arg)));
         }
     }
-    let mut out = Vec::new();
-    if !num.is_empty() {
-        out.push(format!("num = list({})", num.join(", ")));
-    }
-    if g.has("dect", 4) {
+    let dect = g.has("dect", 4).then(|| {
         let d = g
             .arg("dect", 4)
             .and_then(|a| a.trim().parse::<f64>().ok())
             .map_or_else(|| "NA".to_string(), |d| r_number(places(d)));
-        out.push(format!("dect = {d}"));
-    }
-    Ok(out)
+        format!("dect = {d}")
+    });
+    Ok((num, dect))
 }
 
 /// Page setup and the look of what a line adds (P2C.17d, StatCraft's
@@ -880,6 +893,15 @@ fn number_args(g: &Given) -> Result<Vec<String>, (String, u32)> {
 /// such option is given, or StatCraft's message for a value asdoc does not
 /// take, checked in StatCraft's order.
 fn look_args(g: &Given) -> Result<Vec<String>, String> {
+    let parts = look_parts(g)?;
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![format!("look = list({})", parts.join(", "))])
+}
+
+/// The page setup and look one by one (`paper = "a4"`, `hlines = c(1, 2)`).
+fn look_parts(g: &Given) -> Result<Vec<String>, String> {
     let not_allowed = |name: &str, value: &str, allowed: &str| {
         format!("{name}({value}) not allowed; use {allowed}")
     };
@@ -955,13 +977,92 @@ fn look_args(g: &Given) -> Result<Vec<String>, String> {
             .ok_or_else(|| not_allowed("fs_title", v.trim(), "a size in points"))?;
         parts.push(format!("title_size = {}", r_number(size)));
     }
+    // borders (P2C.17g, StatCraft's P5.6e): the rows with a rule above them,
+    // the rules' styles, and the style and width of the rule under the last row
+    let hlines = choice("hlines", 6, "row numbers such as \"1 2\"", |t| {
+        let rows: Option<Vec<u32>> = t
+            .split([' ', ','])
+            .filter(|w| !w.is_empty())
+            .map(|w| w.parse::<u32>().ok())
+            .collect();
+        let rows = rows.filter(|r| !r.is_empty() && r.iter().all(|n| (1..=10_000).contains(n)))?;
+        let rows: Vec<String> = rows.iter().map(|n| n.to_string()).collect();
+        Some(format!("c({})", rows.join(", ")))
+    })?;
+    if let Some(h) = hlines {
+        parts.push(format!("hlines = {h}"));
+    }
+    let styles = choice("hlines_style", 12, "Word border styles", |t| {
+        let s: Option<Vec<String>> = t
+            .split_whitespace()
+            .map(|w| border_style(w).map(r_text))
+            .collect();
+        s.filter(|s| !s.is_empty())
+            .map(|s| format!("c({})", s.join(", ")))
+    })?;
+    if let Some(s) = styles {
+        parts.push(format!("hlines_style = {s}"));
+    }
+    let end = choice("hrend_style", 11, "a Word border style", |t| {
+        border_style(t).map(r_text)
+    })?;
+    if let Some(e) = end {
+        parts.push(format!("hrend_style = {e}"));
+    }
+    // eighths of a point, 4 (half a point) to 75, as asdocx allows
+    let width = choice("hrend_width", 11, "a width from 4 to 75", |t| {
+        t.parse::<u32>()
+            .ok()
+            .filter(|w| (4..=75).contains(w))
+            .map(|w| w.to_string())
+    })?;
+    if let Some(w) = width {
+        parts.push(format!("hrend_width = {w}"));
+    }
     if let Some(at) = pagebreak {
         parts.push(format!("pagebreak = {}", r_text(at)));
     }
-    if parts.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(vec![format!("look = list({})", parts.join(", "))])
+    Ok(parts)
+}
+
+/// The rule styles `hlines_style()` and `hrend_style()` take: Word's border
+/// styles, as asdocx lists them (StatCraft's `BORDER_STYLES`).
+const BORDER_STYLES: &[&str] = &[
+    "single",
+    "dashDotStroked",
+    "dashed",
+    "dashSmallGap",
+    "dotDash",
+    "dotDotDash",
+    "dotted",
+    "double",
+    "doubleWave",
+    "inset",
+    "nil",
+    "none",
+    "outset",
+    "thick",
+    "thickThinLargeGap",
+    "thickThinMediumGap",
+    "thickThinSmallGap",
+    "thinThickLargeGap",
+    "thinThickMediumGap",
+    "thinThickSmallGap",
+    "thinThickThinLargeGap",
+    "thinThickThinMediumGap",
+    "thinThickThinSmallGap",
+    "threeDEmboss",
+    "threeDEngrave",
+    "triple",
+    "wave",
+];
+
+/// A border style by name, case ignored, as Word spells it.
+fn border_style(name: &str) -> Option<&'static str> {
+    BORDER_STYLES
+        .iter()
+        .find(|s| s.eq_ignore_ascii_case(name.trim()))
+        .copied()
 }
 
 /// The options given, read as StatCraft's `Opts` reads them.
@@ -1134,6 +1235,138 @@ fn is_subcommand(main: &str) -> bool {
         words.as_slice(),
         ["resetfmt"] | ["setdefaults"] | ["collect", "on" | "off"]
     )
+}
+
+/// The options that last under `asdocx` and may be saved as defaults, by
+/// full name and shortest abbreviation (StatCraft's `sticky.rs`);
+/// `c#_dec()`, `c#_tzok`, `c#_disfmt()` and `format(%fmt)` too.
+const LASTING: &[(&str, usize)] = &[
+    ("fs", 2),
+    ("font", 4),
+    ("dfont", 5),
+    ("dec", 3),
+    ("dect", 4),
+    ("tzok", 4),
+    ("paper", 5),
+    ("landscape", 9),
+    ("portrait", 8),
+    ("table_layout", 12),
+    ("table_align", 11),
+    ("title_bold", 10),
+    ("title_italic", 12),
+    ("fs_title", 8),
+    ("hlines", 6),
+    ("hlines_style", 12),
+    ("hrend_style", 11),
+    ("hrend_width", 11),
+];
+
+/// The name an option lasts under (StatCraft's `sticky::key`): its full
+/// name, `orient` for `landscape` and `portrait` (one replaces the other),
+/// the option's own name for `c#_` options; `None` for options that belong
+/// to one line.
+fn lasting_key(o: &Opt) -> Option<String> {
+    if column_option(&o.name) {
+        return Some(o.name.clone());
+    }
+    if is_format_option(o) {
+        return Some("format".into());
+    }
+    let (full, _) = LASTING.iter().find(|(full, min)| o.is(full, *min))?;
+    Some(match *full {
+        "landscape" | "portrait" => "orient".to_string(),
+        f => f.to_string(),
+    })
+}
+
+impl Session {
+    /// `asdocx setdefaults[, options | clear]`, `asdocx resetfmt` and
+    /// `asdocx collect on|off` (StatCraft's `sticky::subcommand`).
+    fn asdocx_subcommand(
+        &mut self,
+        main: &str,
+        opt_text: &str,
+        out: &mut Out,
+    ) -> Result<(), Untranslated> {
+        let words: Vec<String> = main.split_whitespace().map(str::to_lowercase).collect();
+        self.helpers.insert("stata_asdoc");
+        match words.first().map(String::as_str) {
+            Some("resetfmt") => out.line("stata_ad_resetfmt()"),
+            Some("collect") => {
+                let on = words.get(1).is_some_and(|w| w == "on");
+                self.asdoc_collect = on;
+                out.line(format!("stata_ad_collect({})", r_bool(on)));
+            }
+            _ => return set_defaults(opt_text, out),
+        }
+        Ok(())
+    }
+}
+
+/// `asdocx setdefaults, options`: each option checked as a line would check
+/// it, then given to the helper with the name it lasts under, as typed (for
+/// the messages) and as R values; `clear` drops the saved ones.
+fn set_defaults(opt_text: &str, out: &mut Out) -> Result<(), Untranslated> {
+    let given = options(opt_text);
+    let g = Given(&given);
+    if g.has("clear", 5) {
+        out.line("stata_ad_setdefaults(clear = TRUE)");
+        return Ok(());
+    }
+    if let Some(bad) = given.iter().find(|o| lasting_key(o).is_none()) {
+        stata_error(
+            &format!(
+                "option {} cannot be saved as a default; save page, text, number and border options",
+                bad.name
+            ),
+            out,
+        );
+        return Ok(());
+    }
+    // the values are checked as a line checks them, in StatCraft's order
+    if let Err(why) = look_parts(&g) {
+        stata_error(&why, out);
+        return Ok(());
+    }
+    if let Err((why, rc)) = number_parts(&g) {
+        stata_error_rc(&why, rc, out);
+        return Ok(());
+    }
+    common_args(&g, "asdocx")?;
+    let mut entries = Vec::new();
+    for o in &given {
+        let one = [o.clone()];
+        let single = Given(&one);
+        let mut values: Vec<String> = common_args(&single, "asdocx")?
+            .args
+            .into_iter()
+            .filter(|a| {
+                ["fs = ", "font = ", "dec = ", "tzok = "]
+                    .iter()
+                    .any(|p| a.starts_with(p))
+            })
+            .collect();
+        values.extend(look_parts(&single).unwrap_or_default());
+        if let Ok((num, dect)) = number_parts(&single) {
+            values.extend(num);
+            values.extend(dect);
+        }
+        let shown = match &o.arg {
+            Some(a) => format!("{}({a})", o.name),
+            None => o.name.clone(),
+        };
+        entries.push(format!(
+            "list(key = {}, shown = {}, value = list({}))",
+            r_text(&lasting_key(o).unwrap_or_default()),
+            r_text(&shown),
+            values.join(", ")
+        ));
+    }
+    out.line(format!(
+        "stata_ad_setdefaults(list({}))",
+        entries.join(", ")
+    ));
+    Ok(())
 }
 
 /// `title` given bare (the document's title), `h1`–`h9`, `heading1`–`heading9`.
@@ -1479,6 +1712,76 @@ asdoc sum x");
             );
         }
         assert!(!at(14).contains("look"), "{out:?}");
+    }
+
+    /// Rules, saved defaults, resetfmt and collect (P2C.17g): the helper's
+    /// `look` and calls, and StatCraft's messages for what it refuses.
+    #[test]
+    fn rules_and_saved_defaults_go_to_the_helper() {
+        let out = r("use d
+asdoc sum x, hlines(\"1, 3\") hlines_style(DOUBLE dotted) hrend_style(Thick) hrend_width(12)
+asdocx resetfmt
+asdocx collect on
+asdocx sum x
+asdocx collect off
+asdocx sum x
+asdocx setdefaults, fs(11) landscape c3_dec(2) hlines(1 2) format(%9.2f) dect
+asdocx setdefaults
+asdocx setdefaults, clear
+asdocx setdefaults, title(x)
+asdocx setdefaults, hrend_width(3)
+asdoc sum x, hrend_width(76)
+asdoc sum x, hlines(0)
+asdoc sum x, hlines_style(single bogus)");
+        let at = |k: usize| out.get(k).cloned().unwrap_or_default();
+        assert!(
+            at(1).contains(
+                "look = list(hlines = c(1, 3), hlines_style = c(\"double\", \"dotted\"), hrend_style = \"thick\", hrend_width = 12)"
+            ),
+            "{out:?}"
+        );
+        assert!(at(2).contains("stata_ad_resetfmt()"), "{out:?}");
+        assert!(at(3).contains("stata_ad_collect(TRUE)"), "{out:?}");
+        assert!(at(5).contains("stata_ad_collect(FALSE)"), "{out:?}");
+        // under collect the command runs quietly
+        assert!(
+            at(4) != at(6) && at(6).contains("stata_ad_cmd(TRUE"),
+            "{out:?}"
+        );
+        assert!(
+            at(7).contains(
+                "stata_ad_setdefaults(list(list(key = \"fs\", shown = \"fs(11)\", value = list(fs = 11)), \
+                 list(key = \"orient\", shown = \"landscape\", value = list(landscape = TRUE)), \
+                 list(key = \"c3_dec\", shown = \"c3_dec(2)\", value = list(c3_dec = 2)), \
+                 list(key = \"hlines\", shown = \"hlines(1 2)\", value = list(hlines = c(1, 2))), \
+                 list(key = \"format\", shown = \"format(%9.2f)\", value = list(format = \"%9.2f\")), \
+                 list(key = \"dect\", shown = \"dect\", value = list(dect = NA))))"
+            ),
+            "{out:?}"
+        );
+        assert!(at(8).contains("stata_ad_setdefaults(list())"), "{out:?}");
+        assert!(
+            at(9).contains("stata_ad_setdefaults(clear = TRUE)"),
+            "{out:?}"
+        );
+        let stops = [
+            "option title cannot be saved as a default; save page, text, number and border options",
+            "hrend_width(3) not allowed; use a width from 4 to 75",
+            "hrend_width(76) not allowed; use a width from 4 to 75",
+            "hlines(0) not allowed; use row numbers such as \\\"1 2\\\"",
+            "hlines_style(single bogus) not allowed; use Word border styles",
+        ];
+        for (k, why) in stops.iter().enumerate() {
+            let line = at(10 + k);
+            assert!(
+                line.starts_with("stop(\"")
+                    && line.contains(why)
+                    && line.contains("(Stata: r(198))")
+                    && !line.contains("stata_summarize")
+                    && !line.contains("stata_ad_setdefaults"),
+                "{why}: {out:?}"
+            );
+        }
     }
 
     /// Number rules (P2C.17e): `num` and `dect` for the helper, StatCraft's

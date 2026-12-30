@@ -454,6 +454,8 @@ pub struct App {
     ws_keep: crate::workspace_keep::WorkspaceKeep,
     /// P8.5.12d: the packages installed from webR's site, kept for the next visit.
     pkg_keep: crate::package_keep::PackageKeep,
+    /// P2C.17g, the browser only: asdocx's saved defaults kept in its storage.
+    asdocx_keep: crate::asdocx_keep::DefaultsKeep,
     data_kept: bool,
     restore_bytes: crate::workspace_keep::Fetch,
     restore_results: crate::workspace_keep::Fetch,
@@ -631,6 +633,7 @@ impl App {
             restore_offer,
             ws_keep: crate::workspace_keep::WorkspaceKeep::default(),
             pkg_keep: crate::package_keep::PackageKeep::default(),
+            asdocx_keep: crate::asdocx_keep::DefaultsKeep::default(),
             restore_bytes: crate::workspace_keep::Fetch::default(),
             restore_results: crate::workspace_keep::Fetch::default(),
             restore_shown: None,
@@ -2220,6 +2223,17 @@ impl App {
         }
     }
 
+    /// P2C.17g, the browser only: gives R the asdocx defaults kept last
+    /// visit, and keeps them again after `asdocx setdefaults`.
+    fn asdocx_defaults_step(&mut self) {
+        if cfg!(test) || !crate::platform::store_kept() {
+            return;
+        }
+        if let EngineState::Ready(engine) = &mut self.engine {
+            self.asdocx_keep.tick(engine);
+        }
+    }
+
     /// R's workspace in the browser's database (P8.5.5b): kept after commands
     /// have run, found for the restore card, and loaded again on Restore.
     fn workspace_step(&mut self, ctx: &egui::Context) {
@@ -2891,6 +2905,7 @@ impl App {
         self.autosave_step(ctx);
         self.workspace_step(ctx);
         self.package_step();
+        self.asdocx_defaults_step();
         self.follow_rewrite_documents();
         self.follow_offered_install(ctx);
         self.follow_downloads();

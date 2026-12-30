@@ -990,9 +990,11 @@ stata_ad_doc <- function(asdocx, file, replace) {
 # P5.6b): `landscape`, `paper` and `dfont` go to the document; `layout`,
 # `align`, `title_bold`, `title_italic` and `title_size` to the tables the
 # line makes or adds to; `pagebreak` ("before" or "after") puts a page
-# break there. Under asdocx all but pagebreak last for the session
-# (StatCraft's sticky.rs; landscape and portrait are one option there).
-stata_ad_look_keys <- c("landscape", "paper", "dfont", "layout", "align", "title_bold", "title_italic", "title_size")
+# break there; `hlines`, `hlines_style`, `hrend_style` and `hrend_width`
+# (P2C.17g) rule the tables. Under asdocx all but pagebreak last for the
+# session (StatCraft's sticky.rs; landscape and portrait are one option there).
+stata_ad_look_keys <- c("landscape", "paper", "dfont", "layout", "align", "title_bold", "title_italic", "title_size",
+                        "hlines", "hlines_style", "hrend_style", "hrend_width")
 stata_ad_look <- function(asdocx, look) {
   o <- stata_ad_lasting(asdocx, stats::setNames(lapply(stata_ad_look_keys, function(k) look[[k]]), stata_ad_look_keys))
   o["pagebreak"] <- list(look$pagebreak)
@@ -1035,6 +1037,8 @@ stata_ad_add <- function(asdocx, save = NULL, replace = FALSE, blocks = list(), 
 stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL, quiet = FALSE, look = NULL) {
   file <- tg$file
   format <- tg$format
+  # `asdocx collect on`: nothing on the screen
+  quiet <- quiet || isTRUE(stata_ad$collect)
   # numbers still marked take this line's rules
   doc <- stata_ad_nf_doc(stata_ad$nf, doc)
   k <- seq_along(doc$blocks)
@@ -1046,6 +1050,10 @@ stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL,
       for (n in c("layout", "align", "title_bold", "title_italic", "title_size")) {
         if (!is.null(look[[n]])) b[[n]] <- look[[n]]
       }
+      if (!is.null(look[["hlines"]])) b$borders$hlines <- look[["hlines"]]
+      if (!is.null(look[["hlines_style"]])) b$borders$styles <- look[["hlines_style"]]
+      if (!is.null(look[["hrend_style"]])) b$borders$end_style <- look[["hrend_style"]]
+      if (!is.null(look[["hrend_width"]])) b$borders$end_width <- look[["hrend_width"]]
     }
     doc$blocks[[i]] <- b
   }
@@ -1091,12 +1099,18 @@ stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL,
 # the options that last for the session under asdocx (StatCraft's
 # sticky.rs, owner's Q2): fs, font, dec and tzok. NULL when not typed, NA
 # when typed without a value that reads: one typed replaces the lasting
-# one, one not typed takes it. Under asdoc every line starts afresh.
+# one, one not typed takes it, else the saved default (P2C.17g). Under
+# asdoc every line starts afresh.
 stata_ad_lasting <- function(asdocx, o) {
   if (asdocx) {
     if (is.null(stata_ad$sticky)) stata_ad$sticky <- list()
+    saved <- stata_ad_defaults_values()
     for (n in names(o)) {
-      if (is.null(o[[n]])) o[n] <- list(stata_ad$sticky[[n]]) else stata_ad$sticky[n] <- list(o[[n]])
+      if (is.null(o[[n]])) {
+        o[n] <- list(if (!is.null(stata_ad$sticky[[n]])) stata_ad$sticky[[n]] else saved[[n]])
+      } else {
+        stata_ad$sticky[n] <- list(o[[n]])
+      }
     }
   }
   for (n in names(o)) if (!is.null(o[[n]]) && anyNA(o[[n]])) o[n] <- list(NULL)
@@ -1108,8 +1122,190 @@ stata_ad_num_lasting <- function(asdocx, num) {
   if (!asdocx) return(num)
   if (is.null(stata_ad$sticky)) stata_ad$sticky <- list()
   for (i in seq_along(num)) stata_ad$sticky[names(num)[i]] <- list(num[[i]])
-  keep <- names(stata_ad$sticky)
-  stata_ad$sticky[keep == "format" | grepl("^c[0-9]+_(dec|tzok|disfmt)$", keep)]
+  rule <- function(n) n == "format" | grepl("^c[0-9]+_(dec|tzok|disfmt)$", n)
+  out <- stata_ad$sticky[rule(names(stata_ad$sticky))]
+  # the saved defaults for the rules not lasting
+  saved <- stata_ad_defaults_values()
+  for (n in setdiff(names(saved)[rule(names(saved))], names(out))) out[n] <- list(saved[[n]])
+  out
+}
+
+# ---- saved defaults, resetfmt and collect (P2C.17g): a port of
+# StatCraft's sticky.rs (statcraft@17188c5, P5.6e; owner's Q3).
+# `asdocx setdefaults, options` keeps defaults for later asdocx lines in
+# RCraft's own settings, `asdocx.txt` in RCraft's folder (the folder rhost's
+# app_data_dir names), or in the file options(rcraft.asdocx_defaults) names:
+# the browser edition names one and keeps it in the browser's storage.
+# Where there is none (webR on its own) they last for the session. They
+# are read at the first asdocx line and again after `asdocx resetfmt`;
+# typed and lasting options come first. Each line of the file is one
+# option: the name it lasts under, the option as typed, then its R value
+# (the name, a kind, the values), tab-separated.
+stata_ad_defaults_file <- function() {
+  f <- getOption("rcraft.asdocx_defaults")
+  if (is.character(f) && length(f) == 1L && !is.na(f)) return(if (nzchar(f)) f else NA_character_)
+  if (.Platform$OS.type == "windows") {
+    d <- Sys.getenv("LOCALAPPDATA")
+    return(if (nzchar(d)) file.path(d, "RCraft", "asdocx.txt") else NA_character_)
+  }
+  home <- Sys.getenv("HOME")
+  if (!nzchar(home) || identical(R.version$os, "emscripten")) return(NA_character_)
+  if (grepl("^darwin", R.version$os)) return(file.path(home, "Library", "Application Support", "RCraft", "asdocx.txt"))
+  file.path(home, ".local", "share", "rcraft", "asdocx.txt")
+}
+# the R name each lasting option's value goes by
+stata_ad_default_names <- c(fs = "fs", font = "font", dfont = "dfont", dec = "dec", dect = "dect", tzok = "tzok",
+                            paper = "paper", orient = "landscape", table_layout = "layout", table_align = "align",
+                            title_bold = "title_bold", title_italic = "title_italic", fs_title = "title_size",
+                            hlines = "hlines", hlines_style = "hlines_style", hrend_style = "hrend_style",
+                            hrend_width = "hrend_width", format = "format")
+stata_ad_border_styles <- c("single", "dashDotStroked", "dashed", "dashSmallGap", "dotDash", "dotDotDash", "dotted",
+                            "double", "doubleWave", "inset", "nil", "none", "outset", "thick", "thickThinLargeGap",
+                            "thickThinMediumGap", "thickThinSmallGap", "thinThickLargeGap", "thinThickMediumGap",
+                            "thinThickSmallGap", "thinThickThinLargeGap", "thinThickThinMediumGap",
+                            "thinThickThinSmallGap", "threeDEmboss", "threeDEngrave", "triple", "wave")
+stata_ad_esc <- function(s) {
+  s <- gsub("\\", "\\\\", s, fixed = TRUE)
+  s <- gsub("\t", "\\t", s, fixed = TRUE)
+  s <- gsub("\n", "\\n", s, fixed = TRUE)
+  gsub("\r", "\\r", s, fixed = TRUE)
+}
+stata_ad_unesc <- function(s) {
+  ch <- strsplit(s, "", fixed = TRUE)[[1]]
+  out <- character(0)
+  i <- 1L
+  while (i <= length(ch)) {
+    if (ch[i] == "\\" && i < length(ch)) {
+      i <- i + 1L
+      out <- c(out, switch(ch[i], t = "\t", n = "\n", r = "\r", ch[i]))
+    } else {
+      out <- c(out, ch[i])
+    }
+    i <- i + 1L
+  }
+  paste(out, collapse = "")
+}
+stata_ad_defaults_line <- function(e) {
+  f <- c(e$key, e$shown)
+  if (length(e$value)) {
+    v <- e$value[[1L]]
+    vals <- if (length(v) == 1L && is.na(v)) character(0)
+      else if (is.logical(v)) ifelse(v, "TRUE", "FALSE")
+      else if (is.numeric(v)) sprintf("%.17g", v)
+      else as.character(v)
+    kind <- if (length(v) == 1L && is.na(v)) "a" else if (is.logical(v)) "l" else if (is.numeric(v)) "n" else "s"
+    f <- c(f, names(e$value)[1L], kind, vals)
+  }
+  paste(stata_ad_esc(f), collapse = "\t")
+}
+# one option of the file, or NULL when it is not one asdocx can use
+stata_ad_defaults_entry <- function(f) {
+  if (length(f) < 2L) return(NULL)
+  key <- f[1L]
+  column <- grepl("^c[0-9]+_(dec|tzok|disfmt)$", key)
+  name <- if (column) key else unname(stata_ad_default_names[key])
+  if (length(name) != 1L || is.na(name)) return(NULL)
+  e <- list(key = key, shown = f[2L], value = list())
+  if (length(f) == 2L) return(e)
+  if (length(f) < 4L || f[3L] != name) return(NULL)
+  kind <- f[4L]
+  raw <- f[-(1:4)]
+  v <- switch(kind,
+    a = NA,
+    l = if (length(raw) == 1L && raw %in% c("TRUE", "FALSE")) raw == "TRUE" else NULL,
+    n = suppressWarnings(as.numeric(raw)),
+    s = raw,
+    NULL)
+  if (is.null(v) || (kind != "a" && (!length(v) || anyNA(v)))) return(NULL)
+  one <- length(v) == 1L
+  whole <- function(lo, hi) is.numeric(v) && one && v == floor(v) && v >= lo && v <= hi
+  ok <- if (kind == "a") name %in% c("fs", "font", "dfont", "dect") else switch(sub("^c[0-9]+_", "c_", name),
+    fs = is.numeric(v) && one && is.finite(v),
+    font = , dfont = , format = , c_disfmt = is.character(v) && one,
+    dec = , dect = , c_dec = whole(0, 20),
+    tzok = , c_tzok = isTRUE(v),
+    landscape = , title_bold = , title_italic = is.logical(v) && one,
+    paper = is.character(v) && one && v %in% c("letter", "legal", "a3", "a4", "b4jis"),
+    layout = is.character(v) && one && v %in% c("fixed", "autofit", "auto"),
+    align = is.character(v) && one && v %in% c("left", "center", "right"),
+    title_size = is.numeric(v) && one && v > 0 && v <= 1638,
+    hlines = is.numeric(v) && length(v) <= 10000L && all(v == floor(v) & v >= 1 & v <= 10000),
+    hlines_style = is.character(v) && all(v %in% stata_ad_border_styles),
+    hrend_style = is.character(v) && one && v %in% stata_ad_border_styles,
+    hrend_width = whole(4, 75),
+    FALSE)
+  if (!isTRUE(ok)) return(NULL)
+  e$value <- stats::setNames(list(v), name)
+  e
+}
+# the saved defaults in `file`: none when there is no file or it cannot be
+# read; a line that is not an option asdocx can use is passed over
+stata_ad_defaults_read <- function(file) {
+  if (is.na(file) || !file.exists(file)) return(list())
+  lines <- tryCatch(readLines(file, warn = FALSE, encoding = "UTF-8"), error = function(e) character(0))
+  out <- list()
+  for (l in utils::head(lines, 500L)) {
+    if (!nzchar(stata_ad_trim(l)) || startsWith(stata_ad_trim(l), "#")) next
+    e <- stata_ad_defaults_entry(vapply(strsplit(l, "\t", fixed = TRUE)[[1]], stata_ad_unesc, "", USE.NAMES = FALSE))
+    if (!is.null(e)) out <- c(Filter(function(s) !identical(s$key, e$key), out), list(e))
+  }
+  out
+}
+# the saved defaults' values by R name, read at the first asdocx line
+stata_ad_defaults_values <- function() {
+  if (is.null(stata_ad$defaults)) stata_ad$defaults <- stata_ad_defaults_read(stata_ad_defaults_file())
+  v <- list()
+  for (e in stata_ad$defaults) for (n in names(e$value)) v[n] <- list(e$value[[n]])
+  v
+}
+# `asdocx setdefaults, options` (`entries`: list(key, shown, value) each),
+# bare (shows them) or `clear`
+stata_ad_setdefaults <- function(entries = list(), clear = FALSE) {
+  file <- stata_ad_defaults_file()
+  if (clear) {
+    if (!is.na(file) && file.exists(file) && !isTRUE(suppressWarnings(file.remove(file)))) {
+      stop(sprintf("file %s could not be removed (Stata: r(603))", file), call. = FALSE)
+    }
+    stata_ad$defaults <- list()
+    cat("(asdocx defaults cleared; the built-in values apply)\n")
+    return(invisible(NULL))
+  }
+  # new values replace saved ones with the same name
+  saved <- stata_ad_defaults_read(file)
+  for (e in entries) saved <- c(Filter(function(s) !identical(s$key, e$key), saved), list(e))
+  line <- paste(vapply(saved, function(s) s$shown, ""), collapse = " ")
+  if (!length(entries)) {
+    cat(if (nzchar(line)) paste0("asdocx defaults: ", line) else "(no asdocx defaults saved)", "\n", sep = "")
+    return(invisible(NULL))
+  }
+  if (is.na(file)) {
+    cat("(no settings folder here; asdocx defaults kept for this session: ", line, ")\n", sep = "")
+  } else {
+    body <- c("# RCraft: asdocx defaults, written by `asdocx setdefaults`", vapply(saved, stata_ad_defaults_line, ""))
+    ok <- tryCatch({
+      dir.create(dirname(file), showWarnings = FALSE, recursive = TRUE)
+      writeBin(charToRaw(enc2utf8(paste0(paste(body, collapse = "\n"), "\n"))), file)
+      TRUE
+    }, error = function(e) conditionMessage(e), warning = function(w) conditionMessage(w))
+    if (!isTRUE(ok)) stop(sprintf("file %s could not be written (%s) (Stata: r(603))", file, ok), call. = FALSE)
+    cat("(asdocx defaults saved: ", line, ")\n", sep = "")
+  }
+  # they apply from the next asdocx line on, under this session's options
+  stata_ad$defaults <- saved
+  invisible(NULL)
+}
+# `asdocx resetfmt`: the session's options go, and the saved defaults are
+# read again at the next asdocx line
+stata_ad_resetfmt <- function() {
+  stata_ad$sticky <- list()
+  stata_ad$defaults <- NULL
+  cat("(asdocx options reset to the saved defaults)\n")
+  invisible(NULL)
+}
+# `asdocx collect on|off`: asdoc lines print nothing while on, for loops
+stata_ad_collect <- function(on) {
+  stata_ad$collect <- isTRUE(on)
+  invisible(NULL)
 }
 # `asdoc, text(...)`
 # (P2C.17f) a line's text, a heading (style 1-9) or the document's title
@@ -2448,7 +2644,7 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
       if (!is.null(notes)) t$notes <- c(t$notes, notes)
       add(t)
     }
-    if (show && !quiet) stata_ad_show(stata_ad_nf_table(stata_ad$nf, t))
+    if (show && !quiet && !isTRUE(stata_ad$collect)) stata_ad_show(stata_ad_nf_table(stata_ad$nf, t))
   }
   stata_ad_finish(asdocx, tg, doc, start, touched, o$font, quiet, look)
 }

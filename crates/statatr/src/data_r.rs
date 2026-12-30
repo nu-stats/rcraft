@@ -2055,6 +2055,9 @@ struct Session {
     /// An `asdoc` line is being translated for each group of a `by` prefix
     /// (its table's title names the group).
     asdoc_by: bool,
+    /// `asdocx collect on` (P2C.17g): the commands asdoc runs print nothing
+    /// until `asdocx collect off` (R keeps the same switch for its own lines).
+    asdoc_collect: bool,
     /// xi: the levels R gave for the line about to be translated, and the variables xi made.
     xi_plan: Option<String>,
     xi_made: Vec<String>,
