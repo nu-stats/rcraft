@@ -768,9 +768,8 @@ pub(crate) fn r_coef_grid(table: &ResultTable) -> Option<(Vec<String>, Vec<bool>
                 if let (false, Some(at)) = (stars.is_empty(), at) {
                     row.stars = Some((at, stars, p_hover(printed)));
                 }
-                row.faded = !anova
-                    && name != "(Intercept)"
-                    && p_value(printed).is_some_and(|v| v >= 0.05);
+                row.faded =
+                    !anova && name != "(Intercept)" && p_value(printed).is_some_and(|v| v >= 0.05);
             }
             row
         })
@@ -1376,7 +1375,10 @@ mod tests {
             &["Res.Df", "RSS", "Df", "Sum of Sq", "F", "Pr(>F)", ""],
             &[
                 ("1", &["30", "278.32", "", "", "", "", ""]),
-                ("2", &["29", "195.05", "1", "83.274", "12.381", "0.001451", "**"]),
+                (
+                    "2",
+                    &["29", "195.05", "1", "83.274", "12.381", "0.001451", "**"],
+                ),
             ],
         );
         c.above = "Analysis of Variance Table\n\nModel 1: mpg ~ wt\nModel 2: mpg ~ wt + hp".into();
@@ -1385,7 +1387,13 @@ mod tests {
         let (columns, _, rows) = r_coef_grid(&c).unwrap_or_default();
         assert_eq!(
             columns,
-            ["Residual df", "Residual sum of squares", "df", "Sum of squares", "F"]
+            [
+                "Residual df",
+                "Residual sum of squares",
+                "df",
+                "Sum of squares",
+                "F"
+            ]
         );
         assert_eq!(rows[0].stars, None);
         assert_eq!(rows[1].stars, Some((4, "**".into(), "p = 0.001451".into())));
@@ -1393,31 +1401,48 @@ mod tests {
         let mut r = table(
             "anova",
             &["Df", "F value", "Pr(>F)"],
-            &[("wt", &["1", "126", "4.488e-12"]), ("Residuals", &["29", "", ""])],
+            &[
+                ("wt", &["1", "126", "4.488e-12"]),
+                ("Residuals", &["29", "", ""]),
+            ],
         );
         r.above = "Anova Table (Type II tests)\n\nResponse: mpg".into();
         assert_eq!(
             title_of(&r),
-            ("Analysis of variance".into(), "Type II tests · Outcome: mpg".into())
+            (
+                "Analysis of variance".into(),
+                "Type II tests · Outcome: mpg".into()
+            )
         );
         let (_, _, rows) = r_coef_grid(&r).unwrap_or_default();
         assert!(rows[1].rule_above, "the residuals sit under a line");
-        assert_eq!(rows[0].stars, Some((1, "***".into(), "p = 4.488e-12".into())));
+        assert_eq!(
+            rows[0].stars,
+            Some((1, "***".into(), "p = 4.488e-12".into()))
+        );
         let mut lr = table("anova", &["#Df", "LogLik"], &[]);
         lr.above = "Likelihood ratio test\n\nModel 1: am ~ wt".into();
         assert_eq!(title_of(&lr).0, "Likelihood-ratio test");
         assert_eq!(plain_head("anova", "#Df"), "Parameters");
-        let f = table("fit", &["df", "AIC"], &[("m1", &["3", "166"]), ("m2", &["4", "156"])]);
+        let f = table(
+            "fit",
+            &["df", "AIC"],
+            &[("m1", &["3", "166"]), ("m2", &["4", "156"])],
+        );
         assert_eq!(title_of(&f), ("Model fit".into(), "2 models".into()));
         // Stata's analysis of variance: stars after F, Prob > F on hover
         let g = Grid {
             corner: "Source".into(),
             over: String::new(),
-            columns: ["SS", "df", "MS", "F", "Prob > F"].map(String::from).to_vec(),
+            columns: ["SS", "df", "MS", "F", "Prob > F"]
+                .map(String::from)
+                .to_vec(),
             rows: vec![
                 rcraft_engine::stata_layout::Row {
                     name: "Between groups".into(),
-                    cells: ["6.48", "2", "3.24", "2.53", "0.0888"].map(String::from).to_vec(),
+                    cells: ["6.48", "2", "3.24", "2.53", "0.0888"]
+                        .map(String::from)
+                        .to_vec(),
                     rule_above: false,
                 },
                 rcraft_engine::stata_layout::Row {
@@ -1429,7 +1454,10 @@ mod tests {
         };
         let (columns, _, rows, _) = stata_grid(&g);
         assert_eq!(columns, ["SS", "df", "MS", "F"]);
-        assert_eq!(rows[0].stars, Some((3, ".".into(), "Prob > F = 0.0888".into())));
+        assert_eq!(
+            rows[0].stars,
+            Some((3, ".".into(), "Prob > F = 0.0888".into()))
+        );
         assert!(rows[1].rule_above && rows[1].strong);
     }
 

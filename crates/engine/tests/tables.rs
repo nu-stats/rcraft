@@ -948,7 +948,10 @@ fn each_table_says_what_it_is() {
     assert_eq!(kind(&mut e, "head(mtcars, 3)"), "frame");
     assert_eq!(kind(&mut e, "anova(lm(mpg ~ wt, data = mtcars))"), "anova");
     assert_eq!(
-        kind(&mut e, "AIC(lm(mpg ~ wt, data = mtcars), lm(mpg ~ hp, data = mtcars))"),
+        kind(
+            &mut e,
+            "AIC(lm(mpg ~ wt, data = mtcars), lm(mpg ~ hp, data = mtcars))"
+        ),
         "fit"
     );
     assert_eq!(

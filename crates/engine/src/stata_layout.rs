@@ -218,7 +218,11 @@ fn plain_grid(lines: &[String], at: usize) -> Option<(Grid, usize)> {
     for ((_, _, cells), _) in &rows {
         for (start, end, _) in cells {
             let col = ends.iter().position(|e| e == end)?;
-            let before = if col == 0 { name_end } else { *ends.get(col - 1)? };
+            let before = if col == 0 {
+                name_end
+            } else {
+                *ends.get(col - 1)?
+            };
             if *start <= before {
                 return None;
             }
@@ -876,10 +880,15 @@ Bartlett's equal-variances test: chi2(2) =   3.1212    Prob>chi2 = 0.210
         assert!(g.rows[2].rule_above && !g.rows[1].rule_above);
         // Bartlett's line stays whole: its first figure does not read
         assert!(l.figures.is_empty(), "{:?}", l.figures);
-        assert!(l.parts.iter().any(|p| matches!(p, Part::Line(t) if t.contains("Prob>chi2 = 0.210"))));
+        assert!(l
+            .parts
+            .iter()
+            .any(|p| matches!(p, Part::Line(t) if t.contains("Prob>chi2 = 0.210"))));
         assert_eq!(
             l.parts.first(),
-            Some(&Part::Line("                        Analysis of variance".into()))
+            Some(&Part::Line(
+                "                        Analysis of variance".into()
+            ))
         );
         // R's data frame print, as RCraft prints anova and estat ic
         let anova = "Number of obs = 60    R-squared     = 0.0815
@@ -897,7 +906,12 @@ Total     79.569435 59 1.348634       NA        NA
         assert_eq!(g.columns, ["Partial SS", "df", "MS", "F", "Prob>F"]);
         assert_eq!(g.rows[3].cells, ["79.569435", "59", "1.348634", "", ""]);
         let ic = "   N ll(model) df      AIC      BIC\n. 60 -90.55673  2 185.1135 189.3021\n";
-        let g = read(ic).unwrap_or_default().grids().next().cloned().unwrap_or_default();
+        let g = read(ic)
+            .unwrap_or_default()
+            .grids()
+            .next()
+            .cloned()
+            .unwrap_or_default();
         assert_eq!(g.columns, ["N", "ll(model)", "df", "AIC", "BIC"]);
         assert_eq!(g.rows[0].name, ".");
         // a test with no table: its figures
@@ -910,6 +924,9 @@ Total     79.569435 59 1.348634       NA        NA
                 ("Prob > chi2".to_string(), "0.3543".to_string())
             ]
         );
-        assert_eq!(l.parts.first(), Some(&Part::Line("Likelihood-ratio test".into())));
+        assert_eq!(
+            l.parts.first(),
+            Some(&Part::Line("Likelihood-ratio test".into()))
+        );
     }
 }
