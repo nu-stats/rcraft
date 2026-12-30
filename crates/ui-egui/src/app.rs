@@ -4773,12 +4773,20 @@ fn results_list(
         on_cran,
     } = *ask;
     for block in engine.results().blocks() {
-        // a Stata command's output reads as Stata's text, never as a grid
+        // a Stata command's output: its own card when it reads as a table
         let mut as_stata = false;
+        let mut stata_line = String::new();
         if let Some(entry) = engine.history().get(block.command) {
             match stata_mode::parts(&entry.code) {
                 Some(parts) => {
                     as_stata = true;
+                    stata_line = parts
+                        .iter()
+                        .find_map(|p| match p {
+                            stata_mode::Part::Stata(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_default();
                     stata_parts(ui, pal, &parts, stata, out);
                 }
                 None => {
@@ -4817,6 +4825,23 @@ fn results_list(
                         continue;
                     }
                     let links = as_stata && crate::asdoc_link::has_file_line(text);
+                    // a Stata printout that reads as a table is a card (P8.7r)
+                    let layout = if as_stata && !links {
+                        rcraft_engine::stata_layout::read(text)
+                    } else {
+                        None
+                    };
+                    if let Some(layout) = layout {
+                        crate::result_card::show_stata(
+                            ui,
+                            pal,
+                            text,
+                            &layout,
+                            &stata_line,
+                            (block.command, n),
+                        );
+                        continue;
+                    }
                     crate::result_card::show_printout(ui, pal, text, (block.command, n), |ui| {
                         if links {
                             document_lines(ui, pal, text, pal.text, out);
