@@ -149,7 +149,7 @@ fn bars(line: &str) -> Vec<usize> {
         .filter(|&i| {
             b.get(i) == Some(&b'|')
                 && (i == 0 || b.get(i - 1) == Some(&b' '))
-                && b.get(i + 1).map_or(true, |c| *c == b' ')
+                && b.get(i + 1).is_none_or(|c| *c == b' ')
         })
         .collect()
 }
@@ -208,7 +208,7 @@ fn header_words(body: &[char]) -> Vec<(usize, usize, String)> {
         let mut end = x;
         while end < body.len() {
             let here = body.get(end).is_some_and(|c| c.is_whitespace());
-            let next = body.get(end + 1).map_or(true, |c| c.is_whitespace());
+            let next = body.get(end + 1).is_none_or(|c| c.is_whitespace());
             if here && next {
                 break;
             }
