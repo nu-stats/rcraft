@@ -64,7 +64,11 @@ pub(crate) fn title_of(table: &ResultTable) -> (String, String) {
                 if cols == 1 { "variable" } else { "variables" }
             ),
         ),
-        "anova" => (named("Analysis of variance"), outcome_line(&table.above)),
+        "anova" => (named(&anova_title(&table.above)), anova_about(&table.above)),
+        "fit" => (
+            named("Model fit"),
+            format!("{rows} {}", if rows == 1 { "model" } else { "models" }),
+        ),
         "coef" => (named("Coefficients"), String::new()),
         "model" => (
             named("Model"),
@@ -76,6 +80,38 @@ pub(crate) fn title_of(table: &ResultTable) -> (String, String) {
         ),
         _ => (named("Table"), size),
     }
+}
+
+/// An anova table's title in words, from R's heading above it.
+fn anova_title(above: &str) -> String {
+    let head = first_line(above);
+    let models = above.lines().any(|l| l.starts_with("Model 1:"));
+    if head.starts_with("Likelihood ratio test") {
+        "Likelihood-ratio test"
+    } else if models {
+        "Model comparison"
+    } else if head.starts_with("Analysis of Deviance") {
+        "Analysis of deviance"
+    } else {
+        "Analysis of variance"
+    }
+    .to_string()
+}
+
+/// The words beside an anova table's title: the outcome and R's type of
+/// sums of squares ("Type II tests").
+fn anova_about(above: &str) -> String {
+    let head = first_line(above);
+    let kind = head
+        .split_once('(')
+        .and_then(|(_, r)| r.strip_suffix(')'))
+        .map(str::to_string);
+    [kind, Some(outcome_line(above))]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// The first line of R's text that has words in it.
@@ -106,7 +142,11 @@ fn notes_above(table: &ResultTable) -> String {
             .lines()
             .filter(|l| {
                 let t = l.trim();
-                !t.is_empty() && !t.starts_with("Analysis of") && !t.starts_with("Response: ")
+                !t.is_empty()
+                    && !t.starts_with("Analysis of")
+                    && !t.starts_with("Anova Table")
+                    && !t.starts_with("Likelihood ratio test")
+                    && !t.starts_with("Response: ")
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -131,7 +171,7 @@ fn notes_above(table: &ResultTable) -> String {
 /// R's lines under the grid, without the significance codes the stars
 /// footnote says in words.
 fn notes_below(table: &ResultTable) -> String {
-    if !matches!(table.kind.as_str(), "model" | "coef") {
+    if !matches!(table.kind.as_str(), "model" | "coef" | "anova") {
         return table.below.clone();
     }
     table
@@ -173,6 +213,9 @@ pub(crate) fn plain_head(kind: &str, name: &str) -> String {
         "Resid. Dev" => "Residual deviance",
         "F value" => "F",
         "Pr(>F)" | "Pr(>Chi)" | "Pr(>|t|)" | "Pr(>|z|)" | "Pr(>Chisq)" => "p-value",
+        "#Df" => "Parameters",
+        "LogLik" => "Log likelihood",
+        "Chisq" => "Chi-squared",
         "Estimate" | "Value" | "coef" => "Coefficient",
         "exp(coef)" => "Hazard ratio",
         "Std. Error" | "se(coef)" => "SE",
@@ -647,12 +690,14 @@ fn rows_of(rows: &[(String, Vec<String>)]) -> Vec<GridRow> {
 
 /// The line under a coefficient grid that says what its stars and faint
 /// rows mean, as the model card says it.
-fn footnote(ui: &mut egui::Ui, pal: &Palette) {
-    ui.label(
-        RichText::new("Hover over a star for its p · faded: a null finding at the 5% level")
-            .small()
-            .color(pal.dim),
-    );
+/// `faint`: the grid draws null findings faint (a coefficient table).
+fn footnote(ui: &mut egui::Ui, pal: &Palette, faint: bool) {
+    let words = if faint {
+        "Hover over a star for its p · faded: a null finding at the 5% level"
+    } else {
+        "Hover over a star for its p"
+    };
+    ui.label(RichText::new(words).small().color(pal.dim));
 }
 
 /// R's printed p ("0.0027", "< 2e-16") as a number.
@@ -673,14 +718,21 @@ fn p_hover(printed: &str) -> String {
 /// An R coefficient table (a model summary, coeftest) as the model card
 /// draws it: the p column and R's stars column dropped, the stars after the
 /// SE with the p on hover, and a term with p of .05 or more faint. `None`
-/// when the table has no SE column.
+/// when the table has no SE column. An anova table the same way, its stars
+/// after the statistic before the p, nothing faint, its residuals under a
+/// thin line.
 pub(crate) fn r_coef_grid(table: &ResultTable) -> Option<(Vec<String>, Vec<bool>, Vec<GridRow>)> {
-    if !matches!(table.kind.as_str(), "model" | "coef") {
+    let anova = table.kind == "anova";
+    if !anova && !matches!(table.kind.as_str(), "model" | "coef") {
         return None;
     }
     let find = |f: &dyn Fn(&str) -> bool| table.columns.iter().position(|c| f(c.trim()));
-    let se = find(&|c| matches!(c, "Std. Error" | "se(coef)" | "Std.Err"))?;
     let p = find(&|c| c.starts_with("Pr(") || matches!(c, "p" | "p-value"));
+    let se = if anova {
+        p.filter(|p| *p > 0).map(|p| p - 1)?
+    } else {
+        find(&|c| matches!(c, "Std. Error" | "se(coef)" | "Std.Err"))?
+    };
     let star = find(&str::is_empty);
     let keep: Vec<usize> = (0..table.columns.len())
         .filter(|j| Some(*j) != p && Some(*j) != star)
@@ -705,6 +757,7 @@ pub(crate) fn r_coef_grid(table: &ResultTable) -> Option<(Vec<String>, Vec<bool>
                     .iter()
                     .map(|j| cells.get(*j).cloned().unwrap_or_default())
                     .collect(),
+                rule_above: anova && name.trim() == "Residuals",
                 ..GridRow::default()
             };
             if let Some(printed) = p.and_then(|j| cells.get(j)) {
@@ -715,7 +768,9 @@ pub(crate) fn r_coef_grid(table: &ResultTable) -> Option<(Vec<String>, Vec<bool>
                 if let (false, Some(at)) = (stars.is_empty(), at) {
                     row.stars = Some((at, stars, p_hover(printed)));
                 }
-                row.faded = name != "(Intercept)" && p_value(printed).is_some_and(|v| v >= 0.05);
+                row.faded = !anova
+                    && name != "(Intercept)"
+                    && p_value(printed).is_some_and(|v| v >= 0.05);
             }
             row
         })
@@ -811,7 +866,8 @@ pub fn show_table(
         .as_ref()
         .is_some_and(|(_, _, rows)| rows.iter().any(|r| r.stars.is_some() || r.faded))
     {
-        footnote(ui, pal);
+        ui.add_space(2.0);
+        footnote(ui, pal, table.kind != "anova");
     }
     notes(ui, pal, &notes_below(table), places);
     if printout_open(ui, open_id) {
@@ -934,7 +990,16 @@ fn numeric_column(g: &Grid, j: usize) -> bool {
 /// whose interval reaches zero faint, as on the model card.
 pub(crate) fn stata_grid(g: &Grid) -> (Vec<String>, Vec<bool>, Vec<GridRow>, bool) {
     let coef = coef_columns(g);
-    let drop = coef.map(|(_, _, p, _)| p);
+    // an analysis of variance's p: stars after its F, the p on hover
+    let prob = if coef.is_none() {
+        g.columns
+            .iter()
+            .position(|c| c.starts_with("Prob"))
+            .filter(|p| *p > 0)
+    } else {
+        None
+    };
+    let drop = coef.map(|(_, _, p, _)| p).or(prob);
     let keep: Vec<usize> = (0..g.columns.len()).filter(|j| Some(*j) != drop).collect();
     let columns: Vec<String> = keep
         .iter()
@@ -958,10 +1023,19 @@ pub(crate) fn stata_grid(g: &Grid) -> (Vec<String>, Vec<bool>, Vec<GridRow>, boo
             let mut row = GridRow {
                 name: r.name.clone(),
                 cells,
-                rule_above: r.rule_above,
+                rule_above: r.rule_above || (r.name == "Total" && prob.is_some()),
                 strong: r.name == "Total",
                 ..GridRow::default()
             };
+            if let Some(p) = prob {
+                let printed = r.cells.get(p).cloned().unwrap_or_default();
+                let stars = stars_for(&printed);
+                let at = keep.iter().position(|j| *j + 1 == p);
+                if let (false, Some(at)) = (stars.is_empty(), at) {
+                    let head = g.columns.get(p).cloned().unwrap_or_default();
+                    row.stars = Some((at, stars, format!("{head} = {}", printed.trim())));
+                }
+            }
             if let Some((_, se, p, ci)) = coef {
                 let printed = r.cells.get(p).cloned().unwrap_or_default();
                 let stars = stars_for(&printed);
@@ -1024,6 +1098,9 @@ fn stata_title(command: &str, layout: &Layout) -> String {
         "correlate" | "corr" | "cor" | "corre" | "correl" | "correla" | "correlat" | "pwcorr" => {
             "Correlations"
         }
+        "anova" | "anov" | "oneway" | "onewa" | "onew" => "Analysis of variance",
+        "estat" if command.split_whitespace().nth(1) == Some("ic") => "Model fit",
+        "lrtest" => "Likelihood-ratio test",
         _ => "Table",
     }
     .to_string()
@@ -1142,8 +1219,11 @@ pub fn show_stata(
     let mut tiles: Vec<(String, String, String)> = Vec::new();
     let mut tests: Vec<(String, String, String)> = Vec::new();
     for (name, value) in &layout.figures {
-        let Some(plain) = figure_name(name) else {
-            continue;
+        // a test with no table: its p is a tile, as on the R test cards
+        let plain = match figure_name(name) {
+            None if grids.is_empty() && name.starts_with("Prob") => "p-value".to_string(),
+            None => continue,
+            Some(plain) => plain,
         };
         let p = layout
             .figures
@@ -1161,12 +1241,21 @@ pub fn show_stata(
             cut_cell_short(value, places).to_string(),
             hover,
         );
-        if is_model_test(&plain) {
+        if is_model_test(&plain) && !grids.is_empty() {
             tests.push(entry);
         } else {
             tiles.push(entry);
         }
     }
+    // in the order the model card shows them, whatever order they printed in
+    let rank = |name: &str| match name {
+        "R²" => 0,
+        "Adjusted R²" => 1,
+        "McFadden R²" => 2,
+        "Residual SE" => 3,
+        _ => 4,
+    };
+    tiles.sort_by_key(|(name, _, _)| rank(name));
     tiles.extend(tests);
     if !tiles.is_empty() {
         ui.horizontal_wrapped(|ui| {
@@ -1194,7 +1283,10 @@ pub fn show_stata(
         grid(ui, pal, &spec, places, id.with(("grid", k)));
         if Some(k) == shown.iter().position(|s| coef_columns(s).is_some()) {
             ui.add_space(2.0);
-            footnote(ui, pal);
+            footnote(ui, pal, true);
+        } else if rows.iter().any(|r| r.stars.is_some()) {
+            ui.add_space(2.0);
+            footnote(ui, pal, false);
         }
         ui.add_space(6.0);
     }
@@ -1275,6 +1367,70 @@ mod tests {
         assert_eq!(plain_head("cross", "Df"), "Df", "a table's own heads stay");
         let old = table("", &["x"], &[("1", &["2"])]);
         assert_eq!(title_of(&old).0, "Table", "a table kept before kinds");
+    }
+
+    #[test]
+    fn model_fit_and_comparison_read_as_cards() {
+        let mut c = table(
+            "anova",
+            &["Res.Df", "RSS", "Df", "Sum of Sq", "F", "Pr(>F)", ""],
+            &[
+                ("1", &["30", "278.32", "", "", "", "", ""]),
+                ("2", &["29", "195.05", "1", "83.274", "12.381", "0.001451", "**"]),
+            ],
+        );
+        c.above = "Analysis of Variance Table\n\nModel 1: mpg ~ wt\nModel 2: mpg ~ wt + hp".into();
+        assert_eq!(title_of(&c).0, "Model comparison");
+        assert!(notes_above(&c).contains("Model 1: mpg ~ wt"));
+        let (columns, _, rows) = r_coef_grid(&c).unwrap_or_default();
+        assert_eq!(
+            columns,
+            ["Residual df", "Residual sum of squares", "df", "Sum of squares", "F"]
+        );
+        assert_eq!(rows[0].stars, None);
+        assert_eq!(rows[1].stars, Some((4, "**".into(), "p = 0.001451".into())));
+        assert!(!rows[1].faded, "an anova row is never faint");
+        let mut r = table(
+            "anova",
+            &["Df", "F value", "Pr(>F)"],
+            &[("wt", &["1", "126", "4.488e-12"]), ("Residuals", &["29", "", ""])],
+        );
+        r.above = "Anova Table (Type II tests)\n\nResponse: mpg".into();
+        assert_eq!(
+            title_of(&r),
+            ("Analysis of variance".into(), "Type II tests · Outcome: mpg".into())
+        );
+        let (_, _, rows) = r_coef_grid(&r).unwrap_or_default();
+        assert!(rows[1].rule_above, "the residuals sit under a line");
+        assert_eq!(rows[0].stars, Some((1, "***".into(), "p = 4.488e-12".into())));
+        let mut lr = table("anova", &["#Df", "LogLik"], &[]);
+        lr.above = "Likelihood ratio test\n\nModel 1: am ~ wt".into();
+        assert_eq!(title_of(&lr).0, "Likelihood-ratio test");
+        assert_eq!(plain_head("anova", "#Df"), "Parameters");
+        let f = table("fit", &["df", "AIC"], &[("m1", &["3", "166"]), ("m2", &["4", "156"])]);
+        assert_eq!(title_of(&f), ("Model fit".into(), "2 models".into()));
+        // Stata's analysis of variance: stars after F, Prob > F on hover
+        let g = Grid {
+            corner: "Source".into(),
+            over: String::new(),
+            columns: ["SS", "df", "MS", "F", "Prob > F"].map(String::from).to_vec(),
+            rows: vec![
+                rcraft_engine::stata_layout::Row {
+                    name: "Between groups".into(),
+                    cells: ["6.48", "2", "3.24", "2.53", "0.0888"].map(String::from).to_vec(),
+                    rule_above: false,
+                },
+                rcraft_engine::stata_layout::Row {
+                    name: "Total".into(),
+                    cells: ["79.57", "59", "1.35", "", ""].map(String::from).to_vec(),
+                    rule_above: false,
+                },
+            ],
+        };
+        let (columns, _, rows, _) = stata_grid(&g);
+        assert_eq!(columns, ["SS", "df", "MS", "F"]);
+        assert_eq!(rows[0].stars, Some((3, ".".into(), "Prob > F = 0.0888".into())));
+        assert!(rows[1].rule_above && rows[1].strong);
     }
 
     #[test]
