@@ -73,9 +73,14 @@ Guide {
         ),
         p(
             "Regressions",
-            "asdoc in front of regress, logit, logistic, probit, poisson or nbreg runs the \
-             model as usual, then stata_ad_cmd makes StatCraft's table from e(b), e(V) and \
-             the statistics in stata_e. Alone, the detailed table: coefficient, standard \
+            "asdoc in front of any estimation command runs the model as usual, then \
+             stata_ad_cmd makes StatCraft's table from e(b), e(V) and the statistics in \
+             stata_e, with the intervals of the r(table) the command left. After margins \
+             and pwcompare the table comes from r(b) and r(V); mean, proportion, ratio and \
+             total get a table of estimates. Factor variables sit under a heading row, \
+             their levels named by value label (with the reference level in nested \
+             tables); eform shows exponentiated coefficients; keeprow() keeps the rows \
+             named and adds those of later lines to the same table. Alone, the detailed table: coefficient, standard \
              error, t or z, p, the interval at the command's level() (noci leaves it out) \
              and stars (nostars leaves them out, setstars() sets them), then the mean and \
              standard deviation of the dependent variable, R-squared, the model test and \
@@ -91,9 +96,9 @@ Guide {
         ),
         p(
             "Not yet",
-            "asdoc in front of other models, factor variables, eform and keeprow() \
-             (P2C.17h) or of other commands; rules (hlines() and the rest), and asdocx \
-             setdefaults, resetfmt and collect. A line that uses them is not translated.",
+            "asdoc in front of other commands (more tables come later); rules \
+             (hlines() and the rest), and asdocx setdefaults, resetfmt and \
+             collect. A line that uses them is not translated.",
         ),
     ],
 }

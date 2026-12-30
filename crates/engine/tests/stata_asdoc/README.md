@@ -12,15 +12,16 @@ made-up data, so they are kept whole. `stata_asdoc.rs` checks them.
 | `page.do` | `page/` (eleven files, every format) | P2C.17d, page setup: `landscape`/`portrait`, `paper()` (Letter, Legal, A3, A4, B4JIS, any case), `dfont()` against `font()` under asdoc and asdocx, `table_layout()` (fixed, auto, autofit), `table_align()` (left, center, right), `title_bold()`, `title_italic()` (bare and 0/1, over `\b`/`\i`), `fs_title()`, `\cr` in titles and text, a title holding `()`, `[]` and `{}`, `pagebreak` bare, `before` and `after` on tables, text and nothing at all, on a nested, wide, `rowappend` and `row()` table added to, under `bysort`, never two side by side; asdocx's page options lasting into later lines and files |
 | `num.do` | `num/` (six files, every format) | P2C.17e, numbers: `c#_dec()`, `c#_tzok` and `c#_disfmt()` on a column (alone, together, and against `format()`), `format(%fmt)` in fixed, general and exponential formats with commas, zero padding, left alignment and the European comma, on `summarize`, `tabstat`, `tabulate`, `wmat`, `correlate` and `pwcorr`, `ttest`, `row()` and regression tables; `dect()` on detailed, nested and wide tables, `ttest` and `pwcorr`; rules joining a nested or wide table with later models; counts staying whole; under `asdocx` the rules lasting into later lines (a text line included); the test also checks two of the numbered tables asdocx shows, from StatCraft's log |
 | `text2.do` | `text2/` (nine files, every format) | P2C.17f, text: the document's `title` and headings `h1`–`h9` (and `heading1`–`heading9`) with and without `fs()`, bold and italic inside a heading, escapes in a heading, `linebreak` after text, alone and on a table line, `\super`, `\sub`, `\super0`, `\sub0` and `\nosupersub` in text, in `title()` and in cells (`row()`, a variable label), a backslash left alone in a plain cell, a `text(` left open in a `local`, an open quote; under asdocx the heading sizes against a lasting `fs()` and `font()` |
+| `fit.do` | `fit/` (twelve files, every format) | P2C.17h, tables of any model: factor variables under heading rows with their value labels (and `(Reference: one)` in nested tables), interactions, `eform` on detailed, nested and wide tables (Odds ratio, IRR), `level()`, `notes()`, the robust note, `glm`, `tobit` (an auxiliary parameter), `ologit` (cut points), `margins` and `pwcompare` from r(), `mean`, and `keeprow()` (ranges, collecting rows from a later line, on a table of data), under asdoc and asdocx |
 | `data.do` | `data/` (ten files, every format) | P2C.17b, tables of data: `summarize` (detail, `stat()`, `by()`, `if`, `label`, `tzok`, `dec()`, `title()`), `bysort g: asdoc sum`, `tabstat` (both layouts, `by()` with one and with two statistics), `correlate` and `pwcorr` (`star()`, `sig`, `nonum`, `label`), `tabulate` one- and two-way and `tab1` (`nocf`), `ttest` (one sample, `by()`, `rowappend`), `list` (`in`, `if`, value labels), `wmat` (`rnames()`, `cnames()`, `dec()`), asdoc's `table` (one- and two-way, `c()`, `row`, `col`), `row()`, `hide`, `cmd`, `fs()`, and `dec()` and `tzok` lasting under `asdocx` |
 
-`data.do`'s, `reg.do`'s and `num.do`'s numbers were picked so that no number shown is near a
+`data.do`'s, `reg.do`'s, `num.do`'s and `fit.do`'s numbers were picked so that no number shown is near a
 rounding tie: each is at least 0.003 of its last digit away from one, more than
 a float's rounding can move it, so R and StatCraft write the same digits; no
 p-value in `reg.do` is within 0.0001 of a star's level.
 
 Made with StatCraft at `statcraft@17188c5` (2026-12-19; `data/` and `reg/` on
-2026-12-21, `page/` on 2026-12-26, `num/` and `text2/` on 2026-12-29, StatCraft's asdoc unchanged since but for pictures, P5.6g). To make them again
+2026-12-21, `page/` on 2026-12-26, `num/`, `text2/` and `fit/` on 2026-12-29, StatCraft's asdoc unchanged since but for pictures, P5.6g). To make them again
 after StatCraft changes its output, build `statcraft-cli` and, in an empty
 folder holding a copy of the do-file, run it once per format:
 
@@ -28,7 +29,7 @@ folder holding a copy of the do-file, run it once per format:
 statcraft run text.do
 ```
 
-`data.do`, `reg.do`, `page.do`, `num.do` and `text2.do` write all their files in one run. `tables.do` writes `a.html`; for
+`data.do`, `reg.do`, `page.do`, `num.do`, `text2.do` and `fit.do` write all their files in one run. `tables.do` writes `a.html`; for
 the other formats run copies of it with
 `a.html` replaced by `a.docx`, `a.rtf`, `a.xlsx`, `a.tex` and `a.md`. Copy the
 files it writes (not the `.do` or `.log`) here, and change RCraft until
@@ -38,12 +39,12 @@ files it writes (not the `.do` or `.log`) here, and change RCraft until
 
 The same files are checked in webR, the browser edition's R. Run the tests with
 `RCRAFT_WEBR_ASDOC=<folder>` and each writes `<name>.R` there (`text`, `text2`, `data`,
-`reg`, `page`, `num`, `tables`): the R Stata mode sent for it (the helpers, every line and the
+`reg`, `page`, `num`, `fit`, `tables`): the R Stata mode sent for it (the helpers, every line and the
 translator's questions, which the browser sends too), then a check that prints
 `same <file>`, `differs <file>: ...` or `not written <file>` for each file here.
-Copy this folder's seven subfolders to `/home/web_user/expected/` in webR, run
+Copy this folder's subfolders to `/home/web_user/expected/` in webR, run
 each script in a fresh webR with `source()`, and read the lines. `data`, `reg`,
-`page`, `num` and `text2` need `dplyr` and `haven`, `reg` also `MASS`, `sandwich` and `nnet`, from
+`page`, `num`, `text2` and `fit` need `dplyr` and `haven`, `reg` and `fit` also `MASS`, `sandwich` and `nnet`, from
 webR's package site (the browser offers them on a yes). The same scripts run in
 desktop R with `RCRAFT_ASDOC_ROOT=<folder holding expected/>`. It is a manual
 check, as the data formats' one is: CI has no browser. Last run: see

@@ -29,6 +29,10 @@
 //!   without `fs()`, `linebreak` after text and alone, `\super` and `\sub`
 //!   in text, titles and cells, and a `text(` left open, under asdoc and
 //!   asdocx; every file must equal `stata_asdoc/text2/`.
+//! - `fit.do` (P2C.17h) makes tables of any model in each format: factor
+//!   variables and interactions, `eform`, `level()`, the robust note,
+//!   glm, tobit, ologit, `margins`, `pwcompare`, `mean`, `proportion` and
+//!   `keeprow()`; every file must equal `stata_asdoc/fit/`.
 //! - The writers' own table options (`tables.do`, headings and rules of
 //!   later phases) are checked on a document built here in R, cell by
 //!   cell, and written in all six formats, which must equal
@@ -397,6 +401,39 @@ fn regression_tables_are_statcrafts_byte_for_byte() {
             }
             compare_folder("reg", &work, 7, &mut wrong);
             webr_script("reg", &folder, &sent, &mut wrong);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn model_tables_are_statcrafts_byte_for_byte() {
+    let Some(mut e) = engine() else { return };
+    let dofile = std::fs::read_to_string(here("fit.do")).unwrap_or_default();
+    assert!(!dofile.is_empty(), "stata_asdoc/fit.do is missing");
+    let (work, folder) = work_folder("fit");
+    let mut wrong = Vec::new();
+    let mut sent = String::new();
+    match run_dofile(&mut e, &folder, &dofile, &mut sent) {
+        Err(why) => wrong.push(format!("fit.do: {why}")),
+        Ok(printed) => {
+            // every model made a table, and each line wrote its file
+            if printed.contains("does not make a table") {
+                wrong.push(format!("a model made no table:\n{printed}"));
+            }
+            let opened = printed
+                .lines()
+                .filter(|l| l.starts_with("Click to Open File:  "))
+                .count();
+            let lines = dofile.lines().filter(|l| l.contains("asdoc")).count();
+            if opened != lines {
+                wrong.push(format!(
+                    "{opened} \"Click to Open File\" lines, {lines} expected:\n{printed}"
+                ));
+            }
+            compare_folder("fit", &work, 12, &mut wrong);
+            webr_script("fit", &folder, &sent, &mut wrong);
         }
     }
     let _ = std::fs::remove_dir_all(&work);

@@ -341,6 +341,25 @@ pub(super) const CONTRAST_HELPER: &str = r##"stata_contrast <- function(kind, fi
     out$b <- matrix(mt["b", ], 1, dimnames = list("r1", mn))
     out$V <- Mall %*% VV %*% t(Mall)
     dimnames(out$V) <- list(mn, mn)
+    # Stata's names for one factor (Stata 19; StatCraft's probe 1246):
+    # `2vs1bn.g 3vs1.g 3vs2.g` on the differences and `1bn.g 2.g 3.g` on the
+    # margins, `bn` on the first only
+    if (length(res) == 1 && length(res[[1]]$tm$vars) == 1 && !length(res[[1]]$tm$at)) {
+      var <- res[[1]]$tm$vars[1]
+      lv <- as.character(cellgrid(res[[1]]$tm$vars)[[1]])
+      bn <- function(k) c("bn", rep("", max(k - 1, 0)))[seq_len(k)]
+      vs <- vapply(res[[1]]$ests, function(e) paste0(lv[e$j], "vs", lv[e$i]), "")
+      if (length(vs) == ncol(out$b_vs) && length(lv) == ncol(out$b)) {
+        vs <- paste0(vs, bn(length(vs)), ".", var)
+        cells <- paste0(lv, bn(length(lv)), ".", var)
+        colnames(out$table_vs) <- vs
+        colnames(out$b_vs) <- vs
+        dimnames(out$V_vs) <- list(vs, vs)
+        colnames(out$table) <- cells
+        colnames(out$b) <- cells
+        dimnames(out$V) <- list(cells, cells)
+      }
+    }
   }
   if (!show) return(invisible(out))
   # ---- print
