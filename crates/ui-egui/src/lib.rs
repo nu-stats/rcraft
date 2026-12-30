@@ -36,6 +36,7 @@ mod prefs;
 mod project;
 mod project_zip;
 mod properties;
+mod result_card;
 mod result_table;
 mod script_file;
 mod script_tools;

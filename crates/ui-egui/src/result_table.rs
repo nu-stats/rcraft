@@ -1,10 +1,10 @@
-//! A table in Results (P2.3): a data frame, matrix or table a command returned,
-//! or the table inside a larger print (`summary(lm(...))`'s coefficients, an
-//! anova table), drawn as a grid of R's own formatted cells, numbers on the
-//! right, with R's text around it above and below. Copy puts an HTML table on
-//! the clipboard (a formatted table in Word) with the tab-separated cells
-//! beside it (cells in a spreadsheet or a plain editor); Save as CSV. R's
-//! printed text stays in the log and the script.
+//! Tables in Results (P2.3): the decimals rule, Copy and Save as CSV. A data
+//! frame, matrix or table a command returned is drawn as a card by
+//! [`crate::result_card`] (P8.7r), a model's coefficients by
+//! [`crate::model_results`]. Copy puts an HTML table on the clipboard (a
+//! formatted table in Word) with the tab-separated cells beside it (cells in
+//! a spreadsheet or a plain editor); Save as CSV. R's printed text stays in
+//! the log and the script.
 //!
 //! Numbers are shown with the decimals chosen in Preferences (2 to 5; 2
 //! unless chosen): longer numbers are cut to that many places, never padded,
@@ -13,10 +13,9 @@
 use crate::platform::PickLater;
 use std::borrow::Cow;
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use rcraft_engine::ResultTable;
 
-use crate::look::Palette;
 use crate::prefs::{DEFAULT_DECIMALS, MAX_DECIMALS, MIN_DECIMALS};
 
 /// Rows drawn in Results; Copy and Save take them all.
@@ -40,51 +39,6 @@ pub(crate) fn decimals(ctx: &egui::Context) -> usize {
         .unwrap_or(DEFAULT_DECIMALS)
         .clamp(MIN_DECIMALS, MAX_DECIMALS);
     usize::from(n)
-}
-
-/// Draws `table`. `salt` tells this table's widgets from other tables'.
-pub fn show(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, salt: impl std::hash::Hash) {
-    let id = ui.make_persistent_id(("result-table", salt));
-    let places = decimals(ui.ctx());
-    around(ui, pal, &table.above, places);
-    header(ui, pal, table, id);
-    grid(ui, pal, table, id, places);
-    if table.rows.len() > SHOWN_ROWS {
-        ui.label(
-            RichText::new(format!(
-                "First {SHOWN_ROWS} of {} rows shown; Copy and Save as CSV take them all.",
-                table.rows.len()
-            ))
-            .small()
-            .italics()
-            .color(pal.dim),
-        );
-    }
-    around(ui, pal, &table.below, places);
-}
-
-/// The line over a table: its title, Copy and Save as CSV, and what they did.
-pub(crate) fn header(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, id: egui::Id) {
-    ui.horizontal(|ui| {
-        if !table.title.is_empty() {
-            ui.label(RichText::new(&table.title).strong().color(pal.text));
-        }
-        if ui
-            .small_button("Copy")
-            .on_hover_text("Copy the table; it pastes as cells into a spreadsheet or a document")
-            .clicked()
-        {
-            copy_table(ui, table, id);
-        }
-        if ui.small_button("Save as CSV…").clicked() {
-            let note = save_csv(table);
-            ui.data_mut(|d| d.insert_temp(id, note));
-        }
-        settle_copy(ui, table, id);
-        if let Some(note) = ui.data(|d| d.get_temp::<String>(id)) {
-            ui.label(RichText::new(note).small().color(pal.dim));
-        }
-    });
 }
 
 /// Copies `table`: the HTML table, with the cells as plain text beside it;
@@ -116,52 +70,6 @@ pub(crate) fn settle_copy(ui: &mut egui::Ui, table: &ResultTable, id: egui::Id) 
         ui.ctx().copy_text(table.tsv());
         ui.data_mut(|d| d.insert_temp(id, "Copied as text.".to_string()));
     }
-}
-
-/// Draws the grid of `table`, as R printed it.
-fn grid(ui: &mut egui::Ui, pal: &Palette, table: &ResultTable, id: egui::Id, places: usize) {
-    egui::ScrollArea::horizontal()
-        .id_salt(id)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            egui::Grid::new(id.with("grid"))
-                .striped(true)
-                .spacing([14.0, 2.0])
-                .show(ui, |ui| {
-                    cell(ui, &table.corner, pal.dim, true, false);
-                    for (name, numeric) in table.columns.iter().zip(&table.numeric) {
-                        cell(ui, name, pal.text, true, *numeric);
-                    }
-                    ui.end_row();
-                    for (name, cells) in table.rows.iter().take(SHOWN_ROWS) {
-                        cell(ui, name, pal.dim, false, false);
-                        for (value, numeric) in cells.iter().zip(&table.numeric) {
-                            let color = if value == "NA" { pal.dim } else { pal.text };
-                            let shown = if *numeric {
-                                cut_cell(value, places)
-                            } else {
-                                Cow::Borrowed(value.as_str())
-                            };
-                            cell(ui, &shown, color, false, *numeric);
-                        }
-                        ui.end_row();
-                    }
-                });
-        });
-}
-
-/// R's text above or below a table, as R printed it (blank lines at its ends
-/// left out), its numbers cut to `places` decimals.
-pub(crate) fn around(ui: &mut egui::Ui, pal: &Palette, text: &str, places: usize) {
-    let text = cut_text(text, places);
-    let text = text.trim_matches(['\n', '\r']);
-    if text.trim().is_empty() {
-        return;
-    }
-    ui.add(
-        egui::Label::new(RichText::new(text).monospace().color(pal.text))
-            .wrap_mode(egui::TextWrapMode::Extend),
-    );
 }
 
 /// `v` with `places` decimals, or `None` when that would hide it: a number
@@ -230,7 +138,7 @@ pub(crate) fn cut_cell_short(text: &str, places: usize) -> Cow<'_, str> {
 /// R's lines around a table with every number of more than `places` decimals
 /// cut to that many. Shorter and whole numbers, numbers in e-notation or
 /// inside names, and R's significance legend stay as R wrote them.
-fn cut_text(text: &str, places: usize) -> Cow<'_, str> {
+pub(crate) fn cut_text(text: &str, places: usize) -> Cow<'_, str> {
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
     for line in text.split_inclusive('\n') {
@@ -304,23 +212,7 @@ fn copy_html(table: &ResultTable) -> Result<(), String> {
     crate::platform::copy_html(&table.html(), &table.tsv())
 }
 
-fn cell(ui: &mut egui::Ui, text: &str, color: egui::Color32, strong: bool, right: bool) {
-    let mut rich = RichText::new(text).monospace().color(color);
-    if strong {
-        rich = rich.strong();
-    }
-    let label = egui::Label::new(rich).wrap_mode(egui::TextWrapMode::Extend);
-    if right {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(label);
-        });
-    } else {
-        ui.add(label);
-    }
-}
-
-/// Asks where to save, writes the CSV, and says what happened.
-fn save_csv(table: &ResultTable) -> String {
+pub(crate) fn save_csv(table: &ResultTable) -> String {
     let name = if table.title.is_empty() {
         "table.csv".to_string()
     } else {
