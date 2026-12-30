@@ -129,6 +129,9 @@ fn take_figure(line: &str) -> Option<(String, String, String, bool)> {
     Some((rest, name.to_string(), value.to_string(), keep))
 }
 
+/// A word on a line: the char columns it starts and ends at, and its text.
+type Word = (usize, usize, String);
+
 /// A cell of a table printed without bars: a number, or R's `NA`.
 fn is_cell(word: &str) -> bool {
     word == "NA" || (is_number(word) && word != ".")
@@ -137,9 +140,9 @@ fn is_cell(word: &str) -> bool {
 /// A row of a table printed without bars: words (the row name, which ends
 /// at the char column given), then numbers only, each with the char column
 /// it ends at.
-fn plain_row(line: &str) -> Option<(String, usize, Vec<(usize, usize, String)>)> {
+fn plain_row(line: &str) -> Option<(String, usize, Vec<Word>)> {
     let chars: Vec<char> = line.chars().collect();
-    let mut words: Vec<(usize, usize, String)> = Vec::new();
+    let mut words: Vec<Word> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         if chars.get(i).is_some_and(|c| c.is_whitespace()) {
