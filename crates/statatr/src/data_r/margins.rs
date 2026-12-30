@@ -909,7 +909,7 @@ impl Session {
                     } else {
                         ", vcetype = \"Delta-method\""
                     },
-                    df_r = "\nif (is.finite(stata_m$df)) stata_r$df_r <- stata_m$df",
+                    df_r = "\nif (isTRUE(is.finite(stata_m$df))) stata_r$df_r <- stata_m$df",
                 ));
                 self.r_new = Some((super::returned::R_MARGINS, "margins".into()));
                 // kept for marginsplot, which is translated after one at() and no terms
