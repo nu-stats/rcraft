@@ -4312,11 +4312,15 @@ Click to choose another folder"
                 EngineState::Ready(engine) => {
                     let cran =
                         |name: &str| self.package_index.index().map(|ix| ix.get(name).is_some());
+                    let labels = crate::result_card::labels_of(
+                        self.dataset.as_deref().and_then(|name| engine.table(name)),
+                    );
                     let ask = ResultsAsk {
                         stata: self.stata.on,
                         offers: &self.offers,
                         fixes: &self.fixes,
                         on_cran: &cran,
+                        labels: &labels,
                     };
                     results_list(ui, pal, engine, &ask, out)
                 }
@@ -4754,6 +4758,8 @@ struct ResultsAsk<'a> {
     offers: &'a InstallOffers,
     fixes: &'a ErrorFixes,
     on_cran: &'a dyn Fn(&str) -> Option<bool>,
+    /// The current data's variable labels, for the result cards' rows.
+    labels: &'a crate::result_card::Labels,
 }
 
 /// The commands and what they printed. A Stata-mode command shows its Stata
@@ -4771,6 +4777,7 @@ fn results_list(
         offers,
         fixes,
         on_cran,
+        labels,
     } = *ask;
     for block in engine.results().blocks() {
         // a Stata command's output: its own card when it reads as a table
@@ -4807,9 +4814,14 @@ fn results_list(
                     Some(facts) => {
                         crate::model_results::show(ui, pal, table, text, facts, (block.command, n));
                     }
-                    None => {
-                        crate::result_card::show_table(ui, pal, table, text, (block.command, n))
-                    }
+                    None => crate::result_card::show_table(
+                        ui,
+                        pal,
+                        table,
+                        text,
+                        labels,
+                        (block.command, n),
+                    ),
                 },
                 // messages stay as they were: dim, outside any card
                 Item::Text {
@@ -4838,6 +4850,7 @@ fn results_list(
                             text,
                             &layout,
                             &stata_line,
+                            labels,
                             (block.command, n),
                         );
                         continue;

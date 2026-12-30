@@ -23,6 +23,46 @@ use crate::result_table::{
     copy_table, cut_cell_short, cut_text, decimals, save_csv, settle_copy, SHOWN_ROWS,
 };
 
+/// The current data's variable labels, by variable name.
+pub(crate) type Labels = std::collections::BTreeMap<String, String>;
+
+/// The variable labels of `table`'s columns (their `label` attribute).
+pub(crate) fn labels_of(table: Option<&rcraft_rdata::Table>) -> Labels {
+    let mut out = Labels::new();
+    for c in table.map(|t| t.columns.as_slice()).unwrap_or_default() {
+        let label = c
+            .attrs
+            .iter()
+            .find(|a| a.key == "label")
+            .and_then(|a| match &a.value {
+                rcraft_rdata::AttrValue::Text(t) => t.first().cloned().flatten(),
+                rcraft_rdata::AttrValue::Number(_) => None,
+            });
+        if let Some(label) = label.filter(|l| !l.trim().is_empty()) {
+            out.insert(c.name.clone(), label.trim().to_string());
+        }
+    }
+    out
+}
+
+/// Rows that are variables (a model's terms, a correlation's or summary's
+/// variables) get their labels; a table of values does not.
+fn label_rows(rows: &mut [GridRow], labels: &Labels) {
+    for row in rows {
+        if let Some(l) = labels.get(row.name.trim()) {
+            row.label = l.clone();
+        }
+    }
+}
+
+/// "Outcome: y" said with its label, as the model card says it.
+fn outcome_words(name: &str, labels: &Labels) -> String {
+    match labels.get(name.trim()) {
+        Some(l) => format!("Outcome: {l} ({name})"),
+        None => format!("Outcome: {name}"),
+    }
+}
+
 /// The title a table of `kind` gets, and the words beside it.
 pub(crate) fn title_of(table: &ResultTable) -> (String, String) {
     let rows = table.rows.len();
@@ -502,6 +542,8 @@ pub(crate) struct GridRow {
     pub faded: bool,
     /// Stars after one cell: the column, the stars and what hovering says.
     pub stars: Option<(usize, String, String)>,
+    /// The variable's label, drawn before its name.
+    pub label: String,
 }
 
 /// A card's grid: its corner, column titles, which columns hold numbers,
@@ -623,7 +665,16 @@ fn grid(ui: &mut egui::Ui, pal: &Palette, spec: &GridSpec, places: usize, id: eg
                                 r
                             }
                         };
-                        ui.label(rich(&row.name, ink));
+                        if row.label.is_empty() {
+                            ui.label(rich(&row.name, ink));
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let words = RichText::new(&row.label).color(ink);
+                                ui.label(if row.strong { words.strong() } else { words });
+                                ui.label(RichText::new(&row.name).monospace().small().color(faint));
+                            });
+                        }
                         for (j, text) in row.cells.iter().enumerate() {
                             let color = if text == "NA" || (spec.dim_diagonal && i == j) {
                                 faint
@@ -783,12 +834,28 @@ pub fn show_table(
     pal: &Palette,
     table: &ResultTable,
     printed: &str,
+    labels: &Labels,
     salt: impl std::hash::Hash,
 ) {
     let id = ui.make_persistent_id(("result-card", salt));
     let places = decimals(ui.ctx());
     let open_id = id.with("printout");
-    let (title, about) = title_of(table);
+    let (title, mut about) = title_of(table);
+    if table.kind == "model" && !table.corner.is_empty() {
+        about = outcome_words(&table.corner, labels);
+    }
+    if table.kind == "anova" {
+        about = about
+            .split(" · ")
+            .map(|part| match part.strip_prefix("Outcome: ") {
+                Some(name) => outcome_words(name, labels),
+                None => part.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+    }
+    // which tables' rows are variables, and get their labels
+    let variables = matches!(table.kind.as_str(), "model" | "coef" | "anova" | "cor");
     title_line(ui, pal, &title, &about, Some(table), open_id);
     ui.add_space(4.0);
     let tiles = tile_count(table);
@@ -822,7 +889,10 @@ pub fn show_table(
     } else {
         Cow::Borrowed(&table.rows)
     };
-    let coef = r_coef_grid(table);
+    let mut coef = r_coef_grid(table);
+    if let Some((_, _, rows)) = &mut coef {
+        label_rows(rows, labels);
+    }
     if let Some((columns, numeric, rows)) = &coef {
         let spec = GridSpec {
             corner: "",
@@ -836,7 +906,15 @@ pub fn show_table(
     match summary_grid(table).filter(|_| coef.is_none()) {
         Some(summary) => {
             let numeric = vec![true; table.columns.len()];
-            let columns: Vec<String> = table.columns.iter().map(|c| c.trim().to_string()).collect();
+            // the variables are the columns here: their labels with their names
+            let columns: Vec<String> = table
+                .columns
+                .iter()
+                .map(|c| match labels.get(c.trim()) {
+                    Some(l) => format!("{l} ({})", c.trim()),
+                    None => c.trim().to_string(),
+                })
+                .collect();
             let rows = rows_of(&summary);
             let spec = GridSpec {
                 corner: "",
@@ -848,7 +926,10 @@ pub fn show_table(
             grid(ui, pal, &spec, places, id);
         }
         None if coef.is_none() && !columns.is_empty() => {
-            let rows = rows_of(&rows);
+            let mut rows = rows_of(&rows);
+            if variables {
+                label_rows(&mut rows, labels);
+            }
             let spec = GridSpec {
                 corner: &table.corner,
                 columns: &columns,
@@ -1133,6 +1214,7 @@ pub fn show_stata(
     text: &str,
     layout: &Layout,
     command: &str,
+    labels: &Labels,
     salt: impl std::hash::Hash,
 ) {
     let id = ui.make_persistent_id(("stata-card", salt));
@@ -1178,7 +1260,7 @@ pub fn show_stata(
     let mut about: Vec<String> = Vec::new();
     if let Some(k) = coef {
         if let Some(g) = grids.get(k) {
-            about.push(format!("Outcome: {}", g.corner));
+            about.push(outcome_words(&g.corner, labels));
         }
     } else if let Some(g) = grids.first() {
         if !g.over.is_empty() {
@@ -1266,7 +1348,14 @@ pub fn show_stata(
         ui.add_space(4.0);
     }
     for (k, g) in shown.iter().enumerate() {
-        let (columns, numeric, rows, square) = stata_grid(g);
+        let (columns, numeric, mut rows, square) = stata_grid(g);
+        // a tabulation's rows are values; any other table's are variables
+        if !matches!(
+            stata_title(command, layout).as_str(),
+            "Frequency table" | "Cross table"
+        ) {
+            label_rows(&mut rows, labels);
+        }
         let corner = if coef.is_some() {
             ""
         } else {
@@ -1366,6 +1455,44 @@ mod tests {
         assert_eq!(plain_head("cross", "Df"), "Df", "a table's own heads stay");
         let old = table("", &["x"], &[("1", &["2"])]);
         assert_eq!(title_of(&old).0, "Table", "a table kept before kinds");
+    }
+
+    #[test]
+    fn variables_are_said_with_their_labels() {
+        let mut data = rcraft_rdata::Table {
+            nrow: 1,
+            columns: Vec::new(),
+        };
+        for (name, label) in [("wt", Some("Weight")), ("hp", None), ("am", Some(" "))] {
+            let mut c = rcraft_rdata::Column {
+                name: name.into(),
+                class: "numeric".into(),
+                attrs: Vec::new(),
+                dropped_attrs: 0,
+                data: rcraft_rdata::Data::Double(vec![1.0]),
+            };
+            if let Some(l) = label {
+                c.attrs.push(rcraft_rdata::Attr {
+                    key: "label".into(),
+                    value: rcraft_rdata::AttrValue::Text(vec![Some(l.into())]),
+                    names: None,
+                });
+            }
+            data.columns.push(c);
+        }
+        let labels = labels_of(Some(&data));
+        assert_eq!(labels.len(), 1, "a blank label is no label");
+        assert_eq!(labels.get("wt").map(String::as_str), Some("Weight"));
+        assert!(labels_of(None).is_empty());
+        let mut rows = rows_of(&[
+            ("wt".to_string(), vec!["1".to_string()]),
+            ("hp".to_string(), vec!["2".to_string()]),
+        ]);
+        label_rows(&mut rows, &labels);
+        assert_eq!(rows[0].label, "Weight");
+        assert_eq!(rows[1].label, "");
+        assert_eq!(outcome_words("wt", &labels), "Outcome: Weight (wt)");
+        assert_eq!(outcome_words("hp", &labels), "Outcome: hp");
     }
 
     #[test]
