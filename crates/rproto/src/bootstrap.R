@@ -171,14 +171,14 @@ local({
       }, character(nrow(v)))
       if (!is.matrix(cells)) cells <- matrix(cells, nrow = nrow(v))
       return(list(corner = "", cols = names(v), num = vapply(v, is.numeric, TRUE),
-                  rows = as.character(row.names(v)), cells = cells))
+                  rows = as.character(row.names(v)), cells = cells, kind = "frame"))
     }
     if (inherits(v, "table") && length(dim(v)) == 1L) {
       if (length(v) > 500L) return(NULL)
       dn <- names(dimnames(v))
       return(list(corner = if (length(dn) == 1L) dn else "", cols = "Count", num = TRUE,
                   rows = or_else(names(v), as.character(seq_along(v))),
-                  cells = matrix(cell_text(as.vector(v)), ncol = 1L)))
+                  cells = matrix(cell_text(as.vector(v)), ncol = 1L), kind = "freq"))
     }
     two_d <- is.matrix(v) || (inherits(v, "table") && length(dim(v)) == 2L)
     if (two_d && (is.numeric(v) || is.character(v) || is.logical(v))) {
@@ -188,7 +188,19 @@ local({
       for (j in seq_len(ncol(m))) cells[, j] <- cell_text(m[, j])
       dn <- names(dimnames(v))
       corner <- if (length(dn) == 2L && any(nzchar(dn))) paste(dn[nzchar(dn)], collapse = " \\ ") else ""
-      return(list(corner = corner,
+      # what it is, for the title Results gives it: a table of counts, a table
+      # of words (summary of a data frame), a correlation matrix, or a matrix
+      kind <- if (inherits(v, "table")) {
+        if (is.numeric(m)) "cross" else "summary"
+      } else if (is.numeric(m) && nrow(m) == ncol(m) && nrow(m) >= 2L &&
+                 !is.null(rownames(m)) && identical(rownames(m), colnames(m)) &&
+                 isTRUE(all(abs(diag(m) - 1) < 1e-12)) && isTRUE(all(abs(m) <= 1 + 1e-12)) &&
+                 isTRUE(all(abs(m - t(m)) < 1e-12))) {
+        "cor"
+      } else {
+        "matrix"
+      }
+      return(list(corner = corner, kind = kind,
                   cols = or_else(colnames(m), sprintf("[,%d]", seq_len(ncol(m)))),
                   num = rep(is.numeric(m), ncol(m)),
                   rows = or_else(rownames(m), sprintf("[%d,]", seq_len(nrow(m)))),
@@ -1593,7 +1605,8 @@ local({
     }
     out
   }
-  write_table <- function(id, title, g, text, above = "", below = "", model = "") {
+  write_table <- function(id, title, g, text, above = "", below = "", model = "",
+                          kind = or_else(g$kind, "")) {
     table_no <<- table_no + 1L
     name <- sprintf("%s-t%d.rct", id, table_no)
     rows <- vapply(seq_along(g$rows), function(i) {
@@ -1603,7 +1616,8 @@ local({
                paste(vapply(g$cols, esc, ""), collapse = "\t"),
                paste(as.integer(g$num), collapse = "\t"),
                rows, "TEXT", esc(text), "ABOVE", esc(above), "BELOW", esc(below),
-               if (nzchar(model)) c("MODEL", esc(model)))
+               if (nzchar(model)) c("MODEL", esc(model)),
+               if (nzchar(kind)) c("KIND", esc(kind)))
     out <- file(file.path(table_dir, name), open = "wb")
     on.exit(close(out))
     writeLines(enc2utf8(lines), out, useBytes = TRUE)
@@ -1629,7 +1643,9 @@ local({
         text <- paste0(paste(lines, collapse = "\n"), "\n")
         model <- tryCatch(if (glm_summary(v)) glm_facts(v) else lm_facts(v),
                           error = function(e) "")
-        emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below, model)))
+        kind <- if (inherits(v, "anova")) "anova" else if (inherits(v, "coeftest")) "coef" else "model"
+        emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below, model,
+                                          kind = kind)))
         return(TRUE)
       }
     }
@@ -1638,7 +1654,7 @@ local({
       h <- tryCatch(htest_parts(v, lines), error = function(e) NULL)
       if (!is.null(h)) {
         text <- paste0(paste(lines, collapse = "\n"), "\n")
-        emit("TABLE", id, esc(write_table(id, h$title, h$g, text, h$above, h$below)))
+        emit("TABLE", id, esc(write_table(id, h$title, h$g, text, h$above, h$below, kind = "test")))
         return(TRUE)
       }
     }

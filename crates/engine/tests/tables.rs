@@ -928,3 +928,35 @@ fn the_tests_the_catalog_runs_are_tables_with_the_numbers_r_gives() {
         }
     }
 }
+
+/// P8.7r: each table says what it is, so Results gives it a title.
+#[test]
+fn each_table_says_what_it_is() {
+    let Some(mut e) = engine() else { return };
+    let kind = |e: &mut Engine, code: &str| -> String {
+        let items = run(e, code);
+        let table = items.into_iter().find_map(|(_, t)| t);
+        assert!(table.is_some(), "{code} gave no table");
+        table.map(|t| t.kind).unwrap_or_default()
+    };
+    assert_eq!(kind(&mut e, "t.test(mpg ~ am, data = mtcars)"), "test");
+    assert_eq!(kind(&mut e, "table(mtcars$cyl)"), "freq");
+    assert_eq!(kind(&mut e, "table(mtcars$cyl, mtcars$gear)"), "cross");
+    assert_eq!(kind(&mut e, "summary(mtcars[, 1:3])"), "summary");
+    assert_eq!(kind(&mut e, "cor(mtcars[, 1:3])"), "cor");
+    assert_eq!(kind(&mut e, "matrix(1:4, 2)"), "matrix");
+    assert_eq!(kind(&mut e, "head(mtcars, 3)"), "frame");
+    assert_eq!(kind(&mut e, "anova(lm(mpg ~ wt, data = mtcars))"), "anova");
+    assert_eq!(
+        kind(&mut e, "summary(lm(mpg ~ wt, data = mtcars))"),
+        "model"
+    );
+    // a matrix with ones down its diagonal that is not symmetric is no correlation
+    assert_eq!(
+        kind(
+            &mut e,
+            "m <- diag(2); m[1, 2] <- 0.5; dimnames(m) <- list(c('a', 'b'), c('a', 'b')); m"
+        ),
+        "matrix"
+    );
+}

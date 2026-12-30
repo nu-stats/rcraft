@@ -464,6 +464,7 @@ pub fn show(
     ui: &mut egui::Ui,
     pal: &Palette,
     table: &ResultTable,
+    printed: &str,
     facts: &LmFacts,
     salt: impl std::hash::Hash + Copy,
 ) {
@@ -784,14 +785,8 @@ pub fn show(
     checks_section(ui, pal, facts, id, &mut clicked);
     crate::model_shelf::section(ui, pal, facts, id);
     if printout {
-        ui.add_space(10.0);
-        egui::Frame::none()
-            .stroke(egui::Stroke::new(1.0_f32, pal.field))
-            .rounding(egui::Rounding::same(10.0))
-            .inner_margin(egui::Margin::same(10.0))
-            .show(ui, |ui| {
-                crate::result_table::show(ui, pal, table, ("printout", salt));
-            });
+        // R's own text, every digit, in the frame every card opens (P8.7r)
+        crate::result_card::printout_frame(ui, pal, printed, Some(table), printout_id);
     }
     ui.add_space(6.0);
     if let Some((topic, anchor)) = clicked {

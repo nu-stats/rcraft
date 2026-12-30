@@ -4792,24 +4792,38 @@ fn results_list(
         for (n, item) in block.items.iter().enumerate() {
             match item {
                 Item::Text {
-                    table: Some(table), ..
+                    table: Some(table),
+                    text,
+                    ..
                 } if !as_stata => match table.model.as_deref() {
                     Some(facts) => {
-                        crate::model_results::show(ui, pal, table, facts, (block.command, n));
+                        crate::model_results::show(ui, pal, table, text, facts, (block.command, n));
                     }
-                    None => crate::result_table::show(ui, pal, table, (block.command, n)),
+                    None => {
+                        crate::result_card::show_table(ui, pal, table, text, (block.command, n))
+                    }
                 },
-                Item::Text { stream, text, .. } => {
-                    let color = if *stream == Stream::Stderr {
-                        pal.dim
-                    } else {
-                        pal.text
-                    };
-                    if as_stata && crate::asdoc_link::has_file_line(text) {
-                        document_lines(ui, pal, text, color, out);
-                    } else {
-                        mono(ui, text.trim_end_matches('\n'), color, false);
+                // messages stay as they were: dim, outside any card
+                Item::Text {
+                    stream: Stream::Stderr,
+                    text,
+                    ..
+                } => {
+                    mono(ui, text.trim_end_matches('\n'), pal.dim, false);
+                }
+                // printed text with no table: the printout card (P8.7r)
+                Item::Text { text, .. } => {
+                    if text.trim().is_empty() {
+                        continue;
                     }
+                    let links = as_stata && crate::asdoc_link::has_file_line(text);
+                    crate::result_card::show_printout(ui, pal, text, (block.command, n), |ui| {
+                        if links {
+                            document_lines(ui, pal, text, pal.text, out);
+                        } else {
+                            mono(ui, text.trim_end_matches('\n'), pal.text, false);
+                        }
+                    });
                 }
                 Item::Warning(message) => {
                     mono(ui, &format!("Warning: {message}"), pal.warning, false);
