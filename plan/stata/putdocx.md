@@ -68,6 +68,37 @@ messages were set against Stata's log by eye; only the return codes and r() coun
   (rounded down to the EMU). Centimetres go to points to one decimal first: 5cm is 141.7 points, 1,799,590
   EMU. `linebreak(#)` puts # line breaks after the picture in its run; `link` stores no picture, Word reads
   it from `file:/` and the full path. Each picture is its own media part, the same file used twice too.
+- GIF, BMP, TIFF and EMF (P2C.17i2, RCraft's own Stata 19 probe, 2026-12-31, on pictures R drew): taken
+  like PNG and JPEG, sized by their pixels at 96 to the inch whatever resolution the file names (a PNG of
+  192 dpi, a JPEG, BMP or TIFF of 300 dpi gave the same size as at 72 or 96). GIF 120 by 80 pixels is
+  1,143,000 by 762,000 EMU; BMP and TIFF 400 by 300 are 3,810,000 by 2,857,500; `width(2)` on the GIF is
+  1,828,800 by 1,219,200. An EMF of 4 by 3 inches from R's `win.metafile()` (frame 8907 by 6699 hundredths
+  of a millimeter, device 3440 by 1440 pixels and 798 by 335 millimeters) was 3,657,600 by 2,743,200 EMU,
+  384 by 288 pixels: the frame in the device's pixels (frame times pixels over millimeters, rounded).
+  Stata names its media parts `document_image_rIdN.ext` (RCraft's names differ; Word reads either).
+- `save, append` with pictures (same probe): the old and the new document both keep theirs, whichever
+  holds pictures (old with, new with; old without, new with; old with, new without). Stata kept one media
+  part for the same picture in both documents; RCraft writes one part per picture.
+- `putpdf image file [, width() height() linebreak[(#)]]` (P2C.17i2, same probe): PNG and JPEG only; a
+  GIF, BMP, TIFF, EMF or text file is `failed to add image` r(198). No document is `document not opened`
+  r(198); no paragraph `no active paragraph` r(198); a missing file `file zz.png not found` r(601);
+  `width(2xy)` `option width() specified incorrectly` r(198); `link` `option link not allowed` r(198);
+  `halign(center)` `option halign(center) not allowed` r(198) (the option with its argument);
+  `linebreak(2)` is taken.
+- Its size, in points: a pixel is a point whatever resolution the file names (600 by 360 at 192 dpi is
+  the same as at 72), cut down to 540 points wide with the shape kept (600 by 360 is 540 by 324, 900 by
+  300 is 540 by 180, 300 by 200 stays). `width()` alone keeps the shape (`width(2)` on 300 by 200 is 144
+  by 96; `width(10)` is cut down to 540 by 324). `height()` alone keeps the default width and does not
+  keep the shape (300 by 200 with `height(1)` is 300 by 72; 600 by 360 is 540 by 72; `height(2cm)` is 300
+  by 56.693). Both given: as given (72 by 72). Centimetres are not rounded here: `width(5cm)` is 141.732
+  by 85.039.
+- Its place: pictures sit in the line with the text, one after another (after "A", 7.337 points wide,
+  the picture starts at 43.337); one that does not fit in 540 points goes to the next line. A line
+  holding pictures is as tall as its tallest one and 2 points, the pictures' bottoms and the text on the
+  line on its base line (2 points above the line's bottom); text after a picture starts right after it.
+  A line that does not fit goes to a new page whole. A paragraph's next one starts 8 points below its
+  last line; `halign(center)` centers a picture in Stata's 612-point page (x = 156 for 300 points). The
+  first line's top is 756 points from the bottom; Stata's later pages were 612 by 792 (Letter).
 
 ## Source
 
@@ -102,9 +133,8 @@ holds the last printed estimation table.
 
 ## Open
 
-`putdocx image` of a GIF, BMP, TIFF or EMF file (Stata takes them; RCraft reads PNG and JPEG only) and
-`putdocx save, append` of a document holding pictures stop with an RCraft message. Refused
-(`Untranslated`): `putpdf image`, `sectionbreak`, `pagenumber`, `textblock`, `textfile`, `append` of
+`putpdf image` of an interlaced PNG stops with an RCraft message (Stata's take on it was not probed).
+Refused (`Untranslated`): `sectionbreak`, `pagenumber`, `textblock`, `textfile`, `append` of
 documents (`append(docname)`), `collect`, begin's options (`pagesize()`, `landscape`, fonts, headers),
 `text` and cell options other than the ones above (fonts, sizes, colours, shading), table options
 (`border()`, `width()`, `layout()`), `halign(justified)`, other styles, `etable` after a model other than
