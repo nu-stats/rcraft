@@ -170,8 +170,11 @@ local({
         cell_text(x)
       }, character(nrow(v)))
       if (!is.matrix(cells)) cells <- matrix(cells, nrow = nrow(v))
+      # AIC(m1, m2), BIC(m1, m2): the models' fit side by side
+      fit <- all(names(v) %in% c("df", "AIC", "BIC")) && any(names(v) %in% c("AIC", "BIC"))
       return(list(corner = "", cols = names(v), num = vapply(v, is.numeric, TRUE),
-                  rows = as.character(row.names(v)), cells = cells, kind = "frame"))
+                  rows = as.character(row.names(v)), cells = cells,
+                  kind = if (fit) "fit" else "frame"))
     }
     if (inherits(v, "table") && length(dim(v)) == 1L) {
       if (length(v) > 500L) return(NULL)
@@ -262,6 +265,10 @@ local({
     }
     if (inherits(v, "anova") && is.data.frame(v)) {
       return(printed_grid(lines, row.names(v), names(v)))
+    }
+    # summary(aov(...)) with one stratum: R pads the row names
+    if (inherits(v, "summary.aov") && length(v) == 1L && is.data.frame(v[[1L]])) {
+      return(printed_grid(lines, trimws(row.names(v[[1L]]), "right"), names(v[[1L]])))
     }
     if (inherits(v, "coeftest") && is.matrix(v)) {
       return(printed_grid(lines, rownames(v), colnames(v)))
@@ -1680,14 +1687,20 @@ local({
       shown <- tryCatch(zi_tables(id, v, utils::capture.output(print(v))), error = function(e) FALSE)
       if (isTRUE(shown)) return(TRUE)
     }
-    if (inherits(v, c("summary.lm", "summary.glm", "anova", "coeftest"))) {
+    if (inherits(v, c("summary.lm", "summary.glm", "anova", "coeftest", "summary.aov"))) {
       lines <- utils::capture.output(print(v))
       inner <- inner_grid(v, lines)
       if (!is.null(inner)) {
         text <- paste0(paste(lines, collapse = "\n"), "\n")
         model <- tryCatch(if (glm_summary(v)) glm_facts(v) else lm_facts(v),
                           error = function(e) "")
-        kind <- if (inherits(v, "anova")) "anova" else if (inherits(v, "coeftest")) "coef" else "model"
+        kind <- if (inherits(v, c("anova", "summary.aov"))) {
+          "anova"
+        } else if (inherits(v, "coeftest")) {
+          "coef"
+        } else {
+          "model"
+        }
         title <- if (kind == "model") model_title(v) else ""
         g <- inner$g
         if (kind == "model") g$corner <- tryCatch(outcome_of(v$call), error = function(e) "")

@@ -6,6 +6,11 @@
 //! read: every cell is the text that was printed, cut out where its column
 //! is. Anything that does not read cleanly gives `None`, and Results shows
 //! the printout as it was.
+//!
+//! P8.7r4: some tables print without `|` (`oneway`, and the tables RCraft
+//! prints as R does, such as `anova` and `estat ic`): a header, then rows of
+//! words followed by numbers that end in the same columns. Those read too,
+//! when every number sits under one header word.
 
 /// Most lines read; a longer printout stays a printout.
 const MAX_LINES: usize = 2000;
@@ -118,10 +123,189 @@ fn take_figure(line: &str) -> Option<(String, String, String, bool)> {
     let keep = one_sided.contains(&name);
     // beside other words, a figure starts well right of the row names
     let at = before.len().saturating_sub(name.len());
-    if !rest.trim().is_empty() && at < 24 {
+    if !rest.trim().is_empty() && at < 20 {
         return None;
     }
     Some((rest, name.to_string(), value.to_string(), keep))
+}
+
+/// A word on a line: the char columns it starts and ends at, and its text.
+type Word = (usize, usize, String);
+
+/// A cell of a table printed without bars: a number, or R's `NA`.
+fn is_cell(word: &str) -> bool {
+    word == "NA" || (is_number(word) && word != ".")
+}
+
+/// A row of a table printed without bars: words (the row name, which ends
+/// at the char column given), then numbers only, each with the char column
+/// it ends at.
+fn plain_row(line: &str) -> Option<(String, usize, Vec<Word>)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut words: Vec<Word> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars.get(i).is_some_and(|c| c.is_whitespace()) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while chars.get(i).is_some_and(|c| !c.is_whitespace()) {
+            i += 1;
+        }
+        words.push((start, i - 1, chars.get(start..i)?.iter().collect()));
+    }
+    let first = words.iter().position(|(_, _, w)| is_cell(w))?;
+    if first == 0 {
+        return None;
+    }
+    let cells = words.get(first..)?;
+    if !cells.iter().all(|(_, _, w)| is_cell(w) || w == ".") {
+        return None;
+    }
+    let name_end = words.get(first - 1)?.1;
+    let name: String = chars.get(..=name_end)?.iter().collect();
+    Some((name.trim().to_string(), name_end, cells.to_vec()))
+}
+
+/// A table printed without bars, its header on line `at`: the table and the
+/// line after it. `None` unless every number ends in a column whose header
+/// word ends at or before it, after the one before.
+fn plain_grid(lines: &[String], at: usize) -> Option<(Grid, usize)> {
+    let header = lines.get(at)?;
+    if header.trim().is_empty()
+        || is_dashes(header)
+        || plain_row(header).is_some()
+        || !header.chars().any(char::is_alphabetic)
+    {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut rule = false;
+    let mut k = at + 1;
+    while let Some(l) = lines.get(k) {
+        if is_dashes(l) {
+            rule = !rows.is_empty();
+            k += 1;
+            continue;
+        }
+        if l.trim().is_empty() {
+            let more = lines
+                .get(k + 1)
+                .is_some_and(|n| plain_row(n).is_some() || is_dashes(n));
+            if more && !rows.is_empty() {
+                k += 1;
+                continue;
+            }
+            break;
+        }
+        let Some(row) = plain_row(l) else { break };
+        rows.push((row, rule));
+        rule = false;
+        k += 1;
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let name_end = rows.iter().map(|((_, e, _), _)| *e).max()?;
+    let mut ends: Vec<usize> = rows
+        .iter()
+        .flat_map(|((_, _, cells), _)| cells.iter().map(|(_, e, _)| *e))
+        .collect();
+    ends.sort_unstable();
+    ends.dedup();
+    if ends.len() > MAX_COLUMNS || ends.len() * rows.len() < 2 || ends.first()? <= &name_end {
+        return None;
+    }
+    // a number reaching into the column before is no table
+    for ((_, _, cells), _) in &rows {
+        for (start, end, _) in cells {
+            let col = ends.iter().position(|e| e == end)?;
+            let before = if col == 0 {
+                name_end
+            } else {
+                *ends.get(col - 1)?
+            };
+            if *start <= before {
+                return None;
+            }
+        }
+    }
+    let h: Vec<char> = header.chars().collect();
+    let text = |from: usize, to: usize| -> String {
+        h.get(from.min(h.len())..to.min(h.len()))
+            .map(|c| c.iter().collect::<String>().trim().to_string())
+            .unwrap_or_default()
+    };
+    let space = |at: usize| h.get(at).is_none_or(|c| c.is_whitespace());
+    // no header word runs across a column's edge
+    if !space(name_end + 1) && !space(name_end) {
+        return None;
+    }
+    let mut columns = Vec::with_capacity(ends.len());
+    let mut from = name_end + 1;
+    for end in &ends {
+        if !space(end + 1) {
+            return None;
+        }
+        let word = text(from, end + 1);
+        if word.is_empty() {
+            return None;
+        }
+        columns.push(word);
+        from = end + 1;
+    }
+    if !text(from, h.len()).is_empty() {
+        return None;
+    }
+    let grid_rows = rows
+        .into_iter()
+        .map(|((name, _, cells), rule_above)| {
+            let mut out = vec![String::new(); ends.len()];
+            for (_, end, word) in cells {
+                if let (Some(col), false) = (ends.iter().position(|e| *e == end), word == "NA") {
+                    if let Some(slot) = out.get_mut(col) {
+                        *slot = word;
+                    }
+                }
+            }
+            Row {
+                name,
+                cells: out,
+                rule_above,
+            }
+        })
+        .collect();
+    let grid = Grid {
+        corner: text(0, name_end + 1),
+        over: String::new(),
+        columns,
+        rows: grid_rows,
+    };
+    Some((grid, k))
+}
+
+/// A printout with no `|` read into parts: its tables printed without bars
+/// and its lines. `None` when it has no table.
+fn plain_parts(lines: &[String]) -> Option<Vec<Part>> {
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if let Some((grid, next)) = plain_grid(lines, i) {
+            parts.push(Part::Grid(grid));
+            i = next;
+            continue;
+        }
+        let line = lines.get(i)?;
+        if !line.trim().is_empty() && !is_dashes(line) {
+            parts.push(Part::Line(line.trim_end().to_string()));
+        }
+        i += 1;
+    }
+    parts
+        .iter()
+        .any(|p| matches!(p, Part::Grid(_)))
+        .then_some(parts)
 }
 
 /// A rule under a header: dashes, then `+` and more dashes (or `+`).
@@ -367,9 +551,35 @@ pub fn read(text: &str) -> Option<Layout> {
             }
             line = rest.trim_end().to_string();
         }
+        // a figure that did not read (its name runs into other words) keeps
+        // the whole line as printed, with any figure taken from it
+        // (a note at the left, `Ho: diff = 0`, is not one)
+        let rest = line.trim_end();
+        if rest.rfind('=').is_some_and(|eq| eq >= 24)
+            && rest.rsplit(' ').next().is_some_and(is_number)
+        {
+            stays = true;
+            found.clear();
+        }
         found.reverse();
         figures.extend(found);
         lines.push(if stays { printed } else { line });
+    }
+    if !lines.iter().any(|l| has_bar(l)) {
+        if let Some(parts) = plain_parts(&lines) {
+            return Some(Layout { parts, figures });
+        }
+        // a test with no table (`lrtest`): its statistic and its p as figures
+        let p = figures.iter().any(|(n, _)| n.starts_with("Prob"));
+        if !p || figures.len() < 2 {
+            return None;
+        }
+        let parts = lines
+            .iter()
+            .filter(|l| !l.trim().is_empty() && !is_dashes(l))
+            .map(|l| Part::Line(l.trim_end().to_string()))
+            .collect();
+        return Some(Layout { parts, figures });
     }
     let mut parts = Vec::new();
     let mut i = 0;
@@ -641,5 +851,85 @@ H0: diff = 0                                     Degrees of freedom =       58
 ";
         assert_eq!(read(list), None, "a list stays as printed");
         assert_eq!(read("a | b\nno rule\n"), None);
+        // words and numbers that do not sit under a header stay a printout
+        assert_eq!(read("Means\n[1] 1 2 3\n"), None);
+        assert_eq!(read("a b\nx 1  2  3\n"), None);
+        // a vector R printed, or a line of words with a number, is no test
+        assert_eq!(read("x = 5\n"), None);
+    }
+
+    #[test]
+    fn tables_without_bars_read() {
+        let oneway = "
+                        Analysis of variance
+    Source              SS         df      MS            F     Prob > F
+------------------------------------------------------------------------
+Between groups      6.48141711      2   3.24070856      2.53     0.0888
+ Within groups      73.0880182     57   1.28224593
+------------------------------------------------------------------------
+    Total           79.5694353     59    1.3486345
+
+Bartlett's equal-variances test: chi2(2) =   3.1212    Prob>chi2 = 0.210
+";
+        let l = read(oneway);
+        assert!(l.is_some(), "oneway reads");
+        let l = l.unwrap_or_default();
+        let g = l.grids().next().cloned().unwrap_or_default();
+        assert_eq!(g.corner, "Source");
+        assert_eq!(g.columns, ["SS", "df", "MS", "F", "Prob > F"]);
+        assert_eq!(g.rows.len(), 3);
+        assert_eq!(g.rows[1].name, "Within groups");
+        assert_eq!(g.rows[1].cells, ["73.0880182", "57", "1.28224593", "", ""]);
+        assert!(g.rows[2].rule_above && !g.rows[1].rule_above);
+        // Bartlett's line stays whole: its first figure does not read
+        assert!(l.figures.is_empty(), "{:?}", l.figures);
+        assert!(l
+            .parts
+            .iter()
+            .any(|p| matches!(p, Part::Line(t) if t.contains("Prob>chi2 = 0.210"))));
+        assert_eq!(
+            l.parts.first(),
+            Some(&Part::Line(
+                "                        Analysis of variance".into()
+            ))
+        );
+        // R's data frame print, as RCraft prints anova and estat ic
+        let anova = "Number of obs = 60    R-squared     = 0.0815
+Root MSE      = 1.13236    Adj R-squared = 0.0492
+
+         Partial SS df       MS        F    Prob>F
+Model      6.481417  2 3.240709 2.527369 0.0887866
+g          6.481417  2 3.240709 2.527369 0.0887866
+Residual  73.088018 57 1.282246       NA        NA
+Total     79.569435 59 1.348634       NA        NA
+";
+        let l = read(anova).unwrap_or_default();
+        assert_eq!(l.figures.len(), 4);
+        let g = l.grids().next().cloned().unwrap_or_default();
+        assert_eq!(g.columns, ["Partial SS", "df", "MS", "F", "Prob>F"]);
+        assert_eq!(g.rows[3].cells, ["79.569435", "59", "1.348634", "", ""]);
+        let ic = "   N ll(model) df      AIC      BIC\n. 60 -90.55673  2 185.1135 189.3021\n";
+        let g = read(ic)
+            .unwrap_or_default()
+            .grids()
+            .next()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(g.columns, ["N", "ll(model)", "df", "AIC", "BIC"]);
+        assert_eq!(g.rows[0].name, ".");
+        // a test with no table: its figures
+        let lr = "\nLikelihood-ratio test\nAssumption: m1 nested within m2\n\n LR chi2(1) =   0.86\nProb > chi2 = 0.3543\n";
+        let l = read(lr).unwrap_or_default();
+        assert_eq!(
+            l.figures,
+            [
+                ("LR chi2(1)".to_string(), "0.86".to_string()),
+                ("Prob > chi2".to_string(), "0.3543".to_string())
+            ]
+        );
+        assert_eq!(
+            l.parts.first(),
+            Some(&Part::Line("Likelihood-ratio test".into()))
+        );
     }
 }
