@@ -56,6 +56,19 @@ messages were set against Stata's log by eye; only the return codes and r() coun
   `putpdf save, append`: `option append not allowed`. `append` puts an empty paragraph between the old body
   and the new one (the old section properties stay in the middle of the body in Stata's file).
 
+- `image file [, width() height() linebreak[(#)] link]` (P2C.17i, ported from statcraft@0dc297db, its
+  probe 1350 on Stata 19, 2026-12-21; not run again here) puts the picture in the open paragraph after its
+  text. Checks in this order: no document is `document not created` r(198) (not `document not opened`), no
+  paragraph `no active paragraph` r(198), a size that does not read (`2xy`, `-1`) `option width() specified
+  incorrectly` r(198), another option `option foo not allowed` r(198), a missing file `file a.png not
+  found` r(601), a file that is no picture `failed to add image` r(198).
+- Its size: with neither option, the picture's pixels at 96 to the inch (600 by 360 pixels is 6.25 by 3.75
+  inches), cut down to the 6.5-inch text width with the shape kept (900 by 300 is 6.5 by 2.1667). `width()`
+  and `height()` are inches, or a number with `in`, `pt` or `cm`; given one, the other keeps the shape
+  (rounded down to the EMU). Centimetres go to points to one decimal first: 5cm is 141.7 points, 1,799,590
+  EMU. `linebreak(#)` puts # line breaks after the picture in its run; `link` stores no picture, Word reads
+  it from `file:/` and the full path. Each picture is its own media part, the same file used twice too.
+
 ## Source
 
 Stata 19.0 SE, 2026-11-18: StatCraft's probes 544 and 545 (private corpus) and RCraft's `putdocx.do`.
@@ -89,7 +102,9 @@ holds the last printed estimation table.
 
 ## Open
 
-Refused (`Untranslated`): `image`, `sectionbreak`, `pagenumber`, `textblock`, `textfile`, `append` of
+`putdocx image` of a GIF, BMP, TIFF or EMF file (Stata takes them; RCraft reads PNG and JPEG only) and
+`putdocx save, append` of a document holding pictures stop with an RCraft message. Refused
+(`Untranslated`): `putpdf image`, `sectionbreak`, `pagenumber`, `textblock`, `textfile`, `append` of
 documents (`append(docname)`), `collect`, begin's options (`pagesize()`, `landscape`, fonts, headers),
 `text` and cell options other than the ones above (fonts, sizes, colours, shading), table options
 (`border()`, `width()`, `layout()`), `halign(justified)`, other styles, `etable` after a model other than

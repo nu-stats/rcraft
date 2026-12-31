@@ -264,3 +264,128 @@ fn the_text_and_html_files_are_statas() {
     let _ = std::fs::remove_dir_all(&work);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// P2C.17i: `putdocx image` puts each picture at Stata's size, to the EMU
+/// (StatCraft's probe 1350, `plan/stata/putdocx.md`): pixels at 96 to the
+/// inch cut down to the 6.5-inch text width, `width()`/`height()` in inches,
+/// `pt` and `cm` (5cm is 141.7 points), the other side keeping the shape;
+/// `linebreak(#)`, `link`; and Stata's messages for what it refuses.
+#[test]
+fn putdocx_image_sizes_are_statas() {
+    let Some(mut e) = engine() else { return };
+    let work = std::env::temp_dir().join(format!("rcraft-putdoc-image-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(std::fs::create_dir_all(&work).is_ok());
+    let folder = work.display().to_string().replace('\\', "/");
+    let mut wrong = Vec::new();
+    // the pictures, drawn by R: 600 by 360 and 900 by 300 PNGs, a 300 by
+    // 200 JPEG, and a file that is no picture
+    let (o, t) = run(
+        &mut e,
+        &format!(
+            "local({{ setwd(\"{folder}\"); for (p in list(c(\"a.png\", 600, 360), c(\"b.png\", 900, 300))) {{ \
+             grDevices::png(p[1], width = as.numeric(p[2]), height = as.numeric(p[3])); graphics::plot.new(); grDevices::dev.off() }}; \
+             grDevices::jpeg(\"c.jpg\", width = 300, height = 200); graphics::plot.new(); grDevices::dev.off(); \
+             writeLines(\"no picture\", \"notes.txt\") }})"
+        ),
+    );
+    assert_eq!(o, Outcome::Ok, "{t}");
+    let dofile = "putdocx clear
+putdocx begin
+putdocx paragraph
+putdocx text (\"Before\")
+putdocx image a.png
+putdocx image b.png, linebreak(2)
+putdocx paragraph
+putdocx image a.png, width(2)
+putdocx image a.png, height(144pt)
+putdocx image a.png, width(5cm)
+putdocx image a.png, width(1in) height(0.5)
+putdocx image c.jpg
+putdocx image a.png, link
+putdocx save img.docx, replace
+";
+    if let Err(why) = run_dofile(&mut e, &folder, dofile) {
+        wrong.push(format!("image do-file: {why}"));
+    } else {
+        let (o, parts) = run(
+            &mut e,
+            &format!(
+                "local({{ d <- tempfile(); utils::unzip(\"{folder}/img.docx\", exdir = d); \
+                 for (f in c(\"[Content_Types].xml\", \"word/_rels/document.xml.rels\", \"word/document.xml\")) \
+                 cat(f, \": \", readLines(file.path(d, f), warn = FALSE), \"\\n\", sep = \"\"); \
+                 cat(\"media: \", sort(list.files(file.path(d, \"word\", \"media\"))), \"\\n\"); unlink(d, recursive = TRUE) }})"
+            ),
+        );
+        if o != Outcome::Ok {
+            wrong.push(format!("img.docx could not be read back: {parts}"));
+        }
+        let extents: Vec<&str> = parts
+            .split("<wp:extent ")
+            .skip(1)
+            .filter_map(|p| p.split("/>").next())
+            .collect();
+        let want = [
+            "cx=\"5715000\" cy=\"3429000\"",
+            "cx=\"5943600\" cy=\"1981200\"",
+            "cx=\"1828800\" cy=\"1097280\"",
+            "cx=\"3048000\" cy=\"1828800\"",
+            "cx=\"1799590\" cy=\"1079754\"",
+            "cx=\"914400\" cy=\"457200\"",
+            "cx=\"2857500\" cy=\"1905000\"",
+            "cx=\"5715000\" cy=\"3429000\"",
+        ];
+        if extents != want {
+            wrong.push(format!("sizes {extents:?}, Stata's {want:?}"));
+        }
+        for needle in [
+            "<w:br w:type=\"textWrapping\"/><w:br w:type=\"textWrapping\"/></w:r>",
+            "<Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>",
+            "Target=\"media/image7.jpeg\"",
+            "<a:blip r:link=\"rIdImg8\"/>",
+            "TargetMode=\"External\"",
+            "xmlns:wp=",
+            "media:  image1.png image2.png image3.png image4.png image5.png image6.png image7.jpeg \n",
+        ] {
+            if !parts.contains(needle) {
+                wrong.push(format!("img.docx lacks {needle:?}:\n{parts}"));
+            }
+        }
+    }
+    // Stata's messages, in its order of checks
+    for (lines, message) in [
+        ("putdocx image a.png", "document not created"),
+        ("putdocx begin\nputdocx image a.png", "no active paragraph"),
+        (
+            "putdocx begin\nputdocx paragraph\nputdocx image zz.png",
+            "file zz.png not found (Stata: r(601))",
+        ),
+        (
+            "putdocx begin\nputdocx paragraph\nputdocx image notes.txt",
+            "failed to add image (Stata: r(198))",
+        ),
+        (
+            "putdocx begin\nputdocx paragraph\nputdocx image a.png, width(2xy)",
+            "option width() specified incorrectly (Stata: r(198))",
+        ),
+        (
+            "putdocx begin\nputdocx paragraph\nputdocx image a.png, height(-1)",
+            "option height() specified incorrectly (Stata: r(198))",
+        ),
+        (
+            "putdocx begin\nputdocx paragraph\nputdocx image a.png, foo",
+            "option foo not allowed (Stata: r(198))",
+        ),
+    ] {
+        match run_dofile(&mut e, &folder, &format!("putdocx clear\n{lines}\n")) {
+            Ok(()) => wrong.push(format!("{lines}: ran")),
+            Err(why) => {
+                if !why.contains(message) {
+                    wrong.push(format!("{lines}: {why}"));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

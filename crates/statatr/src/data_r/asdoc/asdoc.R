@@ -3,11 +3,13 @@
 # (statcraft@17188c5, crates/report/src/write.rs, rich.rs and
 # crates/dta/src/zip/mod.rs, our own code), so the two programs write the
 # same bytes: Word and Excel files are zips of stored parts dated
-# 1 January 2026, with no author, program name or time inside.
+# 1 January 2026, with no author, program name or time inside. Pictures
+# (P2C.17i) are a port of statcraft@ea744a2 (P5.6g); R draws their pixels.
 #
 # A document: list(font, size, paper, landscape, blocks). A block is a
 # paragraph list(type = "p", runs, size, font, style), a table
-# list(type = "t", ...) or a page break list(type = "pb"). A run is
+# list(type = "t", ...), a page break list(type = "pb") or a picture
+# list(type = "img", png, width, height) (P2C.17i). A run is
 # list(text, bold, italic, vert) with vert "base", "super" or "sub"; a run
 # whose text is "\n" alone is a paragraph break.
 if (!exists("stata_ad", inherits = FALSE)) {
@@ -332,7 +334,7 @@ stata_ad_rtf <- function(doc) {
       outline <- if (!is.null(b$style) && b$style > 0) paste0("\\outlinelevel", b$style - 1) else ""
       paste0("{\\pard\\sa120", outline, stata_ad_rtf_font(fonts, b$font), "\\fs",
              stata_ad_int(stata_ad_half_points(st$size)), " ", stata_ad_rtf_runs(st$runs), "\\par}\n")
-    } else if (b$type == "t") stata_ad_rtf_table(doc, fonts, b) else "\\page\n")
+    } else if (b$type == "t") stata_ad_rtf_table(doc, fonts, b) else if (b$type == "img") stata_ad_rtf_image(b) else "\\page\n")
   }
   paste0(out, paste(parts, collapse = ""), "}\n")
 }
@@ -461,6 +463,119 @@ stata_ad_zip <- function(files) {
 stata_ad_bytes <- function(s) charToRaw(enc2utf8(s))
 stata_ad_part <- function(name, s) list(name = name, data = if (is.raw(s)) s else stata_ad_bytes(s))
 
+# ---- pictures (P2C.17i, StatCraft's P5.6g): a graph drawn by R as a PNG
+# at twice the size it is shown at, so it prints sharply. Its size and
+# place in the file are StatCraft's; its pixels are R's.
+
+# what a file says where a graph would be when R could not draw a PNG
+stata_ad_no_png <- "(graph not in this file: R could not draw it as a PNG picture here)"
+# the namespaces a Word picture needs, on the document's root
+stata_ad_drawing_ns <- " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\""
+# `width()` or `height()`: a whole number of pixels from 8 to 16000
+stata_ad_side <- function(v, key) {
+  if (is.null(v)) return(NULL)
+  s <- stata_ad_trim(v)
+  n <- if (grepl("^\\+?[0-9]{1,6}$", s)) as.numeric(s) else NA_real_
+  if (is.na(n) || n < 8 || n > 16000) {
+    stop(sprintf("%s() must be an integer between 8 and 16000 (Stata: r(198))", key), call. = FALSE)
+  }
+  n
+}
+# the size a graph is shown at, in pixels of 1/96 inch: as given, the
+# other side at the graph's aspect (StatCraft's graphs are 5400 by 3240);
+# neither, 6 inches wide
+stata_ad_pic_size <- function(width, height, aspect = 3240 / 5400) {
+  r <- function(v) min(max(stata_ad_round(v), 1), 16000)
+  if (!is.null(width) && !is.null(height)) c(width, height)
+  else if (!is.null(width)) c(width, r(width * aspect))
+  else if (!is.null(height)) c(r(height / aspect), height)
+  else c(576, r(576 * aspect))
+}
+# the current graph (stata_graph) drawn by R's png() device at w by h
+# pixels; the device that was current stays current; no bytes when R
+# could not draw it
+stata_ad_png <- function(w, h) {
+  if (!exists("stata_graph", envir = globalenv())) stop("no graphs in memory (Stata: r(111))", call. = FALSE)
+  g <- get("stata_graph", envir = globalenv())
+  f <- tempfile(fileext = ".png")
+  on.exit(unlink(f), add = TRUE)
+  old <- grDevices::dev.cur()
+  drawn <- tryCatch({
+    grDevices::png(f, width = w, height = h, units = "px", res = 192)
+    if (inherits(g, "ggplot")) print(g) else {
+      grid::grid.newpage()
+      grid::grid.draw(g)
+    }
+    TRUE
+  }, error = function(e) FALSE, finally = {
+    if (grDevices::dev.cur() != old) grDevices::dev.off()
+    if (old > 1 && old %in% grDevices::dev.list()) grDevices::dev.set(old)
+  })
+  if (!isTRUE(drawn) || !file.exists(f)) return(raw(0))
+  readBin(f, "raw", file.info(f)$size)
+}
+# a graph as a block of the document: shown at `width` by `height`
+stata_ad_picture <- function(width = NULL, height = NULL) {
+  size <- stata_ad_pic_size(stata_ad_side(width, "width"), stata_ad_side(height, "height"))
+  side <- function(v) min(max(v * 2, 8), 16000)
+  list(type = "img", png = stata_ad_png(side(size[1]), side(size[2])), width = size[1], height = size[2])
+}
+# the PNGs a LaTeX file takes from beside it, in order
+stata_ad_pictures <- function(doc) {
+  out <- list()
+  for (b in doc$blocks) if (identical(b$type, "img") && length(b$png)) out[[length(out) + 1L]] <- b$png
+  out
+}
+# `bytes` in base64 (RFC 4648, with padding)
+stata_ad_base64 <- function(bytes) {
+  n <- length(bytes)
+  if (!n) return("")
+  abc <- strsplit("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "")[[1]]
+  pad <- (3 - n %% 3) %% 3
+  m <- matrix(c(as.integer(bytes), integer(pad)), nrow = 3)
+  v <- m[1, ] * 65536 + m[2, ] * 256 + m[3, ]
+  out <- abc[rbind(v %/% 262144, (v %/% 4096) %% 64, (v %/% 64) %% 64, v %% 64) + 1]
+  if (pad) out[(length(out) - pad + 1):length(out)] <- "="
+  paste(out, collapse = "")
+}
+# English Metric Units for `px` pixels of 1/96 inch
+stata_ad_emu <- function(px) sprintf("%.0f", px * 9525)
+# a picture as its own centred paragraph: an inline drawing of
+# word/media/image`n`.png at the shown size
+stata_ad_docx_image <- function(b, n) {
+  cx <- stata_ad_emu(b$width)
+  cy <- stata_ad_emu(b$height)
+  paste0("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"",
+         cx, "\" cy=\"", cy, "\"/><wp:docPr id=\"", n, "\" name=\"Graph ", n, "\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"",
+         n, "\" name=\"image", n, ".png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rIdImg", n,
+         "\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"",
+         cx, "\" cy=\"", cy, "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>")
+}
+# a picture in RTF: the PNG's bytes in hex, 64 to a line, shown at the
+# shown size (\picwgoal and \pichgoal in twips, 15 to a pixel)
+stata_ad_rtf_image <- function(b) {
+  if (!length(b$png)) return(paste0("{\\pard\\sa120 ", stata_ad_no_png, "\\par}\n"))
+  hex <- sprintf("%02x", as.integer(b$png))
+  lines <- vapply(split(hex, (seq_along(hex) - 1L) %/% 64L), paste, "", collapse = "")
+  # the PNG's own pixel size, from its header
+  at <- function(k) {
+    v <- as.integer(b$png[k + 1:4])
+    if (length(v) < 4 || anyNA(v)) 0 else sum(v * 256^(3:0))
+  }
+  paste0("{\\pard\\qc\\sa120{\\pict\\pngblip\\picw", stata_ad_int(at(16)), "\\pich", stata_ad_int(at(20)),
+         "\\picwgoal", stata_ad_int(b$width * 15), "\\pichgoal", stata_ad_int(b$height * 15), "\n",
+         paste(lines, collapse = "\n"), "}\\par}\n")
+}
+# a picture in HTML: the PNG inline as base64
+stata_ad_html_image <- function(b) {
+  if (!length(b$png)) return(paste0("<p>", stata_ad_no_png, "</p>\n"))
+  paste0("<p style=\"text-align:center\"><img alt=\"graph\" width=\"", stata_ad_int(b$width), "\" height=\"",
+         stata_ad_int(b$height), "\" src=\"data:image/png;base64,", stata_ad_base64(b$png), "\"></p>\n")
+}
+# `px` pixels of 1/96 inch in big points (0.75 each), without trailing
+# zeros: 576 is "432", 401 is "300.75"
+stata_ad_big_points <- function(px) sub("\\.$", "", sub("0+$", "", sprintf("%.2f", px * 0.75)))
+
 # ---- Word
 
 stata_ad_xml_head <- "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -491,33 +606,53 @@ stata_ad_w_para <- function(font, runs, size, jc, after, style = NULL) {
   paste0("<w:p>", p_pr, paste(body, collapse = ""), "</w:p>")
 }
 stata_ad_docx <- function(doc) {
+  images <- list()
   body <- vapply(doc$blocks, function(b) {
     if (b$type == "p") {
       st <- stata_ad_styled(b, doc$size)
       stata_ad_w_para(if (is.null(b$font)) doc$font else b$font, st$runs, st$size, "left", 120, b$style)
-    } else if (b$type == "t") stata_ad_docx_table(doc, b) else "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
+    } else if (b$type == "t") stata_ad_docx_table(doc, b) else if (b$type == "img") {
+      if (!length(b$png)) return(stata_ad_w_para(doc$font, list(stata_ad_run(stata_ad_no_png)), doc$size, "left", 120))
+      images[[length(images) + 1L]] <<- b$png
+      stata_ad_docx_image(b, length(images))
+    } else "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
   }, "")
   pg <- stata_ad_page_twips(doc)
   orient <- if (isTRUE(doc$landscape)) " w:orient=\"landscape\"" else ""
   document <- paste0(stata_ad_xml_head,
-    "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+    "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"",
+    if (length(images)) stata_ad_drawing_ns else "", "><w:body>",
     paste(body, collapse = ""), "<w:sectPr><w:pgSz w:w=\"", stata_ad_int(pg[1]), "\" w:h=\"", stata_ad_int(pg[2]),
     "\"", orient, "/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>")
   styled <- any(vapply(doc$blocks, function(b) b$type == "p" && !is.null(b$style), TRUE))
   overrides <- if (styled) "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>" else ""
+  # the png type only when there is a picture, so other files stay as they were
+  png_type <- if (length(images)) "<Default Extension=\"png\" ContentType=\"image/png\"/>" else ""
   types <- paste0(stata_ad_xml_head,
-    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
+    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+    png_type, "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
     overrides, "</Types>")
   rels <- paste0(stata_ad_xml_head,
     "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>")
   files <- list(stata_ad_part("[Content_Types].xml", types), stata_ad_part("_rels/.rels", rels),
                 stata_ad_part("word/document.xml", document))
+  # the parts beside the document, each related from it: the styles,
+  # then each picture as word/media/imageN.png
+  doc_rels <- character(0)
+  parts <- list()
   if (styled) {
-    files[[4]] <- stata_ad_part("word/_rels/document.xml.rels", paste0(stata_ad_xml_head,
-      "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"))
-    files[[5]] <- stata_ad_part("word/styles.xml", stata_ad_docx_styles())
+    doc_rels <- "<Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+    parts[[1L]] <- stata_ad_part("word/styles.xml", stata_ad_docx_styles())
   }
-  stata_ad_zip(files)
+  for (n in seq_along(images)) {
+    doc_rels <- c(doc_rels, paste0("<Relationship Id=\"rIdImg", n, "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image", n, ".png\"/>"))
+    parts[[length(parts) + 1L]] <- stata_ad_part(paste0("word/media/image", n, ".png"), images[[n]])
+  }
+  if (length(doc_rels)) {
+    files[[4L]] <- stata_ad_part("word/_rels/document.xml.rels", paste0(stata_ad_xml_head,
+      "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">", paste(doc_rels, collapse = ""), "</Relationships>"))
+  }
+  stata_ad_zip(c(files, parts))
 }
 stata_ad_docx_styles <- function() {
   styles <- paste0("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:rPr><w:b/></w:rPr></w:style>",
@@ -739,7 +874,7 @@ stata_ad_html <- function(doc) {
         class <- ""
       }
       paste0("<", tag, class, stata_ad_html_style(css), ">", stata_ad_html_runs(b$runs), "</", tag, ">\n")
-    } else if (b$type == "t") stata_ad_html_table(b) else "<div style=\"break-after:page\"></div>\n"
+    } else if (b$type == "t") stata_ad_html_table(b) else if (b$type == "img") stata_ad_html_image(b) else "<div style=\"break-after:page\"></div>\n"
   }, "")
   paste0(out, paste(parts, collapse = ""), "</body></html>\n")
 }
@@ -821,13 +956,17 @@ stata_ad_tex_runs <- function(runs) {
     s
   }, ""), collapse = "")
 }
-stata_ad_latex <- function(doc) {
+stata_ad_latex <- function(doc, stem = "graph") {
   paper <- switch(doc$paper, letter = NULL, legal = "legalpaper", a3 = "a3paper", a4 = "a4paper", b4jis = "b4j")
   options <- c(paper, if (isTRUE(doc$landscape)) "landscape")
   geometry <- isTRUE(doc$landscape) || doc$paper %in% c("a3", "b4jis")
   opt <- if (length(options)) paste0("[", paste(options, collapse = ","), "]") else ""
+  # graphicx only when there is a picture, so other files stay as they were
+  graphicx <- length(stata_ad_pictures(doc)) > 0
   out <- paste0("\\documentclass", opt, "{article}\n\\usepackage[T1]{fontenc}\n\\usepackage[utf8]{inputenc}\n\\usepackage{booktabs}\n",
+                if (graphicx) "\\usepackage{graphicx}\n" else "",
                 if (geometry) "\\usepackage{geometry}\n" else "", "\\begin{document}\n\n")
+  figure <- 0L
   parts <- vapply(doc$blocks, function(b) {
     if (b$type == "p") {
       text <- stata_ad_tex_runs(b$runs)
@@ -837,7 +976,14 @@ stata_ad_latex <- function(doc) {
         "3" = paste0("\\subsubsection*{", text, "}"), "4" = paste0("\\paragraph*{", text, "}"),
         paste0("\\subparagraph*{", text, "}"))
       paste0(line, "\n\n")
-    } else if (b$type == "t") stata_ad_latex_table(b) else "\\clearpage\n\n"
+    } else if (b$type == "t") stata_ad_latex_table(b) else if (b$type == "img") {
+      # the PNG beside the .tex, at the shown size: a pixel of 1/96 inch
+      # is 0.75 big point; where no PNG was drawn, the note Word and RTF give
+      if (!length(b$png)) return(paste0(stata_ad_tex(stata_ad_no_png), "\n\n"))
+      figure <<- figure + 1L
+      paste0("\\begin{center}\n\\includegraphics[width=", stata_ad_big_points(b$width), "bp,height=",
+             stata_ad_big_points(b$height), "bp]{", stem, "_fig", figure, ".png}\n\\end{center}\n\n")
+    } else "\\clearpage\n\n"
   }, "")
   paste0(out, paste(parts, collapse = ""), "\\end{document}\n")
 }
@@ -928,6 +1074,9 @@ stata_ad_markdown <- function(doc) {
       for (r in rest) out <- c(out, paste0("| ", paste(flat(r), collapse = " | "), " |\n"))
       for (note in t$notes) out <- c(out, paste0("\n*", gsub("*", "\\*", stata_ad_trim(note), fixed = TRUE), "*\n"))
       out <- c(out, "\n")
+    } else if (b$type == "img") {
+      out <- c(out, if (length(b$png)) paste0("![graph](data:image/png;base64,", stata_ad_base64(b$png), ")\n\n")
+                    else paste0(stata_ad_no_png, "\n\n"))
     }
   }
   paste(out, collapse = "")
@@ -935,11 +1084,16 @@ stata_ad_markdown <- function(doc) {
 
 # ---- writing and the command
 
-stata_ad_render <- function(doc, format) {
+stata_ad_render <- function(doc, format, stem = "graph") {
   switch(format,
     rtf = stata_ad_bytes(stata_ad_rtf(doc)), docx = stata_ad_docx(doc), xlsx = stata_ad_xlsx(doc),
-    html = stata_ad_bytes(stata_ad_html(doc)), latex = stata_ad_bytes(stata_ad_latex(doc)),
+    html = stata_ad_bytes(stata_ad_html(doc)), latex = stata_ad_bytes(stata_ad_latex(doc, stem)),
     markdown = stata_ad_bytes(stata_ad_markdown(doc)))
+}
+# a file name without its extension, as Rust's Path::file_stem reads it
+stata_ad_stem <- function(file) {
+  b <- basename(file)
+  if (is.na(stata_ad_ext(b))) b else sub("\\.[^.]*$", "", b)
 }
 # a file name's extension as Rust's Path::extension reads it: after the
 # last dot, unless that dot starts the name; NA when there is none
@@ -1065,12 +1219,22 @@ stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL,
       else length(doc$blocks) + 1L
     doc <- stata_ad_break_at(doc, file, at)
   }
-  bytes <- stata_ad_render(doc, format)
-  ok <- tryCatch({
-    writeBin(bytes, file)
-    TRUE
-  }, error = function(e) conditionMessage(e), warning = function(w) conditionMessage(w))
-  if (!isTRUE(ok)) stop(sprintf("file %s could not be written (%s) (Stata: r(603))", file, ok), call. = FALSE)
+  # a LaTeX file's graphs go beside it, as name_fig1.png ... (written
+  # again with the .tex each time)
+  stem <- stata_ad_stem(file)
+  bytes <- stata_ad_render(doc, format, stem)
+  beside <- if (format == "latex") stata_ad_pictures(doc) else list()
+  paths <- c(file, if (length(beside)) file.path(dirname(file), paste0(stem, "_fig", seq_along(beside), ".png")))
+  datas <- c(list(bytes), beside)
+  for (k in seq_along(paths)) {
+    path <- paths[k]
+    data <- datas[[k]]
+    ok <- tryCatch({
+      writeBin(data, path)
+      TRUE
+    }, error = function(e) conditionMessage(e), warning = function(w) conditionMessage(w))
+    if (!isTRUE(ok)) stop(sprintf("file %s could not be written (%s) (Stata: r(603))", path, ok), call. = FALSE)
+  }
   if (!quiet) cat("Click to Open File:  ", basename(file), "\n", sep = "")
   # asdocx shows the table it wrote with its rows and columns numbered, so
   # c#_dec() and the like can name a column: the last table that changed
@@ -2631,7 +2795,7 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
                           notes = NULL, rowappend = FALSE, by = NULL, row = NULL, row_title = NULL,
                           show = FALSE, quiet = FALSE, fit = NULL, look = NULL, dect = NULL, num = NULL,
                           style = NULL, linebreak = FALSE,
-                          keeprow = NULL) {
+                          keeprow = NULL, picture = NULL) {
   o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok, dect = dect))
   stata_ad$nf <- stata_ad_numfmt(stata_ad_num_lasting(asdocx, num))
   look <- stata_ad_look(asdocx, look)
@@ -2673,6 +2837,8 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
     if (length(doc$blocks) == start - 1L) touched <- start - 1L
   }
   if (!is.null(cmd)) add(stata_ad_paragraph(stata_ad_runs(cmd), size = o$fs))
+  # (P2C.17i) the command drew a graph: it goes in as a picture
+  if (!is.null(picture)) add(stata_ad_picture(picture$width, picture$height))
   if (!is.null(fit) && fit$mode %in% c("nest", "wide")) {
     group <- if (is.null(by)) NULL else stata_ad_group_value(by)
     done <- if (fit$mode == "nest") {

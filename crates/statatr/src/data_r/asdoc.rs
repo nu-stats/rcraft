@@ -74,6 +74,15 @@
 //! rows of later lines to that table. e() is noted before the command runs:
 //! a command that fitted nothing gets StatCraft's line saying so and no
 //! table.
+//!
+//! P2C.17i: graphs (StatCraft's `graphs.rs`, P5.6g): a graph command under
+//! asdoc puts the graph it drew in the document as a picture, `width()`
+//! and `height()` its shown size in pixels of 1/96 inch (the other side at
+//! StatCraft's 5:3 aspect; neither, 6 inches wide). R draws it with
+//! `png()` at twice that size: in Word an inline drawing, in RTF
+//! `\pict\pngblip`, in HTML and Markdown base64, in LaTeX a PNG beside the
+//! file; Excel leaves it out. Its size and place are StatCraft's, byte for
+//! byte; its pixels are R's.
 
 use super::{no, Command, Out, Session, Untranslated};
 use crate::expr_r::{r_number, r_text};
@@ -191,7 +200,8 @@ impl Session {
                 .unwrap_or_else(|| word.to_string()),
         };
         let regression = fits(&name);
-        if !TABLES.contains(&name.as_str()) && !regression {
+        let graph = draws_graph(main);
+        if !TABLES.contains(&name.as_str()) && !regression && !graph {
             return Err(no(format!(
                 "{cmd} {name} (a table of its results) is not translated yet"
             )));
@@ -281,8 +291,20 @@ impl Session {
         // `wmat` and `table` are asdoc's own: nothing to run
         if name != "wmat" && name != "table" {
             // as a line of its own, so what it leaves (e(), r(), e(sample),
-            // the rows) is kept track of as after the command typed alone
-            let code = self.command_inner(&inner)?;
+            // the rows) is kept track of as after the command typed alone;
+            // a graph command must draw a graph for the picture
+            let was_drawn = std::mem::replace(&mut self.graph_drawn, false);
+            let code = self.command_inner(&inner);
+            let drew = self.graph_drawn;
+            if !drew {
+                self.graph_drawn = was_drawn;
+            }
+            let code = code?;
+            if graph && !drew {
+                return Err(no(format!(
+                    "{cmd} {name}: only a command that draws a graph puts it in the document"
+                )));
+            }
             if !code.code.is_empty() {
                 out.line(code.code);
             }
@@ -292,7 +314,18 @@ impl Session {
         let cmd_opts = Given(&theirs);
         let mut args = common.args;
         args.extend(numbers);
-        if regression {
+        if graph {
+            // (P2C.17i) the graph as a picture, checked and sized by the helper
+            let side = |o: &str, m: usize| {
+                g.arg(o, m)
+                    .map_or_else(|| "NULL".to_string(), |v| r_text(&v))
+            };
+            args.push(format!(
+                "picture = list(width = {}, height = {})",
+                side("width", 5),
+                side("height", 6)
+            ));
+        } else if regression {
             args.push(format!(
                 "fit = {}",
                 self.asdoc_fit(&name, &g, &cmd_opts, wide)?
@@ -640,6 +673,51 @@ fn fits(name: &str) -> bool {
         )
 }
 
+/// Whether the command `main` begins with draws a graph (P2C.17i,
+/// StatCraft's rule: any command that drew one). The translator's graph
+/// commands; `graph` itself only with a subcommand that draws.
+fn draws_graph(main: &str) -> bool {
+    use crate::lang::syntax::abbrev;
+    let mut words = main.split_whitespace();
+    let word = words.next().unwrap_or("");
+    let word = word.split(',').next().unwrap_or("");
+    if abbrev(word, "graph", 2) {
+        let sub = words.next().unwrap_or("");
+        let sub = sub.split(',').next().unwrap_or("");
+        return ["bar", "hbar", "box", "hbox", "pie", "matrix", "dot", "hdot"].contains(&sub)
+            || abbrev(sub, "twoway", 2)
+            || abbrev(sub, "combine", 3)
+            || abbrev(sub, "display", 2)
+            || matches!(sub, "scatter" | "line" | "connected");
+    }
+    if word == "sts" {
+        return words
+            .next()
+            .is_some_and(|w| abbrev(w.split(',').next().unwrap_or(""), "graph", 1));
+    }
+    abbrev(word, "histogram", 4)
+        || abbrev(word, "scatter", 2)
+        || abbrev(word, "twoway", 2)
+        || abbrev(word, "kdensity", 5)
+        || abbrev(word, "connected", 3)
+        || matches!(
+            word,
+            "line"
+                | "lowess"
+                | "lpoly"
+                | "qnorm"
+                | "pnorm"
+                | "rvfplot"
+                | "avplot"
+                | "screeplot"
+                | "coefplot"
+                | "marginsplot"
+                | "stcurve"
+                | "anovaplot"
+                | "lroc"
+        )
+}
+
 /// asdoc's options for regression tables alone (nested and wide).
 const REGRESSION_OWN: &[(&str, usize)] = &[
     ("nested", 4),
@@ -717,6 +795,9 @@ const OWN: &[(&str, usize)] = &[
     ("hlines_style", 12),
     ("hrend_style", 11),
     ("hrend_width", 11),
+    // a graph's size in the document, in pixels (P2C.17i)
+    ("width", 5),
+    ("height", 6),
 ];
 
 /// asdoc's options of later phases, with the phase that brings them.
@@ -1619,5 +1700,45 @@ asdoc sum x, format(%3.3f) c2_dec");
             Some("Arial")
         );
         assert_eq!(font_name(Some("\"\"".into())), None);
+    }
+
+    /// P2C.17i: a graph command draws its graph, then the helper puts it in
+    /// the document; `width()` and `height()` are asdoc's; a command that
+    /// draws nothing is refused.
+    #[test]
+    fn graphs_go_to_the_helper() {
+        let out = r("use d
+asdocx scatter y x, width(400) height(300) save(g.docx)
+asdoc histogram y, width(300) cmd
+asdoc graph bar y, over(g)
+asdoc graph export a.png
+asdoc tw line y x, hide");
+        let at = |k: usize| out.get(k).cloned().unwrap_or_default();
+        assert!(at(1).contains("stata_graph <-"), "{out:?}");
+        assert!(
+            at(1).contains("picture = list(width = \"400\", height = \"300\")"),
+            "{out:?}"
+        );
+        // histogram's own width() is not given: the size is asdoc's
+        assert!(!at(2).contains("width = 300"), "{out:?}");
+        assert!(
+            at(2).contains("picture = list(width = \"300\", height = NULL)")
+                && at(2).contains("cmd = "),
+            "{out:?}"
+        );
+        assert!(
+            at(3).contains("picture = list(width = NULL, height = NULL)"),
+            "{out:?}"
+        );
+        assert!(at(4).starts_with("NOT: "), "{out:?}");
+        // hide: drawn quietly, still put in the document
+        assert!(
+            at(5).contains("picture = ") && !at(5).contains("print(stata_graph)"),
+            "{out:?}"
+        );
+        assert!(draws_graph("graph twoway scatter y x"));
+        assert!(draws_graph("sts graph, by(g)"));
+        assert!(!draws_graph("graph export a.png"));
+        assert!(!draws_graph("summarize x"));
     }
 }
