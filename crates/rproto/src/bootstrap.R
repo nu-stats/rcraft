@@ -268,6 +268,50 @@ local({
     }
     NULL
   }
+  # The outcome of a model's formula as printed, or "".
+  outcome_of <- function(call) {
+    f <- tryCatch(eval(call$formula, globalenv()), error = function(e) call$formula)
+    if (!inherits(f, "formula") && !is.call(f)) return("")
+    if (length(f) != 3L) return("")
+    paste(deparse(f[[2L]], width.cutoff = 500L), collapse = " ")
+  }
+  # The model summaries other than lm, glm and zeroinfl that come to Results
+  # as the model card's grid (P8.7r3): a title in words, the coefficient rows
+  # and columns as R prints them, the line the coefficients come under, and
+  # the outcome. NULL for anything else.
+  other_model <- function(v) {
+    part <- function(title, cf, from = "", rows = rownames(cf)) {
+      if (!is.matrix(cf) || is.null(rows) || is.null(colnames(cf))) return(NULL)
+      list(title = title, rows = rows, cols = colnames(cf), from = from,
+           outcome = tryCatch(outcome_of(v$call), error = function(e) ""))
+    }
+    if (inherits(v, "summary.merMod")) {
+      title <- if (is.null(v$family) || identical(v$family, "gaussian")) {
+        "Mixed model"
+      } else {
+        "Generalized mixed model"
+      }
+      return(part(title, v$coefficients, "^Fixed effects:"))
+    }
+    if (inherits(v, "summary.coxph")) return(part("Cox model", v$coefficients))
+    if (inherits(v, "summary.plm")) return(part("Panel model", v$coefficients, "^Coefficients:"))
+    if (inherits(v, "summary.survreg")) return(part("Parametric survival model", v$table))
+    if (inherits(v, "summary.polr")) {
+      cf <- v$coefficients
+      k <- nrow(cf) - length(v$zeta)
+      if (!is.matrix(cf) || k < 1L) return(NULL)
+      return(part("Ordinal model", cf, "^Coefficients:", rownames(cf)[seq_len(k)]))
+    }
+    NULL
+  }
+  # The title of an lm or glm summary that the model card does not take.
+  model_title <- function(v) {
+    if (inherits(v, "summary.svyglm")) return("Survey-weighted model")
+    if (inherits(v, "summary.negbin")) return("Negative binomial model")
+    if (inherits(v, "summary.glm")) return("Generalized linear model")
+    if (inherits(v, "summary.lm")) return("Linear model")
+    ""
+  }
   # A hypothesis test (t.test, chisq.test, cor.test, wilcox.test, shapiro.test,
   # ...): one row of R's own numbers, to four significant digits: the
   # statistic, its degrees of freedom, the p-value, the estimates and the
@@ -1644,8 +1688,25 @@ local({
         model <- tryCatch(if (glm_summary(v)) glm_facts(v) else lm_facts(v),
                           error = function(e) "")
         kind <- if (inherits(v, "anova")) "anova" else if (inherits(v, "coeftest")) "coef" else "model"
-        emit("TABLE", id, esc(write_table(id, "", inner$g, text, inner$above, inner$below, model,
+        title <- if (kind == "model") model_title(v) else ""
+        g <- inner$g
+        if (kind == "model") g$corner <- tryCatch(outcome_of(v$call), error = function(e) "")
+        emit("TABLE", id, esc(write_table(id, title, g, text, inner$above, inner$below, model,
                                           kind = kind)))
+        return(TRUE)
+      }
+    }
+    om <- tryCatch(other_model(v), error = function(e) NULL)
+    if (!is.null(om)) {
+      lines <- utils::capture.output(print(v))
+      at <- if (nzchar(om$from)) grep(om$from, lines)[1L] else 0L
+      inner <- if (is.na(at)) NULL else printed_grid(lines, om$rows, om$cols, from = at + 1L)
+      if (!is.null(inner)) {
+        text <- paste0(paste(lines, collapse = "\n"), "\n")
+        g <- inner$g
+        g$corner <- om$outcome
+        emit("TABLE", id, esc(write_table(id, om$title, g, text, inner$above, inner$below,
+                                          kind = "model")))
         return(TRUE)
       }
     }
@@ -1733,7 +1794,8 @@ local({
             # logistic model's too (P8.7o)
             if (printed_summary(e)) {
               v <- eval(e[[2L]], globalenv())
-              shown <- (identical(class(v), "summary.lm") || glm_summary(v) || zi_summary(v)) &&
+              shown <- (identical(class(v), "summary.lm") || glm_summary(v) || zi_summary(v) ||
+                        !is.null(tryCatch(other_model(v), error = function(e) NULL))) &&
                 tryCatch(as_tables(id, v), error = function(err) FALSE)
               if (!shown) print(v)
               next
