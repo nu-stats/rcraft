@@ -1451,7 +1451,7 @@ fn predictions_multilevel_and_multivariate_fits_match_stata() {
             "c(coef(mv_ml), vcov(mv_ml)[c(1, 2, 4)], sqrt(mv_ml$tau2), mv_ml$rho), \
              c(.432829765655791, .456341043649659, .00714670773634329, .00281117708306984, \
              .0079789545310019, exp(-1.5243185922843), exp(-1.1714436705672), \
-             tanh(.402470632503434)), 1e-6",
+             tanh(.402470632503434)), 5e-6",
         ),
         (
             "FE",
@@ -1500,7 +1500,8 @@ fn predictions_multilevel_and_multivariate_fits_match_stata() {
         );
         assert_eq!(outcome, Outcome::Ok, "{text}");
         // the maximum optim finds: to 1e-6 of Stata's (5e-6 with the uncentred
-        // year, where the likelihood is flatter)
+        // year, where the likelihood is flatter, and for the ML fit, where metafor 5
+        // stops 1e-6 from Stata in the correlation at a log-likelihood 4e-12 apart)
         holds(&mut e, &[format!("near({checks})")]);
     }
     // the Model menu on an rma.mv fit

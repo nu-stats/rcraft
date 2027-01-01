@@ -1675,6 +1675,9 @@ pub(super) enum Returned {
 /// Commands after which Stata 19 still holds the r() it held before
 /// (checked one by one); every other command replaces or clears r().
 const LEAVE_R_ALONE: &[&str] = &[
+    // the command in an asdoc line sets r() as it does alone
+    "asdoc",
+    "asdocx",
     "char",
     "constraint",
     "type",
@@ -2021,6 +2024,9 @@ pub(super) const R_MARGINS: &[&str] = &[
     "b",
     "V",
     "table",
+    "title",
+    "vcetype",
+    "df_r",
 ];
 
 /// The r() Stata leaves that R has nothing to give for, and why.

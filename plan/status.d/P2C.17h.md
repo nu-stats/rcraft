@@ -1,0 +1,23 @@
+## ROADMAP
+
+- P2C.17h asdoc and asdocx: tables of any model (done 2026-12-29): any estimation command, read from e(b) and e(V) with the intervals of the r(table) it left; `margins` and `pwcompare` from r(); `mean` (and `proportion`, `ratio`, `total`) as a table of estimates; factor variables under heading rows named by value label, the reference level in nested tables, interactions; `eform`; `keeprow()`. Every file byte for byte as StatCraft's on the test do-file.
+
+## STATUS
+
+## P2C.17h: asdoc's tables of any model, 2026-12-29
+
+- **Done** (`crates/statatr/src/data_r/asdoc.rs`, `crates/statatr/src/data_r/asdoc/asdoc.R`, `differences/asdoc.rs`): a port of StatCraft's `fit.rs` and the P5.6f parts of `regress.rs` and `mod.rs` (statcraft@17188c5; plan rows R1, R3, R6, R8, R12, R16–R18, C17, C21), the parts P2C.17c left refused.
+  - Any command in the translator's model list, plus `mean`, `proportion`, `ratio`, `total`, `margins` and `pwcompare`, now goes to the helper. e() is noted before the command runs (`stata_ad_before()`); the helper then reads e(b) and e(V) if the command changed e() or names itself in e(cmd), or r(b)/r(V) after `margins` and r(b_vs)/r(V_vs) after `pwcompare`. t, p and the interval come from the r(table) the command left when its columns match e(b)'s (a proportion's interval is not b ± crit·se), else from b and se. A command that fitted nothing prints StatCraft's line (in RCraft's name) and adds no table.
+  - Factor variables: a heading row with the variable, its levels indented below it and named by value label (else the number); in nested tables the heading names the base level, `g (Reference: one)`; base levels have no row, omitted terms a row of words. Interactions read "g two × x" (or "h = 2" without labels); wide tables name a level "g: two".
+  - `eform`: coefficients and intervals exponentiated (standard errors by the delta rule) in detailed, nested and wide tables; the detailed table's column is named Odds ratio, IRR, RRR or exp(b) by the command.
+  - `mean`, `proportion`, `ratio`, `total`: StatCraft's table of estimates (Variable, estimate, Std. Err., interval), levels under their variable.
+  - After `margins` and `pwcompare` the detailed table has no dependent-variable heading and reports r(N); `wide` after them gives the detailed table, as in StatCraft.
+  - `keeprow()` on any table: the header and the rows named (`2`, `2-4`, `3, 5`), as the numbered table counts them; a later line with `keeprow()` adds its rows to the same table until a line without it or with `replace`. A list that does not read stops with StatCraft's message and r(198).
+- **Fixed on the way** (found by this test, checked in Stata 19):
+  - The command inside an asdoc line is now kept track of as a line of its own (`command_inner`): after `asdocx reg ...`, e(), r(), e(sample) and the rows are known as after `reg ...` typed alone. Before, `margins`, `predict` or `pwcompare` after an asdoc line were refused ("may have changed the rows").
+  - `margins` leaves Stata's `r(title)` ("Predictive margins" / "Average marginal effects"), `r(vcetype)` ("Delta-method") and, with t statistics, `r(df_r)` (Stata 19 `return list`).
+  - `pwcompare` names r(b_vs), r(V_vs), r(table_vs) for one factor as Stata 19 does, `2vs1bn.g 3vs1.g 3vs2.g`, and its margins r(b), r(V), r(table) `1bn.g 2.g 3.g` (were `p1 p2 p3` and `m1 m2 m3`). Interactions keep the plain names, as StatCraft does.
+- **Tests**: `crates/engine/tests/stata_asdoc.rs` runs the new `stata_asdoc/fit.do` (23 asdoc lines, twelve files, every format): every file equals the one StatCraft's CLI wrote at statcraft@17188c5, byte for byte, and no line says it made no table. The 17a–17e tests still pass. No number shown is within 0.0035 of its last digit of a rounding tie and no p value within 0.0055 of a star level (measured by instrumenting the helper; the data's `h/3` became `h/6` for that). Unit test `regressions_go_to_the_helper` now checks factor variables, `eform`, `ologit` and `keeprow()` go to the helper.
+- **Differs from StatCraft, on purpose**: `proportion`'s interval. Stata 19 gives 0.2242 to 0.4638 for a proportion of 1/3 in 60 (logit interval); RCraft gives the same; StatCraft writes 0.212 to 0.455. `proportion` is left out of `fit.do` for that; the StatCraft side is its own fix.
+- **In the browser**: the webR script path is kept (`fit.R` with `RCRAFT_WEBR_ASDOC`); not run in a browser here. The helper code added is base R only.
+- **Still refused** (not guessed): weights in an asdoc line; `rnames()` on a model; regression options (`nest`, `wide`, ...) with a table of data; commands that are neither tables nor models. Headings (17f, PR #218) and rules/setdefaults (17g) as before.

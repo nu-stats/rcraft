@@ -3,11 +3,13 @@
 # (statcraft@17188c5, crates/report/src/write.rs, rich.rs and
 # crates/dta/src/zip/mod.rs, our own code), so the two programs write the
 # same bytes: Word and Excel files are zips of stored parts dated
-# 1 January 2026, with no author, program name or time inside.
+# 1 January 2026, with no author, program name or time inside. Pictures
+# (P2C.17i) are a port of statcraft@ea744a2 (P5.6g); R draws their pixels.
 #
 # A document: list(font, size, paper, landscape, blocks). A block is a
 # paragraph list(type = "p", runs, size, font, style), a table
-# list(type = "t", ...) or a page break list(type = "pb"). A run is
+# list(type = "t", ...), a page break list(type = "pb") or a picture
+# list(type = "img", png, width, height) (P2C.17i). A run is
 # list(text, bold, italic, vert) with vert "base", "super" or "sub"; a run
 # whose text is "\n" alone is a paragraph break.
 if (!exists("stata_ad", inherits = FALSE)) {
@@ -332,7 +334,7 @@ stata_ad_rtf <- function(doc) {
       outline <- if (!is.null(b$style) && b$style > 0) paste0("\\outlinelevel", b$style - 1) else ""
       paste0("{\\pard\\sa120", outline, stata_ad_rtf_font(fonts, b$font), "\\fs",
              stata_ad_int(stata_ad_half_points(st$size)), " ", stata_ad_rtf_runs(st$runs), "\\par}\n")
-    } else if (b$type == "t") stata_ad_rtf_table(doc, fonts, b) else "\\page\n")
+    } else if (b$type == "t") stata_ad_rtf_table(doc, fonts, b) else if (b$type == "img") stata_ad_rtf_image(b) else "\\page\n")
   }
   paste0(out, paste(parts, collapse = ""), "}\n")
 }
@@ -461,6 +463,119 @@ stata_ad_zip <- function(files) {
 stata_ad_bytes <- function(s) charToRaw(enc2utf8(s))
 stata_ad_part <- function(name, s) list(name = name, data = if (is.raw(s)) s else stata_ad_bytes(s))
 
+# ---- pictures (P2C.17i, StatCraft's P5.6g): a graph drawn by R as a PNG
+# at twice the size it is shown at, so it prints sharply. Its size and
+# place in the file are StatCraft's; its pixels are R's.
+
+# what a file says where a graph would be when R could not draw a PNG
+stata_ad_no_png <- "(graph not in this file: R could not draw it as a PNG picture here)"
+# the namespaces a Word picture needs, on the document's root
+stata_ad_drawing_ns <- " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\""
+# `width()` or `height()`: a whole number of pixels from 8 to 16000
+stata_ad_side <- function(v, key) {
+  if (is.null(v)) return(NULL)
+  s <- stata_ad_trim(v)
+  n <- if (grepl("^\\+?[0-9]{1,6}$", s)) as.numeric(s) else NA_real_
+  if (is.na(n) || n < 8 || n > 16000) {
+    stop(sprintf("%s() must be an integer between 8 and 16000 (Stata: r(198))", key), call. = FALSE)
+  }
+  n
+}
+# the size a graph is shown at, in pixels of 1/96 inch: as given, the
+# other side at the graph's aspect (StatCraft's graphs are 5400 by 3240);
+# neither, 6 inches wide
+stata_ad_pic_size <- function(width, height, aspect = 3240 / 5400) {
+  r <- function(v) min(max(stata_ad_round(v), 1), 16000)
+  if (!is.null(width) && !is.null(height)) c(width, height)
+  else if (!is.null(width)) c(width, r(width * aspect))
+  else if (!is.null(height)) c(r(height / aspect), height)
+  else c(576, r(576 * aspect))
+}
+# the current graph (stata_graph) drawn by R's png() device at w by h
+# pixels; the device that was current stays current; no bytes when R
+# could not draw it
+stata_ad_png <- function(w, h) {
+  if (!exists("stata_graph", envir = globalenv())) stop("no graphs in memory (Stata: r(111))", call. = FALSE)
+  g <- get("stata_graph", envir = globalenv())
+  f <- tempfile(fileext = ".png")
+  on.exit(unlink(f), add = TRUE)
+  old <- grDevices::dev.cur()
+  drawn <- tryCatch({
+    grDevices::png(f, width = w, height = h, units = "px", res = 192)
+    if (inherits(g, "ggplot")) print(g) else {
+      grid::grid.newpage()
+      grid::grid.draw(g)
+    }
+    TRUE
+  }, error = function(e) FALSE, finally = {
+    if (grDevices::dev.cur() != old) grDevices::dev.off()
+    if (old > 1 && old %in% grDevices::dev.list()) grDevices::dev.set(old)
+  })
+  if (!isTRUE(drawn) || !file.exists(f)) return(raw(0))
+  readBin(f, "raw", file.info(f)$size)
+}
+# a graph as a block of the document: shown at `width` by `height`
+stata_ad_picture <- function(width = NULL, height = NULL) {
+  size <- stata_ad_pic_size(stata_ad_side(width, "width"), stata_ad_side(height, "height"))
+  side <- function(v) min(max(v * 2, 8), 16000)
+  list(type = "img", png = stata_ad_png(side(size[1]), side(size[2])), width = size[1], height = size[2])
+}
+# the PNGs a LaTeX file takes from beside it, in order
+stata_ad_pictures <- function(doc) {
+  out <- list()
+  for (b in doc$blocks) if (identical(b$type, "img") && length(b$png)) out[[length(out) + 1L]] <- b$png
+  out
+}
+# `bytes` in base64 (RFC 4648, with padding)
+stata_ad_base64 <- function(bytes) {
+  n <- length(bytes)
+  if (!n) return("")
+  abc <- strsplit("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "")[[1]]
+  pad <- (3 - n %% 3) %% 3
+  m <- matrix(c(as.integer(bytes), integer(pad)), nrow = 3)
+  v <- m[1, ] * 65536 + m[2, ] * 256 + m[3, ]
+  out <- abc[rbind(v %/% 262144, (v %/% 4096) %% 64, (v %/% 64) %% 64, v %% 64) + 1]
+  if (pad) out[(length(out) - pad + 1):length(out)] <- "="
+  paste(out, collapse = "")
+}
+# English Metric Units for `px` pixels of 1/96 inch
+stata_ad_emu <- function(px) sprintf("%.0f", px * 9525)
+# a picture as its own centred paragraph: an inline drawing of
+# word/media/image`n`.png at the shown size
+stata_ad_docx_image <- function(b, n) {
+  cx <- stata_ad_emu(b$width)
+  cy <- stata_ad_emu(b$height)
+  paste0("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"",
+         cx, "\" cy=\"", cy, "\"/><wp:docPr id=\"", n, "\" name=\"Graph ", n, "\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"",
+         n, "\" name=\"image", n, ".png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rIdImg", n,
+         "\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"",
+         cx, "\" cy=\"", cy, "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>")
+}
+# a picture in RTF: the PNG's bytes in hex, 64 to a line, shown at the
+# shown size (\picwgoal and \pichgoal in twips, 15 to a pixel)
+stata_ad_rtf_image <- function(b) {
+  if (!length(b$png)) return(paste0("{\\pard\\sa120 ", stata_ad_no_png, "\\par}\n"))
+  hex <- sprintf("%02x", as.integer(b$png))
+  lines <- vapply(split(hex, (seq_along(hex) - 1L) %/% 64L), paste, "", collapse = "")
+  # the PNG's own pixel size, from its header
+  at <- function(k) {
+    v <- as.integer(b$png[k + 1:4])
+    if (length(v) < 4 || anyNA(v)) 0 else sum(v * 256^(3:0))
+  }
+  paste0("{\\pard\\qc\\sa120{\\pict\\pngblip\\picw", stata_ad_int(at(16)), "\\pich", stata_ad_int(at(20)),
+         "\\picwgoal", stata_ad_int(b$width * 15), "\\pichgoal", stata_ad_int(b$height * 15), "\n",
+         paste(lines, collapse = "\n"), "}\\par}\n")
+}
+# a picture in HTML: the PNG inline as base64
+stata_ad_html_image <- function(b) {
+  if (!length(b$png)) return(paste0("<p>", stata_ad_no_png, "</p>\n"))
+  paste0("<p style=\"text-align:center\"><img alt=\"graph\" width=\"", stata_ad_int(b$width), "\" height=\"",
+         stata_ad_int(b$height), "\" src=\"data:image/png;base64,", stata_ad_base64(b$png), "\"></p>\n")
+}
+# `px` pixels of 1/96 inch in big points (0.75 each), without trailing
+# zeros: 576 is "432", 401 is "300.75"
+stata_ad_big_points <- function(px) sub("\\.$", "", sub("0+$", "", sprintf("%.2f", px * 0.75)))
+
 # ---- Word
 
 stata_ad_xml_head <- "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -491,33 +606,53 @@ stata_ad_w_para <- function(font, runs, size, jc, after, style = NULL) {
   paste0("<w:p>", p_pr, paste(body, collapse = ""), "</w:p>")
 }
 stata_ad_docx <- function(doc) {
+  images <- list()
   body <- vapply(doc$blocks, function(b) {
     if (b$type == "p") {
       st <- stata_ad_styled(b, doc$size)
       stata_ad_w_para(if (is.null(b$font)) doc$font else b$font, st$runs, st$size, "left", 120, b$style)
-    } else if (b$type == "t") stata_ad_docx_table(doc, b) else "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
+    } else if (b$type == "t") stata_ad_docx_table(doc, b) else if (b$type == "img") {
+      if (!length(b$png)) return(stata_ad_w_para(doc$font, list(stata_ad_run(stata_ad_no_png)), doc$size, "left", 120))
+      images[[length(images) + 1L]] <<- b$png
+      stata_ad_docx_image(b, length(images))
+    } else "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
   }, "")
   pg <- stata_ad_page_twips(doc)
   orient <- if (isTRUE(doc$landscape)) " w:orient=\"landscape\"" else ""
   document <- paste0(stata_ad_xml_head,
-    "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+    "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"",
+    if (length(images)) stata_ad_drawing_ns else "", "><w:body>",
     paste(body, collapse = ""), "<w:sectPr><w:pgSz w:w=\"", stata_ad_int(pg[1]), "\" w:h=\"", stata_ad_int(pg[2]),
     "\"", orient, "/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>")
   styled <- any(vapply(doc$blocks, function(b) b$type == "p" && !is.null(b$style), TRUE))
   overrides <- if (styled) "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>" else ""
+  # the png type only when there is a picture, so other files stay as they were
+  png_type <- if (length(images)) "<Default Extension=\"png\" ContentType=\"image/png\"/>" else ""
   types <- paste0(stata_ad_xml_head,
-    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
+    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+    png_type, "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
     overrides, "</Types>")
   rels <- paste0(stata_ad_xml_head,
     "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>")
   files <- list(stata_ad_part("[Content_Types].xml", types), stata_ad_part("_rels/.rels", rels),
                 stata_ad_part("word/document.xml", document))
+  # the parts beside the document, each related from it: the styles,
+  # then each picture as word/media/imageN.png
+  doc_rels <- character(0)
+  parts <- list()
   if (styled) {
-    files[[4]] <- stata_ad_part("word/_rels/document.xml.rels", paste0(stata_ad_xml_head,
-      "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"))
-    files[[5]] <- stata_ad_part("word/styles.xml", stata_ad_docx_styles())
+    doc_rels <- "<Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+    parts[[1L]] <- stata_ad_part("word/styles.xml", stata_ad_docx_styles())
   }
-  stata_ad_zip(files)
+  for (n in seq_along(images)) {
+    doc_rels <- c(doc_rels, paste0("<Relationship Id=\"rIdImg", n, "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image", n, ".png\"/>"))
+    parts[[length(parts) + 1L]] <- stata_ad_part(paste0("word/media/image", n, ".png"), images[[n]])
+  }
+  if (length(doc_rels)) {
+    files[[4L]] <- stata_ad_part("word/_rels/document.xml.rels", paste0(stata_ad_xml_head,
+      "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">", paste(doc_rels, collapse = ""), "</Relationships>"))
+  }
+  stata_ad_zip(c(files, parts))
 }
 stata_ad_docx_styles <- function() {
   styles <- paste0("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:rPr><w:b/></w:rPr></w:style>",
@@ -739,7 +874,7 @@ stata_ad_html <- function(doc) {
         class <- ""
       }
       paste0("<", tag, class, stata_ad_html_style(css), ">", stata_ad_html_runs(b$runs), "</", tag, ">\n")
-    } else if (b$type == "t") stata_ad_html_table(b) else "<div style=\"break-after:page\"></div>\n"
+    } else if (b$type == "t") stata_ad_html_table(b) else if (b$type == "img") stata_ad_html_image(b) else "<div style=\"break-after:page\"></div>\n"
   }, "")
   paste0(out, paste(parts, collapse = ""), "</body></html>\n")
 }
@@ -821,13 +956,17 @@ stata_ad_tex_runs <- function(runs) {
     s
   }, ""), collapse = "")
 }
-stata_ad_latex <- function(doc) {
+stata_ad_latex <- function(doc, stem = "graph") {
   paper <- switch(doc$paper, letter = NULL, legal = "legalpaper", a3 = "a3paper", a4 = "a4paper", b4jis = "b4j")
   options <- c(paper, if (isTRUE(doc$landscape)) "landscape")
   geometry <- isTRUE(doc$landscape) || doc$paper %in% c("a3", "b4jis")
   opt <- if (length(options)) paste0("[", paste(options, collapse = ","), "]") else ""
+  # graphicx only when there is a picture, so other files stay as they were
+  graphicx <- length(stata_ad_pictures(doc)) > 0
   out <- paste0("\\documentclass", opt, "{article}\n\\usepackage[T1]{fontenc}\n\\usepackage[utf8]{inputenc}\n\\usepackage{booktabs}\n",
+                if (graphicx) "\\usepackage{graphicx}\n" else "",
                 if (geometry) "\\usepackage{geometry}\n" else "", "\\begin{document}\n\n")
+  figure <- 0L
   parts <- vapply(doc$blocks, function(b) {
     if (b$type == "p") {
       text <- stata_ad_tex_runs(b$runs)
@@ -837,7 +976,14 @@ stata_ad_latex <- function(doc) {
         "3" = paste0("\\subsubsection*{", text, "}"), "4" = paste0("\\paragraph*{", text, "}"),
         paste0("\\subparagraph*{", text, "}"))
       paste0(line, "\n\n")
-    } else if (b$type == "t") stata_ad_latex_table(b) else "\\clearpage\n\n"
+    } else if (b$type == "t") stata_ad_latex_table(b) else if (b$type == "img") {
+      # the PNG beside the .tex, at the shown size: a pixel of 1/96 inch
+      # is 0.75 big point; where no PNG was drawn, the note Word and RTF give
+      if (!length(b$png)) return(paste0(stata_ad_tex(stata_ad_no_png), "\n\n"))
+      figure <<- figure + 1L
+      paste0("\\begin{center}\n\\includegraphics[width=", stata_ad_big_points(b$width), "bp,height=",
+             stata_ad_big_points(b$height), "bp]{", stem, "_fig", figure, ".png}\n\\end{center}\n\n")
+    } else "\\clearpage\n\n"
   }, "")
   paste0(out, paste(parts, collapse = ""), "\\end{document}\n")
 }
@@ -928,6 +1074,9 @@ stata_ad_markdown <- function(doc) {
       for (r in rest) out <- c(out, paste0("| ", paste(flat(r), collapse = " | "), " |\n"))
       for (note in t$notes) out <- c(out, paste0("\n*", gsub("*", "\\*", stata_ad_trim(note), fixed = TRUE), "*\n"))
       out <- c(out, "\n")
+    } else if (b$type == "img") {
+      out <- c(out, if (length(b$png)) paste0("![graph](data:image/png;base64,", stata_ad_base64(b$png), ")\n\n")
+                    else paste0(stata_ad_no_png, "\n\n"))
     }
   }
   paste(out, collapse = "")
@@ -935,11 +1084,16 @@ stata_ad_markdown <- function(doc) {
 
 # ---- writing and the command
 
-stata_ad_render <- function(doc, format) {
+stata_ad_render <- function(doc, format, stem = "graph") {
   switch(format,
     rtf = stata_ad_bytes(stata_ad_rtf(doc)), docx = stata_ad_docx(doc), xlsx = stata_ad_xlsx(doc),
-    html = stata_ad_bytes(stata_ad_html(doc)), latex = stata_ad_bytes(stata_ad_latex(doc)),
+    html = stata_ad_bytes(stata_ad_html(doc)), latex = stata_ad_bytes(stata_ad_latex(doc, stem)),
     markdown = stata_ad_bytes(stata_ad_markdown(doc)))
+}
+# a file name without its extension, as Rust's Path::file_stem reads it
+stata_ad_stem <- function(file) {
+  b <- basename(file)
+  if (is.na(stata_ad_ext(b))) b else sub("\\.[^.]*$", "", b)
 }
 # a file name's extension as Rust's Path::extension reads it: after the
 # last dot, unless that dot starts the name; NA when there is none
@@ -1073,12 +1227,22 @@ stata_ad_finish <- function(asdocx, tg, doc, start, touched = NULL, font = NULL,
       else length(doc$blocks) + 1L
     doc <- stata_ad_break_at(doc, file, at)
   }
-  bytes <- stata_ad_render(doc, format)
-  ok <- tryCatch({
-    writeBin(bytes, file)
-    TRUE
-  }, error = function(e) conditionMessage(e), warning = function(w) conditionMessage(w))
-  if (!isTRUE(ok)) stop(sprintf("file %s could not be written (%s) (Stata: r(603))", file, ok), call. = FALSE)
+  # a LaTeX file's graphs go beside it, as name_fig1.png ... (written
+  # again with the .tex each time)
+  stem <- stata_ad_stem(file)
+  bytes <- stata_ad_render(doc, format, stem)
+  beside <- if (format == "latex") stata_ad_pictures(doc) else list()
+  paths <- c(file, if (length(beside)) file.path(dirname(file), paste0(stem, "_fig", seq_along(beside), ".png")))
+  datas <- c(list(bytes), beside)
+  for (k in seq_along(paths)) {
+    path <- paths[k]
+    data <- datas[[k]]
+    ok <- tryCatch({
+      writeBin(data, path)
+      TRUE
+    }, error = function(e) conditionMessage(e), warning = function(w) conditionMessage(w))
+    if (!isTRUE(ok)) stop(sprintf("file %s could not be written (%s) (Stata: r(603))", path, ok), call. = FALSE)
+  }
   if (!quiet) cat("Click to Open File:  ", basename(file), "\n", sep = "")
   # asdocx shows the table it wrote with its rows and columns numbered, so
   # c#_dec() and the like can name a column: the last table that changed
@@ -2059,47 +2223,189 @@ stata_ad_flags <- function(term) {
   }
   c(base = base, omitted = omitted)
 }
-# the model's coefficients from e(b) and e(V), with t (or z), p and the
-# interval at `level`
-stata_ad_fit <- function(e, level) {
-  b <- e$b
-  V <- e$V
-  if (is.null(b) || is.null(V) || is.null(colnames(b))) stop("last estimates not found (Stata: r(301))", call. = FALSE)
+# e() as it stood before the command ran (fit.rs's `before`): its cmd, b
+# and N, to tell whether the command fitted a model
+stata_ad_snap <- function() {
+  if (!exists("stata_e", envir = globalenv())) return(NULL)
+  e <- get("stata_e", envir = globalenv())
+  if (!is.list(e)) return(NULL)
+  list(cmd = e$cmd, b = e$b, N = e$N)
+}
+stata_ad_before <- function() {
+  stata_ad$was <- stata_ad_snap()
+  invisible(NULL)
+}
+# r() and its matrices
+stata_ad_r <- function() if (exists("stata_r", envir = globalenv())) get("stata_r", envir = globalenv()) else list()
+stata_ad_r_matrix <- function(name) {
+  m <- stata_ad_r()[[name]]
+  if (is.null(m) || !is.numeric(m)) NULL else as.matrix(m)
+}
+# where the coefficients are read from (fit.rs's Source): "e" for e(b)
+# and e(V) of a model the command fitted (it left them and changed e(), or
+# names itself in e(cmd)), "" for r(b) after margins, "_vs" after
+# pwcompare; NULL when the command left none
+stata_ad_source <- function(name, was) {
+  returned <- function(m) !is.null(stata_ad_r_matrix(m))
+  if (name == "margins" && returned("b") && returned("V")) return("")
+  if (name == "pwcompare" && returned("b_vs") && returned("V_vs")) return("_vs")
+  if (!exists("stata_e", envir = globalenv())) return(NULL)
+  e <- get("stata_e", envir = globalenv())
+  if (!is.list(e) || is.null(e$b) || is.null(e$V)) return(NULL)
+  if (!identical(stata_ad_snap(), was) || identical(e$cmd, name)) "e" else NULL
+}
+# the coefficients of b and V, with t, p and the interval from `table` (the
+# r(table) the command left) when it has them
+stata_ad_coefficients <- function(b, V, table, df, level) {
+  b <- as.matrix(b)
   V <- as.matrix(V)
   nm <- colnames(b)
-  df <- stata_ad_e_num(e, "df_r")
-  if (is.null(level)) level <- stata_ad_e_num(e, "level")
-  if (is.null(level)) level <- 95
+  row <- function(name) {
+    if (is.null(table)) return(NULL)
+    i <- match(name, rownames(table))
+    if (is.na(i)) NULL else i
+  }
+  t_row <- row("t")
+  if (is.null(t_row)) t_row <- row("z")
+  p_row <- row("pvalue")
+  ll_row <- row("ll")
+  ul_row <- row("ul")
   alpha <- (100 - level) / 200
   crit <- if (!is.null(df)) stats::qt(alpha, df, lower.tail = FALSE) else stats::qnorm(1 - alpha)
   has_eq <- grepl(":", nm, fixed = TRUE)
   eq <- ifelse(has_eq, sub(":.*$", "", nm), "")
   term <- ifelse(has_eq, sub("^[^:]*:", "", nm), nm)
   many <- length(unique(eq)) > 1
-  coefs <- lapply(seq_along(nm), function(j) {
+  at <- function(r, j) if (is.null(r)) NULL else as.numeric(table[r, j])
+  lapply(seq_along(nm), function(j) {
     coef <- as.numeric(b[1, j])
-    se <- sqrt(max(as.numeric(V[j, j]), 0))
-    t <- coef / se
-    p <- if (!is.null(df)) 2 * stats::pt(abs(t), df, lower.tail = FALSE) else 2 * stats::pnorm(-abs(t))
+    v <- as.numeric(V[j, j])
+    se <- sqrt(if (is.na(v) || v < 0) 0 else v)
+    t <- at(t_row, j)
+    if (is.null(t)) t <- coef / se
+    p <- at(p_row, j)
+    if (is.null(p)) p <- if (!is.null(df)) 2 * stats::pt(abs(t), df, lower.tail = FALSE) else 2 * stats::pnorm(-abs(t))
+    ll <- at(ll_row, j)
+    if (is.null(ll)) ll <- coef - crit * se
+    ul <- at(ul_row, j)
+    if (is.null(ul)) ul <- coef + crit * se
     fl <- stata_ad_flags(term[j])
     list(eq = if (many) eq[j] else "", term = term[j], b = coef, se = se, t = t, p = p,
-         ll = coef - crit * se, ul = coef + crit * se, base = fl[["base"]], omitted = fl[["omitted"]])
+         ll = ll, ul = ul, base = fl[["base"]], omitted = fl[["omitted"]])
   })
-  list(coefs = coefs, linear = !is.null(df), level = level, title = stata_ad_e_text(e, "title"),
-       vcetype = stata_ad_e_text(e, "vcetype"), cmd = if (is.null(stata_ad_e_text(e, "cmd"))) "" else e$cmd)
+}
+# the model's coefficients (fit.rs's `read`): from e(b) and e(V) (source
+# "e" or NULL), or from r() after margins and pwcompare; with `eform` the
+# coefficients and intervals exponentiated
+stata_ad_fit <- function(e, level, source = NULL, eform = FALSE) {
+  if (is.null(source) || source == "e") {
+    b <- e$b
+    V <- e$V
+    if (is.null(b) || is.null(V) || is.null(colnames(b))) stop("last estimates not found (Stata: r(301))", call. = FALSE)
+    table <- stata_ad_r_matrix("table")
+    if (!is.null(table) && !identical(colnames(table), colnames(b))) table <- NULL
+    df <- stata_ad_e_num(e, "df_r")
+    if (is.null(level)) level <- stata_ad_e_num(e, "level")
+    from <- e
+  } else {
+    from <- stata_ad_r()
+    b <- stata_ad_r_matrix(paste0("b", source))
+    V <- stata_ad_r_matrix(paste0("V", source))
+    if (is.null(b) || is.null(V) || is.null(colnames(b))) stop("last estimates not found (Stata: r(301))", call. = FALSE)
+    table <- stata_ad_r_matrix(paste0("table", source))
+    df <- stata_ad_e_num(from, "df_r")
+    if (is.null(level)) level <- stata_ad_e_num(from, "level")
+  }
+  if (is.null(level)) level <- 95
+  coefs <- stata_ad_coefficients(b, V, table, df, level)
+  if (isTRUE(eform)) {
+    coefs <- lapply(coefs, function(c) {
+      if (!stata_ad_shown(c)) return(c)
+      x <- exp(c$b)
+      c$se <- c$se * x
+      c$b <- x
+      c$ll <- exp(c$ll)
+      c$ul <- exp(c$ul)
+      c
+    })
+  }
+  cmd <- stata_ad_e_text(from, "cmd")
+  list(coefs = coefs, linear = !is.null(df), level = level, title = stata_ad_e_text(from, "title"),
+       vcetype = stata_ad_e_text(from, "vcetype"), cmd = if (is.null(cmd)) "" else cmd)
 }
 stata_ad_key <- function(c) if (nzchar(c$eq)) paste0(c$eq, ":", c$term) else c$term
 stata_ad_shown <- function(c) !c$base && !c$omitted
+# `2b.g` gives c("2b", "g"); `c.x` and `x` give NULL
+stata_ad_factor_part <- function(part) {
+  k <- regexpr(".", part, fixed = TRUE)
+  if (k < 1) return(NULL)
+  pre <- substring(part, 1, k - 1)
+  if (!grepl("^[0-9]", pre)) return(NULL)
+  c(pre, substring(part, k + 1))
+}
+# a factor level as the document shows it: its value label, or the number;
+# `2vs1` (pwcompare) gives "two vs one"
+stata_ad_fv_level <- function(d, var, level) {
+  k <- regexpr("vs", level, fixed = TRUE)
+  if (k > 0) {
+    a <- sub("[A-Za-z]+$", "", substring(level, 1, k - 1))
+    b <- sub("[A-Za-z]+$", "", substring(level, k + 2))
+    return(paste(stata_ad_fv_level(d, var, a), "vs", stata_ad_fv_level(d, var, b)))
+  }
+  digits <- regmatches(level, regexpr("^[0-9]*", level))
+  if (!nzchar(digits)) return(digits)
+  k <- suppressWarnings(as.integer(digits))
+  l <- if (is.null(d[[var]])) NULL else attr(d[[var]], "labels")
+  if (!is.na(k) && !is.null(l)) {
+    m <- which(!is.na(l) & l == k)
+    if (length(m)) return(names(l)[m[1]])
+  }
+  digits
+}
+# the factor variable of a one-factor term (`2.g`): c(variable, level shown)
+stata_ad_factor_of <- function(d, term) {
+  if (grepl("#", term, fixed = TRUE)) return(NULL)
+  fp <- stata_ad_factor_part(term)
+  if (is.null(fp)) return(NULL)
+  var <- sub("^(o\\.)+", "", fp[2])
+  c(var, stata_ad_fv_level(d, var, fp[1]))
+}
 # a term as a row name: `_cons` as Intercept (asdocx) or Constant, a
-# variable by name or label
+# variable by name or label, `2.g` as its value label (under its variable's
+# heading row), `c.x#c.w` as "x × w", `2.g#c.x` as "g two × x"
 stata_ad_term_name <- function(d, term, cx) {
   if (term == "_cons") return(if (isTRUE(cx$intercept)) "Intercept" else "Constant")
+  inter <- grepl("#", term, fixed = TRUE)
   parts <- vapply(strsplit(term, "#", fixed = TRUE)[[1]], function(part) {
     part <- sub("^o\\.", "", part)
-    var <- sub("^(c|co)\\.", "", part)
+    fp <- stata_ad_factor_part(part)
+    if (!is.null(fp) && !inter) return(stata_ad_fv_level(d, fp[2], fp[1]))
+    if (!is.null(fp)) {
+      shown <- stata_ad_fv_level(d, fp[2], fp[1])
+      return(if (grepl("^[0-9]*$", shown)) paste(stata_ad_name(d, fp[2], cx), "=", shown) else paste(stata_ad_name(d, fp[2], cx), shown))
+    }
+    var <- if (startsWith(part, "c.")) substring(part, 3) else if (startsWith(part, "co.")) substring(part, 4) else part
     stata_ad_name(d, var, cx)
   }, "")
   paste(parts, collapse = " \u00d7 ")
+}
+# a term as a wide table's column: a factor level as "g: two" (a wide
+# table has no heading rows)
+stata_ad_coef_name <- function(d, term, cx) {
+  if (term == "_cons") return(if (isTRUE(cx$intercept)) "Intercept" else "Constant")
+  fo <- stata_ad_factor_of(d, term)
+  if (!is.null(fo)) return(paste0(stata_ad_name(d, fo[1], cx), ": ", fo[2]))
+  if (grepl("#", term, fixed = TRUE)) return(stata_ad_term_name(d, term, cx))
+  stata_ad_name(d, term, cx)
+}
+# the indent of a factor level's row under its variable's heading
+stata_ad_level_indent <- "    "
+# the coefficient's heading of a detailed table under `eform`
+stata_ad_eform_word <- function(cmd) {
+  if (cmd %in% c("logit", "logistic", "ologit", "clogit", "xtlogit", "melogit", "meologit")) return("Odds ratio")
+  if (cmd %in% c("poisson", "nbreg", "gnbreg", "zip", "zinb", "tpoisson", "tnbreg", "xtpoisson", "xtnbreg", "mepoisson", "menbreg")) return("IRR")
+  if (cmd == "mlogit") return("RRR")
+  "exp(b)"
 }
 # setstars(***@.01, **@.05, *@.1), or the default levels
 stata_ad_star_levels <- function(spec) {
@@ -2135,7 +2441,7 @@ stata_ad_stat_text <- function(name, v) {
 stata_ad_heading_row <- function(name, cells) stata_ad_named(name, rep("", cells))
 
 # the statistics under a detailed table: those e() holds, two to a row
-stata_ad_model_statistics <- function(d, e) {
+stata_ad_model_statistics <- function(d, e, returns = FALSE) {
   out <- list()
   put <- function(label, value) out[[length(out) + 1L]] <<- c(label, value)
   three <- function(x) stata_ad_number(x, 3, TRUE)
@@ -2147,6 +2453,12 @@ stata_ad_model_statistics <- function(d, e) {
       put("Mean dependent var", three(st$mean))
       put("SD dependent var", three(st$sd))
     }
+  }
+  # after margins and pwcompare: the observations r() holds
+  if (returns) {
+    n <- stata_ad_r()$N
+    if (is.numeric(n) && length(n) == 1) put("Number of obs", stata_ad_count(n))
+    return(out)
   }
   has <- function(n) stata_ad_e_num(e, n)
   if (!is.null(has("r2"))) put("R-squared", three(has("r2"))) else if (!is.null(has("r2_p"))) put("Pseudo r-squared", three(has("r2_p")))
@@ -2197,15 +2509,15 @@ stata_ad_statistics_rows <- function(pairs, cols) {
 }
 
 # the detailed table of one model: a row per coefficient with its standard
-# error, t or z, p, interval and stars, equations under heading rows, then
-# the model's statistics
-stata_ad_t_regress <- function(d, e, spec, cx) {
-  f <- stata_ad_fit(e, spec$level)
+# error, t or z, p, interval and stars, factor variables under a heading
+# row, equations under theirs, then the model's statistics
+stata_ad_t_regress <- function(d, e, f, spec, cx, returns = FALSE) {
   noci <- isTRUE(spec$noci)
   nostars <- isTRUE(spec$nostars)
   levels <- stata_ad_star_levels(spec$setstars)
   dv <- stata_ad_e_text(e, "depvar")
-  head <- list(stata_ad_cell(stata_ad_name(d, if (is.null(dv)) "" else dv, cx), "left"), stata_ad_cell("Coef."),
+  first <- if (returns) "" else stata_ad_name(d, if (is.null(dv)) "" else dv, cx)
+  head <- list(stata_ad_cell(first, "left"), stata_ad_cell(if (isTRUE(spec$eform)) stata_ad_eform_word(f$cmd) else "Coef."),
                stata_ad_cell("St.Err."), stata_ad_cell(if (f$linear) "t-value" else "z-value"), stata_ad_cell("p-value"))
   if (!noci) head <- c(head, list(stata_ad_cell(paste0("[", stata_ad_number(f$level, 2, FALSE), "% Conf")), stata_ad_cell("Interval]")))
   if (!nostars) head <- c(head, list(stata_ad_cell("Sig")))
@@ -2214,14 +2526,27 @@ stata_ad_t_regress <- function(d, e, spec, cx) {
   t <- stata_ad_new_table(title, 1L, "regression")
   rows <- list(stata_ad_row(head))
   eq_now <- ""
+  factor_now <- ""
   for (c in f$coefs) {
     if (c$eq != eq_now) {
       eq_now <- c$eq
+      factor_now <- ""
       if (nzchar(c$eq) && c$eq != "/") rows[[length(rows) + 1L]] <- stata_ad_heading_row(stata_ad_name(d, c$eq, cx), cols - 1L)
     }
     if (c$base) next
+    fo <- stata_ad_factor_of(d, c$term)
+    if (!is.null(fo)) {
+      if (fo[1] != factor_now) {
+        factor_now <- fo[1]
+        rows[[length(rows) + 1L]] <- stata_ad_heading_row(stata_ad_name(d, fo[1], cx), cols - 1L)
+      }
+    } else {
+      factor_now <- ""
+    }
     name <- stata_ad_term_name(d, c$term, cx)
     if (c$eq == "/") name <- paste0("/", name)
+    if (!is.null(fo)) name <- paste0(stata_ad_level_indent, name)
+    # a term Stata dropped is a row of words, its cells empty
     if (c$omitted) {
       rows[[length(rows) + 1L]] <- stata_ad_named(paste(name, "(omitted)"), rep("", cols - 1L))
       next
@@ -2232,8 +2557,34 @@ stata_ad_t_regress <- function(d, e, spec, cx) {
     rows[[length(rows) + 1L]] <- stata_ad_named(name, cells)
   }
   rows[[length(rows)]]$rule_below <- TRUE
-  t$rows <- c(rows, stata_ad_statistics_rows(stata_ad_model_statistics(d, e), cols))
+  t$rows <- c(rows, stata_ad_statistics_rows(stata_ad_model_statistics(d, e, returns), cols))
   t$notes <- c(stata_ad_vce_words(f$vcetype), if (!nostars) stata_ad_star_note(levels))
+  t
+}
+
+# `asdocx mean`, `proportion`, `ratio`, `total`: the estimate, its standard
+# error and interval, a row per variable or level
+stata_ad_t_estimate <- function(d, f, cx) {
+  what <- switch(f$cmd, proportion = "Proportion", ratio = "Ratio", total = "Total", "Mean")
+  title <- if (!is.null(f$title)) f$title else paste(what, "estimation")
+  t <- stata_ad_new_table(title, 1L, "estimate")
+  rows <- list(stata_ad_row(list(stata_ad_cell("Variable", "left"), stata_ad_cell(what), stata_ad_cell("Std. Err."),
+                                 stata_ad_cell(paste0("[", stata_ad_number(f$level, 2, FALSE), "% conf.")), stata_ad_cell("interval]"))))
+  factor_now <- ""
+  for (c in Filter(stata_ad_shown, f$coefs)) {
+    # proportions of one variable's levels: `1.g` or `g:1`
+    fo <- stata_ad_factor_of(d, c$term)
+    var <- if (!is.null(fo)) fo[1] else if (nzchar(c$eq)) c$eq else NULL
+    name <- if (!is.null(fo)) fo[2] else if (nzchar(c$eq)) c$term else stata_ad_term_name(d, c$term, cx)
+    if (!is.null(var) && var != factor_now) {
+      rows[[length(rows) + 1L]] <- stata_ad_heading_row(stata_ad_name(d, var, cx), 4L)
+      factor_now <- var
+    }
+    rows[[length(rows) + 1L]] <- stata_ad_named(name, c(stata_ad_cnum(c$b, cx), stata_ad_cnum(c$se, cx), stata_ad_cnum(c$ll, cx), stata_ad_cnum(c$ul, cx)))
+  }
+  rows[[length(rows)]]$rule_below <- TRUE
+  t$rows <- rows
+  t$notes <- stata_ad_vce_words(f$vcetype)
   t
 }
 
@@ -2250,8 +2601,7 @@ stata_ad_open <- function(st, doc, file, kind) {
 
 # `asdoc reg ..., nest`: the model is added as a column to the open nested
 # table, or starts one; list(doc, block)
-stata_ad_nest <- function(doc, file, d, e, spec, cx, title, notes, column, replace) {
-  f <- stata_ad_fit(e, spec$level)
+stata_ad_nest <- function(doc, file, d, e, f, spec, cx, title, notes, column, replace) {
   fresh <- replace || isTRUE(spec$reset) || !stata_ad_open(stata_ad$nest, doc, file, "nest")
   keep <- stata_ad_words(spec$keep)
   drop <- stata_ad_words(spec$drop)
@@ -2334,13 +2684,35 @@ stata_ad_nested_table <- function(d, n, cx) {
     NULL
   }
   eq_now <- ""
+  factor_now <- ""
   for (c in order) {
     key <- stata_ad_key(c)
     if (c$eq != eq_now) {
       eq_now <- c$eq
+      factor_now <- ""
       if (nzchar(c$eq) && c$eq != "/") rows[[length(rows) + 1L]] <- stata_ad_heading_row(stata_ad_name(d, c$eq, cn), width)
     }
     if (!any(vapply(n$models, function(m) { x <- found(m, key); !is.null(x) && stata_ad_shown(x) }, TRUE))) next
+    fo <- stata_ad_factor_of(d, c$term)
+    if (!is.null(fo)) {
+      if (fo[1] != factor_now) {
+        factor_now <- fo[1]
+        # "g (Reference: one)": the base level of the models
+        base <- NULL
+        for (b in order) {
+          if (!b$base || b$eq != c$eq) next
+          bo <- stata_ad_factor_of(d, b$term)
+          if (!is.null(bo) && bo[1] == fo[1]) {
+            base <- bo[2]
+            break
+          }
+        }
+        words <- if (is.null(base)) stata_ad_name(d, fo[1], cn) else paste0(stata_ad_name(d, fo[1], cn), " (Reference: ", base, ")")
+        rows[[length(rows) + 1L]] <- stata_ad_heading_row(words, width)
+      }
+    } else {
+      factor_now <- ""
+    }
     coef_row <- character(0)
     below_row <- character(0)
     for (m in n$models) {
@@ -2357,6 +2729,7 @@ stata_ad_nested_table <- function(d, n, cx) {
     }
     name <- stata_ad_term_name(d, c$term, cn)
     if (c$eq == "/") name <- paste0("/", name)
+    if (!is.null(fo)) name <- paste0(stata_ad_level_indent, name)
     rows[[length(rows) + 1L]] <- stata_ad_named(name, coef_row)
     rows[[length(rows) + 1L]] <- stata_ad_named("", below_row)
   }
@@ -2448,7 +2821,16 @@ stata_ad_wide <- function(doc, file, d, e, spec, cx, title, row, replace) {
     list(name = s, value = if (is.null(v)) NaN else v)
   })
   name <- if (!is.null(spec$add)) spec$add else if (!is.null(row)) row else { dv <- stata_ad_e_text(e, "depvar"); if (is.null(dv)) "" else dv }
-  st$rows[[length(st$rows) + 1L]] <- list(name = name, coefs = stata_ad_wide_coefs(e), r2 = if (is.null(r2)) NaN else r2, stats = stats)
+  coefs <- stata_ad_wide_coefs(e)
+  if (isTRUE(spec$eform)) {
+    coefs <- lapply(coefs, function(c) {
+      x <- exp(c$b)
+      c$se <- c$se * x
+      c$b <- x
+      c
+    })
+  }
+  st$rows[[length(st$rows) + 1L]] <- list(name = name, coefs = coefs, r2 = if (is.null(r2)) NaN else r2, stats = stats)
   t <- stata_ad_wide_table(d, st, cx)
   if (isTRUE(spec$end)) {
     if (!is.null(st$under)) t$notes <- c(t$notes, if (st$under[["t"]]) "t-statistics are in parentheses" else "Standard errors are in parentheses")
@@ -2474,7 +2856,7 @@ stata_ad_wide_table <- function(d, w, cx) {
   }
   head <- list(stata_ad_cell("", "left"))
   for (k in seq_along(order)) {
-    shown <- if (!is.null(w$cnames) && k <= length(w$cnames)) w$cnames[k] else stata_ad_term_name(d, order[k], cw)
+    shown <- if (!is.null(w$cnames) && k <= length(w$cnames)) w$cnames[k] else stata_ad_coef_name(d, order[k], cw)
     head[[length(head) + 1L]] <- stata_ad_cell(shown)
     if (side) head[[length(head) + 1L]] <- stata_ad_cell(if (w$notse) "" else label)
   }
@@ -2579,6 +2961,23 @@ stata_ad_numbered <- function(t) {
 }
 
 # under by: the first group's line alone replaces the file
+# `keeprow(3)`, `keeprow(3, 5)`, `keeprow(2-4 7)`: the rows to keep
+stata_ad_keeprow_list <- function(spec) {
+  bad <- function() stop(sprintf("keeprow(%s): row numbers expected (Stata: r(198))", spec), call. = FALSE)
+  out <- integer(0)
+  for (w in strsplit(spec, "[, ]")[[1]]) {
+    if (!nzchar(w)) next
+    k <- regexpr("-", w, fixed = TRUE)
+    ab <- if (k > 0) vapply(c(substring(w, 1, k - 1), substring(w, k + 1)), stata_ad_trim, "", USE.NAMES = FALSE) else c(w, w)
+    if (!all(grepl("^[+]?[0-9]+$", ab))) bad()
+    a <- as.numeric(ab[1])
+    b <- as.numeric(ab[2])
+    if (a == 0 || b < a || b > 100000) bad()
+    out <- c(out, seq(a, b))
+  }
+  if (!length(out)) bad()
+  out
+}
 stata_ad_by_start <- function() {
   stata_ad$by_first <- TRUE
   invisible(NULL)
@@ -2591,7 +2990,8 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
                           abb = NULL, fhc = c(bold = FALSE, italic = FALSE), fhr = c(bold = FALSE, italic = FALSE),
                           notes = NULL, rowappend = FALSE, by = NULL, row = NULL, row_title = NULL,
                           show = FALSE, quiet = FALSE, fit = NULL, look = NULL, dect = NULL, num = NULL,
-                          style = NULL, linebreak = FALSE) {
+                          style = NULL, linebreak = FALSE,
+                          keeprow = NULL, picture = NULL) {
   o <- stata_ad_lasting(asdocx, list(fs = fs, font = font, dec = dec, tzok = tzok, dect = dect))
   stata_ad$nf <- stata_ad_numfmt(stata_ad_num_lasting(asdocx, num))
   look <- stata_ad_look(asdocx, look)
@@ -2602,9 +3002,27 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
     stata_ad$by_first <- FALSE
   }
   tg <- stata_ad_target(save)
+  # `keeprow()` collects rows until a line without it, or with `replace`
+  if (replace || is.null(keeprow)) stata_ad$keeprow <- NULL
   tables <- if (is.null(build)) list() else build(cx)
-  # a regression: its detailed table, or a model for the nested or wide one
-  if (!is.null(fit) && fit$mode == "detail") tables <- list(stata_ad_t_regress(fit$data, stata_e, fit, cx))
+  # a model the command fitted (any estimator: it left e(b) and e(V)), or
+  # the margins or pairwise comparisons it computed: its detailed table, or
+  # a model for the nested or wide one
+  if (!is.null(fit)) {
+    src <- stata_ad_source(fit$name, stata_ad$was)
+    if (is.null(src)) {
+      if (!quiet) cat(sprintf("(asdoc: RCraft does not make a table from %s yet; its output is not in the document)\n", fit$name))
+      fit <- NULL
+    } else {
+      e <- if (exists("stata_e", envir = globalenv())) get("stata_e", envir = globalenv()) else list()
+      f <- stata_ad_fit(e, fit$level, src, isTRUE(fit$eform))
+      if (fit$mode == "wide" && src != "e") fit$mode <- "detail"
+      if (fit$mode == "detail") {
+        estimate <- f$cmd %in% c("mean", "proportion", "ratio", "total") && src == "e"
+        tables <- list(if (estimate) stata_ad_t_estimate(fit$data, f, cx) else stata_ad_t_regress(fit$data, e, f, fit, cx, src != "e"))
+      }
+    }
+  }
   doc <- stata_ad_setup(stata_ad_doc(asdocx, tg$file, replace), asdocx, look, o$font)
   start <- length(doc$blocks) + 1L
   touched <- NULL
@@ -2615,12 +3033,14 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
     if (length(doc$blocks) == start - 1L) touched <- start - 1L
   }
   if (!is.null(cmd)) add(stata_ad_paragraph(stata_ad_runs(cmd), size = o$fs))
+  # (P2C.17i) the command drew a graph: it goes in as a picture
+  if (!is.null(picture)) add(stata_ad_picture(picture$width, picture$height))
   if (!is.null(fit) && fit$mode %in% c("nest", "wide")) {
     group <- if (is.null(by)) NULL else stata_ad_group_value(by)
     done <- if (fit$mode == "nest") {
-      stata_ad_nest(doc, tg$file, fit$data, stata_e, fit, cx, title, notes, group, replace)
+      stata_ad_nest(doc, tg$file, fit$data, e, f, fit, cx, title, notes, group, replace)
     } else {
-      stata_ad_wide(doc, tg$file, fit$data, stata_e, fit, cx, title, group, replace)
+      stata_ad_wide(doc, tg$file, fit$data, e, fit, cx, title, group, replace)
     }
     doc <- done$doc
     if (done$block < start) touched <- done$block
@@ -2642,7 +3062,24 @@ stata_ad_cmd <- function(asdocx, save = NULL, replace = FALSE, build = NULL, tex
       t$heading_style <- fhc
       t$stub_style <- fhr
       if (!is.null(notes)) t$notes <- c(t$notes, notes)
-      add(t)
+      if (is.null(keeprow)) {
+        add(t)
+      } else {
+        # the header and the rows asked for, as the numbered table counts them
+        wanted <- stata_ad_keeprow_list(keeprow)
+        i <- seq_along(t$rows)
+        t$rows <- t$rows[i <= t$header | i %in% wanted]
+        open <- stata_ad$keeprow
+        if (!is.null(open) && identical(open$file, tg$file) && open$block <= length(doc$blocks) &&
+            identical(doc$blocks[[open$block]]$type, "t")) {
+          # later lines add their rows to the table being collected
+          doc$blocks[[open$block]]$rows <- c(doc$blocks[[open$block]]$rows, t$rows[-seq_len(t$header)])
+          touched <- open$block
+        } else {
+          stata_ad$keeprow <- list(file = tg$file, block = length(doc$blocks) + 1L)
+          add(t)
+        }
+      }
     }
     if (show && !quiet && !isTRUE(stata_ad$collect)) stata_ad_show(stata_ad_nf_table(stata_ad$nf, t))
   }

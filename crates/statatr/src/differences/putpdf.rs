@@ -19,8 +19,15 @@ Guide {
              table and each run and cell in the order Stata puts it (the first line starts \
              at Stata's left margin, the runs after it at the same points; the rows' and \
              gaps' heights are measured from one file). Long paragraphs wrap at the \
-             margin. Refused: the same forms as putdocx, and a table with no rows or \
-             columns.",
+             margin. image file [, width() height() linebreak[(#)]] puts a PNG or JPEG \
+             picture in the line at Stata's size and place: a pixel a point, cut down to \
+             540 points wide; width() keeps the shape, height() alone keeps the width; the \
+             line as tall as its tallest picture and 2 points, a line that does not fit on \
+             a new page. The picture goes into R's file afterwards, as it is (a JPEG) or as \
+             its rows (a PNG; one with an alpha channel as colors and a soft mask); an \
+             interlaced PNG is refused. A place below a line of text can be off by under \
+             half a point (RCraft's text line is 15.09 points, Stata's was 14.716 there). \
+             Refused: the same forms as putdocx, and a table with no rows or columns.",
         ),
     ],
 }

@@ -73,9 +73,14 @@ Guide {
         ),
         p(
             "Regressions",
-            "asdoc in front of regress, logit, logistic, probit, poisson or nbreg runs the \
-             model as usual, then stata_ad_cmd makes StatCraft's table from e(b), e(V) and \
-             the statistics in stata_e. Alone, the detailed table: coefficient, standard \
+            "asdoc in front of any estimation command runs the model as usual, then \
+             stata_ad_cmd makes StatCraft's table from e(b), e(V) and the statistics in \
+             stata_e, with the intervals of the r(table) the command left. After margins \
+             and pwcompare the table comes from r(b) and r(V); mean, proportion, ratio and \
+             total get a table of estimates. Factor variables sit under a heading row, \
+             their levels named by value label (with the reference level in nested \
+             tables); eform shows exponentiated coefficients; keeprow() keeps the rows \
+             named and adds those of later lines to the same table. Alone, the detailed table: coefficient, standard \
              error, t or z, p, the interval at the command's level() (noci leaves it out) \
              and stars (nostars leaves them out, setstars() sets them), then the mean and \
              standard deviation of the dependent variable, R-squared, the model test and \
@@ -108,9 +113,25 @@ Guide {
              asdocx collect off, for loops.",
         ),
         p(
+            "Graphs",
+            "asdoc in front of a graph command (scatter, twoway, line, histogram, \
+             kdensity, graph bar, box, pie, matrix or combine, coefplot, marginsplot and \
+             the other graphs Stata mode draws) runs it as usual, then puts the graph in \
+             the document as a picture: in Word an inline picture in its own centred \
+             paragraph, in Rich Text a PNG in the file, in HTML and Markdown the PNG \
+             inline, in LaTeX a PNG beside the .tex (name_fig1.png, name_fig2.png ...) \
+             placed with \\includegraphics; Excel files leave it out. width() and \
+             height() give its size in pixels of 1/96 inch (8 to 16000, else Stata: \
+             r(198)); one given, the other follows a 5:3 shape; neither, 6 inches wide. \
+             The picture is drawn by R with png() at twice that size, so it looks like \
+             R's graphs, not StatCraft's; its size and place in the file are \
+             StatCraft's. width() and height() are asdoc's, so histogram's own width() \
+             cannot be given on an asdoc line.",
+        ),
+        p(
             "Not yet",
-            "asdoc in front of other models, factor variables, eform and keeprow() \
-             (P2C.17h) or of other commands. A line that uses them is not translated.",
+            "asdoc in front of other commands (more tables come later). A line that \
+             uses them is not translated.",
         ),
     ],
 }

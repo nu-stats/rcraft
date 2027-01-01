@@ -19,6 +19,9 @@
 //! <text shown below the grid>    (escaped: its significance codes and R²)
 //! MODEL                      (optional: a linear model's numbers, P8.7.1)
 //! <the numbers>              (escaped; see crate::model)
+//! KIND                       (optional: what the table is, for its title)
+//! <kind>                     (test, freq, cross, summary, cor, matrix, frame,
+//!                             anova, coef or model)
 //! ```
 //!
 //! Every field is escaped with [`crate::escape`]; cells are R's own formatted
@@ -54,6 +57,10 @@ pub struct ResultTable {
     /// The `MODEL` text R sent, as it came, so a table kept and read again
     /// (the browser edition's kept results) has its model cards back.
     pub model_wire: String,
+    /// What the table is (`test`, `freq`, `cross`, `summary`, `cor`,
+    /// `matrix`, `frame`, `anova`, `coef`, `model`), or empty: Results gives
+    /// it a title from this.
+    pub kind: String,
 }
 
 impl ResultTable {
@@ -94,6 +101,9 @@ impl ResultTable {
         }
         if !self.model_wire.is_empty() {
             out.push_str(&format!("MODEL\n{}\n", escape(&self.model_wire)));
+        }
+        if !self.kind.is_empty() {
+            out.push_str(&format!("KIND\n{}\n", escape(&self.kind)));
         }
         out
     }
@@ -251,10 +261,12 @@ pub fn parse_table(text: &str) -> Result<(ResultTable, String), String> {
     let (mut above, mut below) = (String::new(), String::new());
     let mut model = None;
     let mut model_wire = String::new();
+    let mut kind = String::new();
     while let Some(line) = lines.next() {
         match line {
             "ABOVE" => above = lines.next().map(unescape).unwrap_or_default(),
             "BELOW" => below = lines.next().map(unescape).unwrap_or_default(),
+            "KIND" => kind = lines.next().map(unescape).unwrap_or_default(),
             // numbers that do not read leave the table as it was, never fail it
             "MODEL" => {
                 model_wire = lines.next().map(unescape).unwrap_or_default();
@@ -274,6 +286,7 @@ pub fn parse_table(text: &str) -> Result<(ResultTable, String), String> {
             below,
             model,
             model_wire,
+            kind,
         },
         printed,
     ))
@@ -338,12 +351,14 @@ mod tests {
             above: "Call:\nlm(y ~ x)".into(),
             below: "R-squared: 0.5".into(),
             model_wire: "kind\tlm\nformula\ty ~ x".into(),
+            kind: "model".into(),
             ..ResultTable::default()
         };
         let wire = t.to_wire("printed\nhere");
         let (back, printed) = parse_table(&wire).unwrap();
         assert_eq!(printed, "printed\nhere");
         assert_eq!(back.model_wire, t.model_wire);
+        assert_eq!(back.kind, "model");
         assert_eq!(back.rows, t.rows);
         assert_eq!(
             (back.title, back.corner, back.above, back.below),
