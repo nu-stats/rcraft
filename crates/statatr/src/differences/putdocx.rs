@@ -35,11 +35,12 @@ Guide {
              alignment, runs, tables, column spans and page break as Stata's \
              (crates/engine/tests/stata_putdoc.rs reads both back), but not its fonts, \
              sizes or cell widths. image file [, width() height() linebreak[(#)] link] puts \
-             a PNG or JPEG picture in the open paragraph at Stata's size: its pixels at 96 \
-             to the inch, cut down to the 6.5-inch text width; width() and height() in \
-             inches or with in, pt or cm, the other side keeping the shape; link leaves the \
-             picture in its file. putdocx save, append of a document holding pictures, and \
-             GIF, BMP, TIFF and EMF pictures, are not translated. Refused: putpdf image, \
+             a PNG, JPEG, GIF, BMP, TIFF or EMF picture in the open paragraph at Stata's \
+             size: its pixels at 96 to the inch, cut down to the 6.5-inch text width; \
+             width() and height() in inches or with in, pt or cm, the other side keeping \
+             the shape; link leaves the picture in its file. save, append keeps the \
+             pictures of both documents (one media part per picture; Stata keeps one for \
+             the same picture in both). Refused: \
              sectionbreak, pagenumber, textblock, \
              textfile, append of documents, collect, the options of begin, fonts, cell \
              formats and table options other than nformat(), etable after a model other \

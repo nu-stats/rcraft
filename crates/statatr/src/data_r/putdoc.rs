@@ -8,12 +8,19 @@
 //!   officer's template has no `Title` or `TableGrid` style, French style ids
 //!   and A4 pages, and Stata's file has Letter pages and those styles.
 //! - PDF: R's own `pdf()` device draws the text (Helvetica 11, A4 pages with 36 points of margin, as the file Stata 19 wrote here).
-//! - `putdocx image` (P2C.17i): a PNG or JPEG picture in the open paragraph,
+//! - `putdocx image` (P2C.17i, P2C.17i2): a PNG, JPEG, GIF, BMP, TIFF or EMF
+//!   picture in the open paragraph,
 //!   at Stata's size (StatCraft's P5.6g, probe 1350, `plan/stata/putdocx.md`):
 //!   its pixels at 96 to the inch, cut down to the 6.5-inch text width;
 //!   `width()`/`height()` in inches, `in`, `pt` or `cm`, the other side
 //!   keeping the shape; `linebreak(#)`; `link` (Word reads the file).
-//! - Not translated (refused): `putpdf image`, `sectionbreak`, `pagenumber`,
+//!   `save, append` adds the new pictures to the old package under names it
+//!   does not use yet.
+//! - `putpdf image` (P2C.17i2): a PNG or JPEG picture in the line, a pixel a
+//!   point, cut down to 540 points; R's device cannot draw it, so its place is
+//!   kept and the picture is added to the file afterwards (an update at the
+//!   end of the PDF), in base R.
+//! - Not translated (refused): `sectionbreak`, `pagenumber`,
 //!   `textblock`, `textfile`, `append` of documents, `collect`, begin's options,
 //!   fonts, cell formats and table options other than `nformat()`.
 
@@ -70,10 +77,11 @@ stata_pd_pagebreak <- function(k) {
   d$cur <- 0L
   stata_pd_put(k, d)
 }
-# putdocx image (P2C.17i): Stata's checks in its order, then the picture as a
-# run of the open paragraph, its size in English Metric Units
+# putdocx image (P2C.17i) and putpdf image (P2C.17i2): Stata's checks in its
+# order, then the picture as a run of the open paragraph, its size in English
+# Metric Units (Word) or points (PDF)
 stata_pd_image <- function(k, file, width = NULL, height = NULL, linebreak = NULL, link = FALSE, bad = NULL) {
-  if (is.null(stata_pd[[k]])) stop("document not created (Stata: r(198))", call. = FALSE)
+  if (is.null(stata_pd[[k]])) stop(if (k == "pdf") "document not opened" else "document not created", " (Stata: r(198))", call. = FALSE)
   d <- stata_pd[[k]]
   if (d$cur == 0L || !identical(d$blocks[[d$cur]]$t, "p")) stop("no active paragraph (Stata: r(198))", call. = FALSE)
   half_up <- function(x) floor(x + 0.5)
@@ -90,6 +98,8 @@ stata_pd_image <- function(k, file, width = NULL, height = NULL, linebreak = NUL
     if (is.na(x) || !is.finite(x) || x <= 0) no()
     emu <- if (unit %in% c("", "in")) x * 914400 else if (unit == "pt") x * 12700
       else if (unit == "cm") half_up(x * 72 / 2.54 * 10) / 10 * 12700 else no()
+    # in a PDF, points: 5cm was 141.732 there, not rounded
+    if (k == "pdf") return(if (unit %in% c("", "in")) x * 72 else if (unit == "pt") x else x * 72 / 2.54)
     half_up(emu)
   }
   cx <- size(width, "width")
@@ -126,15 +136,66 @@ stata_pd_image <- function(k, file, width = NULL, height = NULL, linebreak = NUL
       at <- at + 2 + len
     }
   }
-  if (is.null(pic) || is.na(pic$w) || is.na(pic$h)) {
-    starts <- function(s) length(b) >= length(s) && identical(b[seq_along(s)], s)
-    other <- starts(charToRaw("GIF8")) || starts(charToRaw("BM")) || starts(as.raw(c(0x49, 0x49, 0x2a, 0))) ||
-      starts(as.raw(c(0x4d, 0x4d, 0, 0x2a))) || (length(b) >= 44 && identical(b[41:44], charToRaw(" EMF")))
-    if (other) stop("RCraft: putdocx image reads PNG and JPEG pictures only; this one is not translated yet", call. = FALSE)
+  le <- function(at, n) {
+    v <- as.integer(b[at + seq_len(n)])
+    if (length(v) < n || anyNA(v)) NA_real_ else sum(v * 256^(0:(n - 1)))
+  }
+  signed <- function(v) if (is.na(v)) v else if (v >= 2^31) v - 2^32 else v
+  starts <- function(s) length(b) >= length(s) && identical(b[seq_along(s)], s)
+  # GIF, BMP, TIFF and EMF (P2C.17i2): Stata 19 read all four, and sized each
+  # by its pixels as a PNG, whatever resolution the file names
+  if (is.null(pic) && length(b) >= 10 && (starts(charToRaw("GIF87a")) || starts(charToRaw("GIF89a")))) {
+    pic <- list(ext = "gif", w = le(6, 2), h = le(8, 2))
+  } else if (is.null(pic) && length(b) >= 26 && starts(charToRaw("BM"))) {
+    hs <- le(14, 4)
+    pic <- if (identical(hs, 12)) list(ext = "bmp", w = le(18, 2), h = le(20, 2))
+      else list(ext = "bmp", w = abs(signed(le(18, 4))), h = abs(signed(le(22, 4))))
+  } else if (is.null(pic) && length(b) >= 8 && (starts(as.raw(c(0x49, 0x49, 0x2a, 0))) || starts(as.raw(c(0x4d, 0x4d, 0, 0x2a))))) {
+    rd <- if (b[1] == as.raw(0x49)) le else be
+    ifd <- rd(4, 4)
+    n <- if (is.na(ifd)) NA_real_ else rd(ifd, 2)
+    tw <- NA_real_; th <- NA_real_
+    for (e in seq_len(if (is.na(n)) 0 else min(n, 4096))) {
+      at <- ifd + 2 + (e - 1) * 12
+      tag <- rd(at, 2)
+      typ <- rd(at + 2, 2)
+      val <- if (identical(typ, 3)) rd(at + 8, 2) else if (identical(typ, 4)) rd(at + 8, 4) else NA_real_
+      if (identical(tag, 256)) tw <- val
+      if (identical(tag, 257)) th <- val
+    }
+    pic <- list(ext = "tiff", w = tw, h = th)
+  } else if (is.null(pic) && length(b) >= 88 && identical(le(0, 4), 1) && identical(b[41:44], charToRaw(" EMF"))) {
+    # a metafile's frame is in hundredths of a millimeter; Stata gave it the
+    # pixels of the reference device (its pixels over its millimeters)
+    fw <- signed(le(32, 4)) - signed(le(24, 4))
+    fh <- signed(le(36, 4)) - signed(le(28, 4))
+    dpx <- le(72, 4); dpy <- le(76, 4); dmx <- le(80, 4); dmy <- le(84, 4)
+    ok <- !anyNA(c(fw, fh, dpx, dpy, dmx, dmy)) && dmx > 0 && dmy > 0
+    pic <- if (ok) list(ext = "emf", w = half_up(fw / 100 * dpx / dmx), h = half_up(fh / 100 * dpy / dmy)) else NULL
+  }
+  if (is.null(pic) || is.na(pic$w) || is.na(pic$h) || pic$w < 1 || pic$h < 1) {
     stop("failed to add image (Stata: r(198))", call. = FALSE)
   }
   w <- max(pic$w, 1)
   h <- max(pic$h, 1)
+  if (k == "pdf") {
+    # Stata 19's PDF takes PNG and JPEG only; a pixel is a point (whatever the
+    # file's resolution), cut down to the 540-point text width; height()
+    # alone keeps that width, width() alone keeps the shape
+    if (!(pic$ext %in% c("png", "jpeg"))) stop("failed to add image (Stata: r(198))", call. = FALSE)
+    if (pic$ext == "png" && length(b) >= 29 && b[29] != as.raw(0))
+      stop("RCraft: putpdf image of an interlaced PNG is not translated yet", call. = FALSE)
+    pw <- if (is.null(cx)) w else cx
+    ph <- if (!is.null(cy)) cy else if (is.null(cx)) h else cx * h / w
+    if (pw > 540) {
+      if (is.null(cy)) ph <- ph * 540 / pw
+      pw <- 540
+    }
+    blk <- d$blocks[[d$cur]]
+    blk$runs[[length(blk$runs) + 1L]] <- list(text = "", img = list(bytes = b, ext = pic$ext, pw = pw, ph = ph, breaks = breaks))
+    d$blocks[[d$cur]] <- blk
+    return(stata_pd_put(k, d))
+  }
   # with no size, its pixels at 96 to the inch, cut down to the 6.5-inch
   # text width; with one side, the other keeps the shape
   if (!is.null(cx) && is.null(cy)) cy <- (cx * h) %/% w
@@ -289,13 +350,13 @@ stata_pd_esc <- function(s) {
   s <- gsub("<", "&lt;", s, fixed = TRUE)
   gsub(">", "&gt;", s, fixed = TRUE)
 }
-# a picture's run (P2C.17i): an inline drawing of relationship rIdImg<n>,
-# then its line breaks
+# a picture's run (P2C.17i): an inline drawing of its relationship, then
+# its line breaks
 stata_pd_img_xml <- function(i) {
-  n <- i$n
+  n <- i$id
   cx <- sprintf("%.0f", i$cx)
   cy <- sprintf("%.0f", i$cy)
-  blip <- paste0("<a:blip r:", if (is.null(i$link)) "embed" else "link", "=\"rIdImg", n, "\"/>")
+  blip <- paste0("<a:blip r:", if (is.null(i$link)) "embed" else "link", "=\"", i$rid, "\"/>")
   paste0("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"", cx, "\" cy=\"", cy,
          "\"/><wp:docPr id=\"", n, "\" name=\"Picture ", n, "\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"",
          n, "\" name=\"image", n, "\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>", blip,
@@ -369,25 +430,15 @@ stata_pd_write_docx <- function(d, file, append) {
     if (!identical(d$blocks[[i]]$t, "p")) next
     for (j in seq_along(d$blocks[[i]]$runs)) {
       if (is.null(d$blocks[[i]]$runs[[j]]$img)) next
-      pics[[length(pics) + 1L]] <- d$blocks[[i]]$runs[[j]]$img
-      d$blocks[[i]]$runs[[j]]$img$n <- length(pics)
+      pics[[length(pics) + 1L]] <- c(i = i, j = j)
     }
   }
-  if (length(pics) && append) stop("RCraft: putdocx save, append of a document holding pictures is not translated yet", call. = FALSE)
-  if (length(pics)) ns <- paste0(ns, " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"")
-  media_types <- character(0)
-  pic_rels <- character(0)
-  for (n in seq_along(pics)) {
-    i <- pics[[n]]
-    kind <- "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
-    if (!is.null(i$link)) {
-      pic_rels <- c(pic_rels, paste0("<Relationship Id=\"rIdImg", n, "\" Type=\"", kind, "\" Target=\"", stata_pd_esc(i$link), "\" TargetMode=\"External\"/>"))
-    } else {
-      pic_rels <- c(pic_rels, paste0("<Relationship Id=\"rIdImg", n, "\" Type=\"", kind, "\" Target=\"media/image", n, ".", i$ext, "\"/>"))
-      media_types <- union(media_types, paste0("<Default Extension=\"", i$ext, "\" ContentType=\"image/", i$ext, "\"/>"))
-    }
-  }
-  body <- paste0(vapply(d$blocks, stata_pd_xml, ""), collapse = "")
+  pic_ns <- c(r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+              wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+              a = "http://schemas.openxmlformats.org/drawingml/2006/main",
+              pic = "http://schemas.openxmlformats.org/drawingml/2006/picture")
+  types <- c(png = "image/png", jpeg = "image/jpeg", gif = "image/gif", bmp = "image/bmp", tiff = "image/tiff", emf = "image/x-emf")
+  if (length(pics)) ns <- paste0(ns, paste0(" xmlns:", names(pic_ns), "=\"", pic_ns, "\"", collapse = ""))
   td <- tempfile("pd")
   dir.create(td)
   on.exit(unlink(td, recursive = TRUE), add = TRUE)
@@ -402,16 +453,66 @@ stata_pd_write_docx <- function(d, file, append) {
     Encoding(x) <- "UTF-8"
     x
   }
+  if (append) utils::unzip(file, exdir = td)
+  doc <- if (append && file.exists(file.path(td, "word", "document.xml"))) rd("word/document.xml") else ""
+  rels_path <- "word/_rels/document.xml.rels"
+  old_rels <- if (append && file.exists(file.path(td, rels_path))) rd(rels_path) else ""
+  # each picture's relationship, media part and drawing id: new names that
+  # the document being appended to does not use yet (P2C.17i2)
+  ids <- suppressWarnings(as.numeric(regmatches(doc, gregexpr("(?<=<wp:docPr id=\")[0-9]+", doc, perl = TRUE))[[1]]))
+  next_id <- if (length(ids) && any(!is.na(ids))) max(ids, na.rm = TRUE) else 0
+  media_types <- character(0)
+  pic_rels <- character(0)
+  serial <- 0L
+  for (n in seq_along(pics)) {
+    at <- pics[[n]]
+    i <- d$blocks[[at[["i"]]]]$runs[[at[["j"]]]]$img
+    repeat {
+      serial <- serial + 1L
+      rid <- paste0("rIdImg", serial)
+      part <- paste0("media/image", serial, ".", i$ext)
+      if (!grepl(paste0("Id=\"", rid, "\""), old_rels, fixed = TRUE) && !file.exists(file.path(td, "word", part))) break
+    }
+    i$rid <- rid
+    i$id <- next_id + n
+    kind <- "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+    if (!is.null(i$link)) {
+      pic_rels <- c(pic_rels, paste0("<Relationship Id=\"", rid, "\" Type=\"", kind, "\" Target=\"", stata_pd_esc(i$link), "\" TargetMode=\"External\"/>"))
+    } else {
+      pic_rels <- c(pic_rels, paste0("<Relationship Id=\"", rid, "\" Type=\"", kind, "\" Target=\"", part, "\"/>"))
+      media_types <- union(media_types, i$ext)
+      p <- file.path(td, "word", part)
+      dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE)
+      writeBin(i$bytes, p)
+    }
+    d$blocks[[at[["i"]]]]$runs[[at[["j"]]]]$img <- i
+  }
+  type_xml <- function(e) paste0("<Default Extension=\"", e, "\" ContentType=\"", types[[e]], "\"/>")
+  body <- paste0(vapply(d$blocks, stata_pd_xml, ""), collapse = "")
   if (append) {
-    utils::unzip(file, exdir = td)
-    doc <- rd("word/document.xml")
+    if (length(pics)) {
+      # the root gets the picture namespaces it lacks; relationships and
+      # content types are added to what is there
+      root <- regmatches(doc, regexpr("<w:document[^>]*>", doc))
+      if (length(root)) {
+        add <- paste0(vapply(names(pic_ns), function(p) if (grepl(paste0("xmlns:", p, "="), root, fixed = TRUE)) "" else paste0(" xmlns:", p, "=\"", pic_ns[[p]], "\""), ""), collapse = "")
+        doc <- sub("<w:document[^>]*>", paste0(sub(">$", "", root), add, ">"), doc)
+      }
+      if (!nzchar(old_rels)) old_rels <- "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>"
+      at <- regexpr("</Relationships>", old_rels, fixed = TRUE)[[1]]
+      if (at > 0) put(rels_path, paste0(substr(old_rels, 1, at - 1), paste(pic_rels, collapse = ""), substring(old_rels, at)))
+      ct <- rd("[Content_Types].xml")
+      miss <- media_types[!vapply(media_types, function(e) grepl(paste0("Extension=\"", e, "\""), ct, ignore.case = TRUE), TRUE)]
+      at <- regexpr("<Default ", ct, fixed = TRUE)[[1]]
+      if (length(miss) && at > 0) put("[Content_Types].xml", paste0(substr(ct, 1, at - 1), paste(vapply(miss, type_xml, ""), collapse = ""), substring(ct, at)))
+    }
     hits <- gregexpr("<w:sectPr", doc, fixed = TRUE)[[1]]
     pos <- if (hits[1] > 0) max(hits) else regexpr("</w:body>", doc, fixed = TRUE)[[1]]
     put("word/document.xml", paste0(substr(doc, 1, pos - 1), "<w:p><w:pPr><w:pStyle w:val=\"Normal\"/></w:pPr></w:p>", body, substring(doc, pos)))
   } else {
     put("[Content_Types].xml", paste0("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
       "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>",
-      paste(media_types, collapse = ""), "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
+      paste(vapply(media_types, type_xml, ""), collapse = ""), "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
       "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>"))
     put("_rels/.rels", paste0("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
       "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"))
@@ -419,12 +520,6 @@ stata_pd_write_docx <- function(d, file, append) {
       "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
       paste(pic_rels, collapse = ""), "</Relationships>"))
     put("word/styles.xml", stata_pd_styles())
-    for (n in seq_along(pics)) {
-      if (!is.null(pics[[n]]$link)) next
-      p <- file.path(td, "word", "media", paste0("image", n, ".", pics[[n]]$ext))
-      dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE)
-      writeBin(pics[[n]]$bytes, p)
-    }
     put("word/document.xml", paste0("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document ", ns, "><w:body>", body,
       "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"))
   }
@@ -451,19 +546,177 @@ stata_pd_save <- function(k, file, replace = FALSE, append = FALSE) {
   cat("successfully ", if (append) "appended to" else "created", " \"", normalizePath(stata_pd_abs(file), winslash = "/", mustWork = FALSE), "\"\n", sep = "")
   invisible(NULL)
 }
+# a picture as PDF image objects numbered from n (P2C.17i2; a list of each
+# one's number and bytes), in base R: a
+# JPEG as it is (DCTDecode); a PNG's compressed rows as they are (FlateDecode
+# with the PNG predictor), or, with an alpha channel, the rows unfiltered and
+# split into the colors and a soft mask of the alpha, compressed again
+stata_pd_pdf_image <- function(b, ext, n) {
+  bad <- function() stop("failed to add image (Stata: r(198))", call. = FALSE)
+  obj <- function(num, dict, data) c(charToRaw(paste0(num, " 0 obj\n<< /Type /XObject /Subtype /Image ", dict, " /Length ", length(data), " >>\nstream\n")),
+                                     data, charToRaw("\nendstream\nendobj\n"))
+  be <- function(at, k) {
+    v <- as.integer(b[at + seq_len(k)])
+    if (length(v) < k || anyNA(v)) bad()
+    sum(v * 256^((k - 1):0))
+  }
+  if (ext == "jpeg") {
+    at <- 2
+    while (at + 4 <= length(b) && b[at + 1] == as.raw(0xff)) {
+      marker <- as.integer(b[at + 2])
+      if (marker >= 0xc0 && marker <= 0xcf && !(marker %in% c(0xc4, 0xc8, 0xcc))) {
+        comps <- be(at + 9, 1)
+        cs <- switch(as.character(comps), "1" = "/DeviceGray", "3" = "/DeviceRGB", "4" = "/DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", bad())
+        dict <- paste0("/Width ", be(at + 7, 2), " /Height ", be(at + 5, 2), " /ColorSpace ", cs, " /BitsPerComponent ", be(at + 4, 1), " /Filter /DCTDecode")
+        return(list(list(n = n, raw = obj(n, dict, b))))
+      }
+      at <- at + 2 + be(at + 2, 2)
+    }
+    bad()
+  }
+  at <- 8; idat <- list(); plte <- raw(0); w <- NA; h <- NA; depth <- 8; ctype <- 2
+  while (at + 8 <= length(b)) {
+    len <- be(at, 4); type <- rawToChar(b[at + 4 + 1:4])
+    data <- if (len > 0) b[at + 8 + seq_len(len)] else raw(0)
+    if (type == "IHDR") { w <- be(at + 8, 4); h <- be(at + 12, 4); depth <- be(at + 16, 1); ctype <- be(at + 17, 1) }
+    if (type == "PLTE") plte <- data
+    if (type == "IDAT") idat[[length(idat) + 1L]] <- data
+    if (type == "IEND") break
+    at <- at + 12 + len
+  }
+  idat <- do.call(c, idat)
+  if (is.na(w) || is.na(h) || !length(idat) || anyNA(idat)) bad()
+  size <- paste0("/Width ", w, " /Height ", h, " /BitsPerComponent ", depth)
+  if (ctype %in% c(0, 2, 3)) {
+    colors <- if (ctype == 2) 3 else 1
+    cs <- if (ctype == 3) paste0("[/Indexed /DeviceRGB ", length(plte) %/% 3 - 1, " <", paste(as.character(plte), collapse = ""), ">]")
+      else if (ctype == 2) "/DeviceRGB" else "/DeviceGray"
+    dict <- paste0(size, " /ColorSpace ", cs, " /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors ", colors, " /BitsPerComponent ", depth, " /Columns ", w, " >>")
+    return(list(list(n = n, raw = obj(n, dict, idat))))
+  }
+  if (!(ctype %in% c(4, 6)) || !(depth %in% c(8, 16))) bad()
+  ch <- if (ctype == 6) 4 else 2
+  sb <- depth / 8; bpp <- ch * sb; rowbytes <- w * bpp
+  px <- tryCatch(as.integer(memDecompress(idat, "gzip")), error = function(e) bad())
+  if (length(px) < h * (rowbytes + 1)) bad()
+  out <- integer(h * rowbytes); prev <- integer(rowbytes)
+  for (r in seq_len(h)) {
+    s0 <- (r - 1) * (rowbytes + 1)
+    line <- px[s0 + 1 + seq_len(rowbytes)]
+    v <- line
+    f <- px[s0 + 1]
+    if (f == 1) {
+      for (k in seq_len(bpp)) { ix <- seq(k, rowbytes, by = bpp); v[ix] <- cumsum(line[ix]) %% 256 }
+    } else if (f == 2) {
+      v <- (line + prev) %% 256
+    } else if (f == 3 || f == 4) {
+      left <- integer(bpp); ul <- integer(bpp)
+      for (q in seq_len(w)) {
+        ix <- (q - 1) * bpp + seq_len(bpp)
+        up <- prev[ix]
+        pr <- if (f == 3) (left + up) %/% 2 else {
+          pa <- abs(up - ul); pb <- abs(left - ul); pc <- abs(left + up - 2 * ul)
+          ifelse(pa <= pb & pa <= pc, left, ifelse(pb <= pc, up, ul))
+        }
+        v[ix] <- (line[ix] + pr) %% 256
+        left <- v[ix]; ul <- up
+      }
+    } else if (f != 0) bad()
+    out[(r - 1) * rowbytes + seq_len(rowbytes)] <- v
+    prev <- v
+  }
+  m <- matrix(out, nrow = bpp)
+  keep <- seq_len((ch - 1) * sb)
+  colours <- memCompress(as.raw(m[keep, , drop = FALSE]), "gzip")
+  alpha <- memCompress(as.raw(m[-keep, , drop = FALSE]), "gzip")
+  dict <- paste0(size, " /ColorSpace ", if (ch == 4) "/DeviceRGB" else "/DeviceGray", " /Filter /FlateDecode /SMask ", n + 1, " 0 R")
+  list(list(n = n, raw = obj(n, dict, colours)), list(n = n + 1, raw = obj(n + 1, paste0(size, " /ColorSpace /DeviceGray /Filter /FlateDecode"), alpha)))
+}
+# the pictures put into the file R's pdf() device wrote, as an update at its
+# end (the PDF way of changing a file): the images, a second content stream
+# for each page that has some, the pages pointing to both, and the shared
+# resources naming the images
+stata_pd_pdf_pictures <- function(file, places) {
+  if (!length(places)) return(invisible(NULL))
+  b <- readBin(file, "raw", file.info(file)$size)
+  txt <- iconv(rawToChar(replace(b, b == as.raw(0), as.raw(1))), "latin1", "ASCII", sub = "?")
+  last <- function(pat) {
+    m <- regmatches(txt, gregexpr(pat, txt, perl = TRUE))[[1]]
+    if (length(m)) m[length(m)] else NA_character_
+  }
+  obj_body <- function(num) {
+    m <- regmatches(txt, regexpr(paste0("(?s)(?<![0-9])", num, " 0 obj\\s*.*?endobj"), txt, perl = TRUE))
+    if (!length(m)) stop("RCraft: putpdf image could not place its pictures in this file", call. = FALSE)
+    sub("(?s)\\s*endobj$", "", sub("(?s)^[0-9]+ 0 obj\\s*", "", m, perl = TRUE), perl = TRUE)
+  }
+  size <- as.numeric(last("(?<=/Size )[0-9]+"))
+  root <- last("(?<=/Root )[0-9]+ 0 R")
+  info <- last("(?<=/Info )[0-9]+ 0 R")
+  prev <- last("(?<=startxref)\\s*[0-9]+")
+  kids <- last("(?<=/Kids \\[)[^\\]]*")
+  if (anyNA(c(size, root, prev, kids))) stop("RCraft: putpdf image could not place its pictures in this file", call. = FALSE)
+  pages <- regmatches(kids, gregexpr("[0-9]+(?= 0 R)", kids, perl = TRUE))[[1]]
+  objs <- list(); n <- size; xnames <- character(0); streams <- list()
+  for (p in places) {
+    im <- stata_pd_pdf_image(p$img$bytes, p$img$ext, n)
+    nm <- paste0("/RcIm", length(xnames) + 1L)
+    xnames <- c(xnames, paste0(nm, " ", n, " 0 R"))
+    objs <- c(objs, im)
+    n <- n + length(im)
+    k <- as.character(p$page)
+    streams[[k]] <- c(streams[[k]], sprintf("q %.4f 0 0 %.4f %.4f %.4f cm %s Do Q", p$w, p$h, p$x, p$y, nm))
+  }
+  res <- NA_character_
+  for (k in names(streams)) {
+    page <- pages[as.integer(k)]
+    if (is.na(page)) next
+    data <- charToRaw(paste0(paste(streams[[k]], collapse = "\n"), "\n"))
+    objs[[length(objs) + 1L]] <- list(n = n, raw = c(charToRaw(paste0(n, " 0 obj\n<< /Length ", length(data), " >>\nstream\n")), data, charToRaw("endstream\nendobj\n")))
+    pd <- obj_body(page)
+    res <- sub(".*/Resources ([0-9]+) 0 R.*", "\\1", pd)
+    pd2 <- sub("/Contents ([0-9]+) 0 R", paste0("/Contents [\\1 0 R ", n, " 0 R]"), pd)
+    if (identical(pd2, pd)) stop("RCraft: putpdf image could not place its pictures in this file", call. = FALSE)
+    objs[[length(objs) + 1L]] <- list(n = as.numeric(page), raw = charToRaw(paste0(page, " 0 obj\n", pd2, "\nendobj\n")))
+    n <- n + 1
+  }
+  if (is.na(res) || !grepl("^[0-9]+$", res)) stop("RCraft: putpdf image could not place its pictures in this file", call. = FALSE)
+  rd <- obj_body(res)
+  xo <- paste(xnames, collapse = " ")
+  rd2 <- if (grepl("/XObject <<", rd, fixed = TRUE)) sub("/XObject <<", paste0("/XObject << ", xo), rd, fixed = TRUE)
+    else sub(">>\\s*$", paste0("/XObject << ", xo, " >>\n>>"), rd)
+  objs[[length(objs) + 1L]] <- list(n = as.numeric(res), raw = charToRaw(paste0(res, " 0 obj\n", rd2, "\nendobj\n")))
+  if (length(b) && b[length(b)] != as.raw(10)) b <- c(b, as.raw(10))
+  at <- length(b); xref <- "xref\n"; parts <- list(b)
+  for (o in objs) {
+    xref <- paste0(xref, sprintf("%.0f 1\n%010.0f 00000 n \n", o$n, at))
+    parts[[length(parts) + 1L]] <- o$raw
+    at <- at + length(o$raw)
+  }
+  trailer <- paste0(xref, "trailer\n<< /Size ", max(n, size), " /Root ", root, if (!is.na(info)) paste0(" /Info ", info), " /Prev ", trimws(prev),
+                 " >>\nstartxref\n", sprintf("%.0f", at), "\n%%EOF\n")
+  writeBin(c(do.call(c, parts), charToRaw(trailer)), file)
+  invisible(NULL)
+}
 # the document drawn by R's pdf() device: A4 pages, 36 points of margin, Helvetica 11 (as the file Stata 19 made here)
 stata_pd_write_pdf <- function(d, file) {
   file <- stata_pd_abs(file)
   W <- 595.276; H <- 841.89; M <- 36; TOP <- 85.89; CW <- W - 2 * M; LH <- 15.09; GAP <- 8; RH <- 18.716
   grDevices::pdf(file, width = W / 72, height = H / 72, paper = "special", family = "Helvetica", compress = FALSE, title = "")
   dev <- grDevices::dev.cur()
-  on.exit(grDevices::dev.off(dev), add = TRUE)
+  open <- TRUE
+  on.exit(if (open) grDevices::dev.off(dev), add = TRUE)
   y <- TOP
+  # pictures (P2C.17i2): R's device cannot read them, so each one's page and
+  # place is kept and the file gets them afterwards; a line holding one is as
+  # tall as its tallest picture and 2 points, the pictures standing on its
+  # base line, and fits and aligns in Stata's 540 points
+  PW <- 540; pg <- 0L; places <- list()
   newpage <- function() {
     graphics::par(mar = c(0, 0, 0, 0), xaxs = "i", yaxs = "i")
     graphics::plot.new()
     graphics::plot.window(xlim = c(0, W), ylim = c(H, 0))
     y <<- TOP
+    pg <<- pg + 1L
   }
   newpage()
   sw <- function(s, f) if (nzchar(s)) graphics::strwidth(s, units = "inches", cex = 11 / 12, font = f) * 72 else 0
@@ -475,33 +728,46 @@ stata_pd_write_pdf <- function(d, file) {
       for (ri in seq_along(b$runs)) {
         r <- b$runs[[ri]]
         f <- 1L + isTRUE(r$b) + 2L * isTRUE(r$i)
+        if (!is.null(r$img)) {
+          toks[[length(toks) + 1L]] <- list(t = "", pic = r$img, f = f, run = ri, u = FALSE, w = r$img$pw, wt = r$img$pw)
+          for (n in seq_len(r$img$breaks)) toks[[length(toks) + 1L]] <- list(t = "\n", f = f, run = ri, u = FALSE, w = 0, wt = 0)
+          next
+        }
         for (t in regmatches(r$text, gregexpr("[^ ]+ *| +", r$text))[[1]]) toks[[length(toks) + 1L]] <- list(t = t, f = f, run = ri, u = isTRUE(r$u), w = sw(t, f), wt = sw(sub(" +$", "", t), f))
         if (isTRUE(r$br)) toks[[length(toks) + 1L]] <- list(t = "\n", f = f, run = ri, u = FALSE, w = 0, wt = 0)
       }
       lines <- list(); cur <- list(); cw <- 0
       for (t in toks) {
         if (t$t == "\n") { lines[[length(lines) + 1L]] <- cur; cur <- list(); cw <- 0; next }
-        if (length(cur) && cw + t$wt > CW) { lines[[length(lines) + 1L]] <- cur; cur <- list(); cw <- 0 }
+        if (length(cur) && cw + t$wt > (if (is.null(t$pic)) CW else PW)) { lines[[length(lines) + 1L]] <- cur; cur <- list(); cw <- 0 }
         cur[[length(cur) + 1L]] <- t
         cw <- cw + t$w
       }
       if (length(cur) || !length(lines)) lines[[length(lines) + 1L]] <- cur
       for (ln in lines) {
-        if (y + LH > H - M) newpage()
+        tall <- max(c(0, vapply(ln, function(t) if (is.null(t$pic)) 0 else t$pic$ph, 0)))
+        hl <- if (tall > 0 && tall + 2 > LH) tall + 2 else LH
+        if (y + hl > H - M) newpage()
+        base <- if (tall > 0 && tall + 2 > LH) y + tall else y + 10.8
         tot <- sum(vapply(ln, function(t) t$w, 0)) - if (length(ln)) (ln[[length(ln)]]$w - ln[[length(ln)]]$wt) else 0
-        x <- M + switch(b$jc, center = (CW - tot) / 2, right = CW - tot, 0)
+        lw <- if (tall > 0) PW else CW
+        x <- M + switch(b$jc, center = (lw - tot) / 2, right = lw - tot, 0)
         i <- 1L
         while (i <= length(ln)) {
           j <- i
           while (j < length(ln) && ln[[j + 1L]]$run == ln[[i]]$run) j <- j + 1L
           s <- paste0(vapply(ln[i:j], function(t) t$t, ""), collapse = "")
           wd <- sum(vapply(ln[i:j], function(t) t$w, 0))
-          put(x, y + 10.8, s, ln[[i]]$f)
-          if (ln[[i]]$u) graphics::segments(x, y + 12.3, x + sw(sub(" +$", "", s), ln[[i]]$f), y + 12.3, lwd = 0.5)
+          if (!is.null(ln[[i]]$pic)) {
+            for (t in ln[i:j]) if (!is.null(t$pic)) places[[length(places) + 1L]] <- list(page = pg, x = x, y = H - base, w = t$pic$pw, h = t$pic$ph, img = t$pic)
+          } else {
+            put(x, base, s, ln[[i]]$f)
+            if (ln[[i]]$u) graphics::segments(x, base + 1.5, x + sw(sub(" +$", "", s), ln[[i]]$f), base + 1.5, lwd = 0.5)
+          }
           x <- x + wd
           i <- j + 1L
         }
-        y <- y + LH
+        y <- y + hl
       }
       y <- y + GAP
     } else if (b$t == "tbl") {
@@ -528,6 +794,9 @@ stata_pd_write_pdf <- function(d, file) {
       y <- y + GAP
     }
   }
+  grDevices::dev.off(dev)
+  open <- FALSE
+  stata_pd_pdf_pictures(file, places)
   invisible(NULL)
 }"##;
 
@@ -771,12 +1040,24 @@ impl Session {
                 Ok(())
             }
             "table" => self.putdoc_table(c, opts, k, rest, out),
-            "image" if docx => {
+            "image" => {
                 // the options go to R, which checks them in Stata's order
-                // (after the document and its paragraph)
+                // (after the document and its paragraph); putpdf has no
+                // link, and names a refused option with its argument
                 let mut args = String::new();
                 let mut bad = None;
                 for o in opts.0 {
+                    if !docx
+                        && bad.is_none()
+                        && (o.is("link", 4)
+                            || !(o.is("width", 5) || o.is("height", 6) || o.is("linebreak", 9)))
+                    {
+                        bad = Some(match &o.arg {
+                            Some(a) => format!("{}({a})", o.name),
+                            None => o.name.clone(),
+                        });
+                        continue;
+                    }
                     if o.is("width", 5) || o.is("height", 6) {
                         let name = if o.is("width", 5) { "width" } else { "height" };
                         let v = o.arg.clone().unwrap_or_default();
@@ -801,8 +1082,9 @@ impl Session {
                 out.line(format!("stata_pd_image({}{args})", quoted(&file)));
                 Ok(())
             }
-            "image" | "sectionbreak" | "pagenumber" | "textblock" | "textfile" | "append"
-            | "collect" => Err(no(format!("{cmd} {sub} is not translated yet"))),
+            "sectionbreak" | "pagenumber" | "textblock" | "textfile" | "append" | "collect" => {
+                Err(no(format!("{cmd} {sub} is not translated yet")))
+            }
             _ => Err(no(format!("{cmd} {sub} is not translated yet"))),
         }
     }
