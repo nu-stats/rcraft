@@ -95,6 +95,24 @@ Guide {
              Constant and asdocx Intercept.",
         ),
         p(
+            "Rules and what lasts",
+            "hlines(\"1 2\") puts a rule above rows 1 and 2 (counted from the top, \
+             headings included) instead of asdoc's rules above and below the headings; \
+             hlines_style(\"single double\") gives each of them one of Word's border \
+             styles (single, double, dotted, dashed, thick, triple, wave and the rest); \
+             hrend_style() and hrend_width() (4 to 75 eighths of a point) shape the rule \
+             under the last row. Word, Rich Text and HTML draw the styles; Excel, LaTeX \
+             and Markdown place the rules. Under asdocx every option of page setup, text, \
+             numbers and rules lasts for the session. asdocx setdefaults, options saves \
+             defaults for later asdocx lines (asdoc lines keep the built-in values) in \
+             RCraft's own settings (asdocx.txt in RCraft's folder; in the browser, the \
+             browser's storage); typed and lasting options come first; setdefaults alone \
+             lists them and setdefaults, clear removes them. asdocx resetfmt forgets the \
+             session's options and goes back to the saved defaults. asdocx collect on \
+             keeps asdoc lines quiet (no command output, no Click to Open File) until \
+             asdocx collect off, for loops.",
+        ),
+        p(
             "Graphs",
             "asdoc in front of a graph command (scatter, twoway, line, histogram, \
              kdensity, graph bar, box, pie, matrix or combine, coefplot, marginsplot and \
@@ -112,9 +130,8 @@ Guide {
         ),
         p(
             "Not yet",
-            "asdoc in front of other commands (more tables come later); rules \
-             (hlines() and the rest), and asdocx setdefaults, resetfmt and \
-             collect. A line that uses them is not translated.",
+            "asdoc in front of other commands (more tables come later). A line that \
+             uses them is not translated.",
         ),
     ],
 }

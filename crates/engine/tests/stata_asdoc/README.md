@@ -14,6 +14,7 @@ made-up data, so they are kept whole. `stata_asdoc.rs` checks them.
 | `text2.do` | `text2/` (nine files, every format) | P2C.17f, text: the document's `title` and headings `h1`–`h9` (and `heading1`–`heading9`) with and without `fs()`, bold and italic inside a heading, escapes in a heading, `linebreak` after text, alone and on a table line, `\super`, `\sub`, `\super0`, `\sub0` and `\nosupersub` in text, in `title()` and in cells (`row()`, a variable label), a backslash left alone in a plain cell, a `text(` left open in a `local`, an open quote; under asdocx the heading sizes against a lasting `fs()` and `font()` |
 | `fit.do` | `fit/` (twelve files, every format) | P2C.17h, tables of any model: factor variables under heading rows with their value labels (and `(Reference: one)` in nested tables), interactions, `eform` on detailed, nested and wide tables (Odds ratio, IRR), `level()`, `notes()`, the robust note, `glm`, `tobit` (an auxiliary parameter), `ologit` (cut points), `margins` and `pwcompare` from r(), `mean`, and `keeprow()` (ranges, collecting rows from a later line, on a table of data), under asdoc and asdocx |
 | `graph.do` | `graph/` (sixteen files: every format, and the PNGs beside the `.tex` files) | P2C.17i, graphs: `scatter`, `twoway line`, `histogram` and `graph bar, over()` under asdoc and asdocx, at the default size (6 inches wide), with `width()` and `height()`, `width()` alone and `height()` alone, after `text()`, under `hide`, with `cmd`, between a table and text, in every format (Excel leaves pictures out). R draws the pictures, so the test compares each file with the pictures' own bytes set aside (see below) |
+| `keep.do` | `keep/` (nine files, every format) | P2C.17g, rules and what lasts: `hlines()` (by spaces and commas), `hlines_style()` (case ignored), `hrend_style()` and `hrend_width()` on `summarize`, `tabulate`, nested and wide regressions, `ttest` with `rowappend` and `row()`, in every format; under `asdocx` the rules lasting into later lines, `resetfmt`, `setdefaults` with page, text, number and rule options (typed and lasting options over saved ones, `asdoc` lines untouched, a later `setdefaults` replacing one value), bare `setdefaults`, `setdefaults, clear`, `collect on` and `off`. The test keeps the saved defaults in its own folder (`options(rcraft.asdocx_defaults)`), and also runs `tables.do` as a do-file in all six formats against `tables/` |
 | `data.do` | `data/` (ten files, every format) | P2C.17b, tables of data: `summarize` (detail, `stat()`, `by()`, `if`, `label`, `tzok`, `dec()`, `title()`), `bysort g: asdoc sum`, `tabstat` (both layouts, `by()` with one and with two statistics), `correlate` and `pwcorr` (`star()`, `sig`, `nonum`, `label`), `tabulate` one- and two-way and `tab1` (`nocf`), `ttest` (one sample, `by()`, `rowappend`), `list` (`in`, `if`, value labels), `wmat` (`rnames()`, `cnames()`, `dec()`), asdoc's `table` (one- and two-way, `c()`, `row`, `col`), `row()`, `hide`, `cmd`, `fs()`, and `dec()` and `tzok` lasting under `asdocx` |
 
 `data.do`'s, `reg.do`'s, `num.do`'s and `fit.do`'s numbers were picked so that no number shown is near a
@@ -22,7 +23,7 @@ a float's rounding can move it, so R and StatCraft write the same digits; no
 p-value in `reg.do` is within 0.0001 of a star's level.
 
 Made with StatCraft at `statcraft@17188c5` (2026-12-19; `data/` and `reg/` on
-2026-12-21, `page/` on 2026-12-26, `num/`, `text2/` and `fit/` on 2026-12-29, StatCraft's asdoc unchanged since but for pictures, P5.6g).
+2026-12-21, `page/` on 2026-12-26, `num/`, `text2/`, `fit/` and `keep/` on 2026-12-29, StatCraft's asdoc unchanged since but for pictures, P5.6g).
 `graph/` was made on 2026-12-30 with StatCraft at `statcraft@ea744a2` (P5.6g merged, before P5.6h).
 
 **Pictures (`graph/`).** StatCraft draws its graphs itself; RCraft's are drawn
@@ -41,7 +42,9 @@ folder holding a copy of the do-file, run it once per format:
 statcraft run text.do
 ```
 
-`data.do`, `reg.do`, `page.do`, `num.do`, `text2.do` and `fit.do` write all their files in one run. `tables.do` writes `a.html`; for
+`data.do`, `reg.do`, `page.do`, `num.do`, `text2.do`, `fit.do` and `keep.do` write all their files in one run. Run
+`keep.do` with `HOME` and `USERPROFILE` set to an empty scratch folder, so its
+`asdocx setdefaults` lines write StatCraft's settings file there. `tables.do` writes `a.html`; for
 the other formats run copies of it with
 `a.html` replaced by `a.docx`, `a.rtf`, `a.xlsx`, `a.tex` and `a.md`. Copy the
 files it writes (not the `.do` or `.log`) here, and change RCraft until
@@ -51,14 +54,14 @@ files it writes (not the `.do` or `.log`) here, and change RCraft until
 
 The same files are checked in webR, the browser edition's R. Run the tests with
 `RCRAFT_WEBR_ASDOC=<folder>` and each writes `<name>.R` there (`text`, `text2`, `data`,
-`reg`, `page`, `num`, `fit`, `tables`): the R Stata mode sent for it (the helpers, every line and the
+`reg`, `page`, `num`, `fit`, `keep`, `tables`): the R Stata mode sent for it (the helpers, every line and the
 translator's questions, which the browser sends too), then a check that prints
 `same <file>`, `differs <file>: ...` or `not written <file>` for each file here.
 Copy this folder's subfolders to `/home/web_user/expected/` in webR, run
 each script in a fresh webR with `source()`, and read the lines. `graph`'s script
 compares with the pictures set aside, as above (a zip's entries one by one
 through `unzip()`, a picture by its pixel size). `data`, `reg`,
-`page`, `num`, `text2`, `fit` and `graph` need `dplyr` and `haven`, `reg` and `fit` also `MASS`, `sandwich` and `nnet`, from
+`page`, `num`, `text2`, `fit`, `keep` and `graph` need `dplyr` and `haven`, `reg` and `fit` also `MASS`, `sandwich` and `nnet`, from
 webR's package site (the browser offers them on a yes). The same scripts run in
 desktop R with `RCRAFT_ASDOC_ROOT=<folder holding expected/>`. It is a manual
 check, as the data formats' one is: CI has no browser. Last run: see
